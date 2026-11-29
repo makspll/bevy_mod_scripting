@@ -1705,6 +1705,19 @@ fn registered_type_id(
     }
 }
 
+/// The type a type registration reference points to (i.e. `Vec3` for the `Vec3` a script gets from `import_namespace`),
+/// if `type_id`, the type of the value behind `reference`, is one of the registration types.
+///
+/// Members of a type registration depend on the type it points to as well as its own type, which is what languages
+/// caching members per type need to key them by.
+pub fn represented_type_id(
+    world: &WorldAccessGuard,
+    reference: &ReflectReference,
+    type_id: TypeId,
+) -> Option<TypeId> {
+    registered_type_id(world, reference, type_id)
+}
+
 /// Function lookups under a single read of the function registry, see [`Lookups::with`].
 ///
 /// A lookup trying several places reads the registry once, as reading it again while it's read

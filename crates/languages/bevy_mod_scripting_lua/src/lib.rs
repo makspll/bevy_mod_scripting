@@ -210,7 +210,7 @@ pub fn lua_context_load(
     context.set_app_data(LuaContextAppData {
         last_loaded_script_name: context_key.script().path().cloned(),
     });
-    bevy_mod_scripting_lua_runtime::install(&context);
+    bevy_mod_scripting_lua_runtime::install(&context).map_err(IntoInteropError::to_bms_error)?;
 
     // some Lua versions seed `math.random` randomly per state, use a fixed seed so scripts are deterministic by default
     context
