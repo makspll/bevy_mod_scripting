@@ -349,6 +349,42 @@ impl EnumLayout<'_> {
         out
     }
 
+    /// Variant `v` as a writer outside Rust leaves it: the tag and the declared fields from its probe `image`, 0xFF in
+    /// every other byte (pads, undeclared tail, padding inside fields). Reading this back as the real type and finding
+    /// variant `v` proves the declared tag is the whole tag: an undeclared tag byte would be 0xFF here. `N` is the real
+    /// type's size.
+    pub const fn poisoned<const N: usize>(
+        &self,
+        v: usize,
+        image: &[MaybeUninit<u8>],
+    ) -> [MaybeUninit<u8>; N] {
+        let mut out = [MaybeUninit::new(0xFF); N];
+        let mut i = 0;
+        while i < self.tag_len {
+            out[i] = image[i];
+            i += 1;
+        }
+        let fields = self.variants[v].layout.fields;
+        let (mut f, mut at) = (0, 0);
+        while f < fields.len() {
+            match fields[f].kind {
+                FieldKind::Pad(len) => at += len,
+                FieldKind::Data { size, mask, .. } => {
+                    let mut i = 0;
+                    while i < mask.len() {
+                        if mask[i] {
+                            out[at + i] = image[at + i];
+                        }
+                        i += 1;
+                    }
+                    at += size;
+                }
+            }
+            f += 1;
+        }
+        out
+    }
+
     /// Checks the overlay against the real type, then each variant's payload against its probe (one per variant, in
     /// order), and that the tags tell the variants apart. `N` is the real type's size.
     ///
@@ -413,8 +449,8 @@ impl EnumLayout<'_> {
         while a < self.variants.len() {
             let mut b = a + 1;
             while b < self.variants.len() {
-                // `TagWidth` keeps tags at 8 bytes or fewer
-                let all = [true; 8];
+                // `TagWidth` keeps tags at 16 bytes or fewer
+                let all = [true; 16];
                 let tag_mask = all.split_at(self.tag_len).0;
                 if masked_eq(probes[a].probe.image, 0, probes[b].probe.image, tag_mask) {
                     let (first, second) = (self.variants[a].name, self.variants[b].name);

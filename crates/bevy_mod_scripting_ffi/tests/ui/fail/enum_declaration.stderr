@@ -10,7 +10,7 @@ error: variant fields are public, `#[opaque]` is for private struct fields
 38 |         A { #[opaque] #[probe = 0x1122_3344] _0: u32, #[probe = 0x5566_7788] _1: u32 },
    |                                              ^^
 
-error[E0277]: enum tags are 1, 2, 4 or 8 bytes, not Tag<3>
+error[E0277]: enum tags are 1, 2, 4, 8 or 16 bytes, not Tag<3>
   --> tests/ui/fail/enum_declaration.rs:25:1
    |
 25 | / unsafe_c_overlay! {
@@ -21,20 +21,13 @@ error[E0277]: enum tags are 1, 2, 4 or 8 bytes, not Tag<3>
 32 | | }
    | |_^ the trait `TagWidth` is not implemented for `Tag<3>`
    |
-help: the following other types implement trait `TagWidth`
-  --> src/lib.rs
-   |
-   |         impl TagWidth for Tag<$n> {
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
-   |         |
-   |         `Tag<1>`
-   |         `Tag<2>`
-   |         `Tag<4>`
-   |         `Tag<8>`
-...
-   | impl_tag_width!(1 => u8, "uint8_t"; 2 => u16, "uint16_t"; 4 => u32, "uint32_t"; 8 => u64, "uint64_t");
-   | ----------------------------------------------------------------------------------------------------- in this macro invocation
-   = note: this error originates in the macro `unsafe_c_overlay` which comes from the expansion of the macro `impl_tag_width` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = help: the following other types implement trait `TagWidth`:
+             Tag<16>
+             Tag<1>
+             Tag<2>
+             Tag<4>
+             Tag<8>
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0004]: non-exhaustive patterns: `&Shape::Rect { .. }` not covered
   --> tests/ui/fail/enum_declaration.rs:16:1
@@ -71,7 +64,7 @@ error[E0080]: evaluation panicked: `NotZeroSizedC::A::_0` is `#[zst]` but not ze
    |
    = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: enum tags are 1, 2, 4 or 8 bytes, not Tag<3>
+error[E0277]: enum tags are 1, 2, 4, 8 or 16 bytes, not Tag<3>
   --> tests/ui/fail/enum_declaration.rs:25:1
    |
 25 | / unsafe_c_overlay! {
@@ -82,17 +75,9 @@ error[E0277]: enum tags are 1, 2, 4 or 8 bytes, not Tag<3>
 32 | | }
    | |_^ the trait `TagWidth` is not implemented for `Tag<3>`
    |
-help: the following other types implement trait `TagWidth`
-  --> src/lib.rs
-   |
-   |         impl TagWidth for Tag<$n> {
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
-   |         |
-   |         `Tag<1>`
-   |         `Tag<2>`
-   |         `Tag<4>`
-   |         `Tag<8>`
-...
-   | impl_tag_width!(1 => u8, "uint8_t"; 2 => u16, "uint16_t"; 4 => u32, "uint32_t"; 8 => u64, "uint64_t");
-   | ----------------------------------------------------------------------------------------------------- in this macro invocation
-   = note: this error originates in the derive macro `Clone` which comes from the expansion of the macro `impl_tag_width` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = help: the following other types implement trait `TagWidth`:
+             Tag<16>
+             Tag<1>
+             Tag<2>
+             Tag<4>
+             Tag<8>

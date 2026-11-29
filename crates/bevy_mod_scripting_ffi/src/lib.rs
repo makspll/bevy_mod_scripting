@@ -320,13 +320,16 @@ impl_scalar_field!(
 /// The C integer for an enum tag of `N` bytes, see [`TagWidth`].
 pub struct Tag<const N: usize>;
 
-/// Enum tags are C integers of 1, 2, 4 or 8 bytes.
-#[diagnostic::on_unimplemented(message = "enum tags are 1, 2, 4 or 8 bytes, not {Self}")]
+/// Enum tags are C integers of 1, 2, 4 or 8 bytes, or a pair of `uint64_t` for 16 (rustc widens the tag up to the
+/// payload's alignment, `Option<glam::Vec4>` has a 16-byte tag on SIMD backends).
+#[diagnostic::on_unimplemented(message = "enum tags are 1, 2, 4, 8 or 16 bytes, not {Self}")]
 pub trait TagWidth {
     /// The Rust integer of the tag.
     type Int: Copy;
     /// Its C name.
     const C_NAME: &'static str;
+    /// Its C declaration, a dependency of the enum overlay (empty for C integers).
+    const C_DECL: CDecl;
 }
 
 macro_rules! impl_tag_width {
@@ -334,8 +337,23 @@ macro_rules! impl_tag_width {
         impl TagWidth for Tag<$n> {
             type Int = $int;
             const C_NAME: &'static str = $c;
+            const C_DECL: CDecl = CDecl { name: $c, cdef: "", header: "", deps: &[] };
         }
     )*};
 }
 
 impl_tag_width!(1 => u8, "uint8_t"; 2 => u16, "uint16_t"; 4 => u32, "uint32_t"; 8 => u64, "uint64_t");
+
+/// A 16-byte tag: `w0` and `w1` are its two 8-byte words in memory order. Rust reads it as a `u128`, aligned by the
+/// enum overlay (C has no portable 128-bit integer).
+impl TagWidth for Tag<16> {
+    type Int = u128;
+    const C_NAME: &'static str = "BmsTag128";
+    const C_DECL: CDecl = CDecl {
+        name: "BmsTag128",
+        cdef: "typedef struct BmsTag128 { uint64_t w0; uint64_t w1; } BmsTag128;\n",
+        header: "typedef struct BmsTag128 { uint64_t w0; uint64_t w1; } BmsTag128;\n\
+                 _Static_assert(sizeof(BmsTag128) == 16, \"BmsTag128 size\");\n",
+        deps: &[],
+    };
+}

@@ -453,12 +453,15 @@ _Static_assert(sizeof(OptionVec3C) == 16, "OptionVec3C size");
 _Static_assert(_Alignof(OptionVec3C) == 4, "OptionVec3C align");
 _Static_assert(offsetof(OptionVec3C, Some._0) == 4, "OptionVec3C.Some._0 offset");
 
-typedef union BMS_ALIGN(16) OptionVec4C { const uint64_t tag; struct { const uint64_t _tag; const uint8_t _p0_0, _p0_1, _p0_2, _p0_3, _p0_4, _p0_5, _p0_6, _p0_7; Vec4C _0; } Some; } OptionVec4C;
+typedef struct BmsTag128 { uint64_t w0; uint64_t w1; } BmsTag128;
+_Static_assert(sizeof(BmsTag128) == 16, "BmsTag128 size");
+
+typedef union BMS_ALIGN(16) OptionVec4C { const BmsTag128 tag; struct { const BmsTag128 _tag; Vec4C _0; } Some; } OptionVec4C;
 _Static_assert(sizeof(OptionVec4C) == 32, "OptionVec4C size");
 _Static_assert(_Alignof(OptionVec4C) == 16, "OptionVec4C align");
 _Static_assert(offsetof(OptionVec4C, Some._0) == 16, "OptionVec4C.Some._0 offset");
 
-typedef union BMS_ALIGN(16) OptionQuatC { const uint64_t tag; struct { const uint64_t _tag; const uint8_t _p0_0, _p0_1, _p0_2, _p0_3, _p0_4, _p0_5, _p0_6, _p0_7; QuatC _0; } Some; } OptionQuatC;
+typedef union BMS_ALIGN(16) OptionQuatC { const BmsTag128 tag; struct { const BmsTag128 _tag; QuatC _0; } Some; } OptionQuatC;
 _Static_assert(sizeof(OptionQuatC) == 32, "OptionQuatC size");
 _Static_assert(_Alignof(OptionQuatC) == 16, "OptionQuatC align");
 _Static_assert(offsetof(OptionQuatC, Some._0) == 16, "OptionQuatC.Some._0 offset");

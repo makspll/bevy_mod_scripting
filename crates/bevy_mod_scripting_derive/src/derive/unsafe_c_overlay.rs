@@ -858,8 +858,27 @@ impl EnumOverlay {
             )
         });
         let (probe_lets, probes): (Vec<_>, Vec<_>) = probes.unzip();
+        // each variant as written from outside Rust (tag + declared fields, 0xFF elsewhere) reads back as that variant;
+        // an undeclared tag byte makes it invalid (a const-eval error) or another variant
+        let poisoned = variants.iter().enumerate().map(|(i, v)| {
+            let value_ident = format_ident!("__V{}", i);
+            let msg = lit(format!(
+                "`{name_str}::{}` written as its tag and declared fields (0xFF elsewhere) reads as another variant, \
+                 declare the whole tag with `#[tag]`",
+                v.ident
+            ));
+            quote! {
+                let __poisoned = #name::__LAYOUT.poisoned::<{ #size }>(#i, #p::bytes(&#value_ident));
+                // SAFETY: not at runtime; const eval rejects the read if the bytes aren't a valid value
+                let __read: #target = unsafe { #p::read_prefix::<_, #target>(&__poisoned) };
+                if __variant(&__read) != #i {
+                    ::core::panic!(#msg);
+                }
+            }
+        });
         let check = quote_spanned! {at_field(name.span())=>
             #name::__LAYOUT.check::<{ #size }>(&[#(#probes),*]);
+            #(#poisoned)*
         };
 
         // C: a union of the tag and one struct per data variant
@@ -900,14 +919,16 @@ impl EnumOverlay {
         let size_close = lit(format!(", \"{c_name_str} size\");\n"));
         let align_open = lit(format!("_Static_assert(_Alignof({c_name_str}) == "));
         let align_close = lit(format!(", \"{c_name_str} align\");\n"));
-        let deps = data.iter().flat_map(|v| {
+        let tag_dep =
+            quote!((|| <#p::Tag<{ #tag_len }> as #p::TagWidth>::C_DECL) as fn() -> #ffi::CDecl);
+        let deps = std::iter::once(tag_dep).chain(data.iter().flat_map(|v| {
             v.fields.iter().filter_map(|Field { kind, .. }| match kind {
                 Kind::Data { ty, .. } => {
                     Some(quote!((|| <#ty as #ffi::FfiField>::C_DECL) as fn() -> #ffi::CDecl))
                 }
                 Kind::Pad { .. } | Kind::Zst { .. } => None,
             })
-        });
+        }));
         let overlay_doc = lit(format!(
             "C overlay of the enum `{target_str}`, generated and checked by `unsafe_c_overlay!`. Write only the active \
              variant's payload, then its tag."

@@ -2,14 +2,14 @@
 
 use crate::unsafe_c_overlay;
 
-/// The tag width of `Option<T>` for a niche-free `T`: rustc widens the tag up to the payload's alignment. A wrong
-/// guess fails the build (the tag reads padding, or the payload probe fails), and 16-byte tags are declared as 8 plus
-/// padding.
+/// The tag width of `Option<T>` for a niche-free `T`: rustc widens the tag up to the payload's alignment (16 bytes for
+/// glam's SIMD `Vec4`). A wrong guess fails the build: the tag reads padding, the payload probe fails, or the poisoned
+/// round trip isn't a valid `Option`.
 const fn tag_len<T>() -> usize {
-    if align_of::<T>() < 8 {
+    if align_of::<T>() < 16 {
         align_of::<T>()
     } else {
-        8
+        16
     }
 }
 

@@ -14,7 +14,7 @@ error[E0080]: evaluation panicked: `HighTagC::A` and `HighTagC::B` have the same
    |
    = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0080]: reading memory at alloc5345[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
+error[E0080]: reading memory at alloc5362[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
   --> tests/ui/fail/enum_checks.rs:29:32
    |
 29 |     enum foreign::NarrowTag as NarrowTagC {

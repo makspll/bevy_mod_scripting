@@ -1,0 +1,22 @@
+error[E0080]: enum value has invalid tag: 0xffffff00
+  --> tests/ui/fail/enum_wide_tag.rs:7:1
+   |
+ 7 | / unsafe_c_overlay! {
+ 8 | |     enum foreign::Wide as WideC {
+ 9 | |         #[tag] tag: [u8; 1],
+10 | |         N {},
+...  |
+14 | | }
+   | |_^ evaluation of `_` failed inside this call
+   |
+note: inside `__variant`
+  --> tests/ui/fail/enum_wide_tag.rs:7:1
+   |
+ 7 | / unsafe_c_overlay! {
+ 8 | |     enum foreign::Wide as WideC {
+ 9 | |         #[tag] tag: [u8; 1],
+10 | |         N {},
+...  |
+14 | | }
+   | |_^ the failure occurred here
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
