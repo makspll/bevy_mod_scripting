@@ -77,10 +77,6 @@ jobs:
           MATRIX_ARGS: ${{ github.event_name != 'pull_request' && '--full' || '' }}
         run: |
           cargo xtask ci-matrix $MATRIX_ARGS > matrix.json
-          # TEMP probe: time the full powerset job on a pull request
-          cargo xtask ci-matrix --full > full.json
-          jq -s '(.[0] | map(select(.name | startswith("BuildPowerset") | not))) + (.[1] | map(select(.name | startswith("BuildPowerset"))))' matrix.json full.json > probe.json
-          mv probe.json matrix.json
           cat matrix.json
           echo "Convert to single line JSON"
           jq -c . matrix.json > matrix-one-line.json
