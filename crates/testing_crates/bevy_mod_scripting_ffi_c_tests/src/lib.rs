@@ -104,7 +104,40 @@ pub fn roots() -> Vec<CDecl> {
         Option<core::num::NonZeroUsize>,
         Option<core::num::NonZeroIsize>,
         bevy_ecs::entity::Entity,
-        Option<bevy_ecs::entity::Entity>,
+        Option<bevy_ecs::entity::Entity>, //
+        bevy_math::Rect,
+        bevy_math::IRect,
+        bevy_math::URect,
+        bevy_math::Dir2,
+        bevy_math::Dir3,
+        bevy_math::Dir3A,
+        bevy_math::Rot2,
+        bevy_math::Isometry2d,
+        bevy_math::Isometry3d, //
+        bevy_shape::Circle,
+        bevy_shape::Sphere,
+        bevy_shape::Ray2d,
+        bevy_shape::Ray3d,
+        bevy_shape::Aabb2d,
+        bevy_shape::Aabb3d,
+        bevy_shape::BoundingCircle,
+        bevy_shape::BoundingSphere, //
+        bevy_transform::components::Transform,
+        bevy_transform::components::GlobalTransform, //
+        bevy_color::Srgba,
+        bevy_color::LinearRgba,
+        bevy_color::Hsla,
+        bevy_color::Hsva,
+        bevy_color::Hwba,
+        bevy_color::Laba,
+        bevy_color::Lcha,
+        bevy_color::Oklaba,
+        bevy_color::Oklcha,
+        bevy_color::Xyza,
+        bevy_color::Okhsla,
+        bevy_color::Okhsva,
+        bevy_color::Okhwba,
+        bevy_color::Color,
     ]
 }
 

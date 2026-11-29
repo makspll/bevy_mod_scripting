@@ -10,8 +10,12 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+bevy_color = { workspace = true }
 bevy_ecs = { workspace = true }
+bevy_math = { workspace = true }
 bevy_mod_scripting_ffi = { workspace = true }
+bevy_shape = { workspace = true }
+bevy_transform = { workspace = true }
 glam = { workspace = true, features = ["std"] }
 
 [build-dependencies]
