@@ -7,20 +7,92 @@
 
 use bevy_mod_scripting_ffi::{CDecl, FfiField};
 
-/// The overlays declared in `c/overlays.h`: every glam overlay, so the C compiler checks all of their layouts.
+/// The overlays declared in `c/overlays.h`: every glam and core overlay, so the C compiler checks all of their layouts.
 pub fn roots() -> Vec<CDecl> {
     macro_rules! decls {
-        ($($ty:ident),* $(,)?) => { vec![$(<glam::$ty as FfiField>::C_DECL),*] };
+        ($($ty:ty),* $(,)?) => { vec![$(<$ty as FfiField>::C_DECL),*] };
     }
+    use glam::*;
     decls![
-        Vec2, Vec3, Vec3A, Vec4, Quat, Mat2, Mat3, Mat3A, Mat4, Affine2, Affine3A, //
-        DVec2, DVec3, DVec4, DQuat, DMat2, DMat3, DMat4, DAffine2, DAffine3, //
-        I8Vec2, I8Vec3, I8Vec4, U8Vec2, U8Vec3, U8Vec4, I16Vec2, I16Vec3, I16Vec4, U16Vec2,
-        U16Vec3, U16Vec4, //
-        IVec2, IVec3, IVec4, UVec2, UVec3, UVec4, I64Vec2, I64Vec3, I64Vec4, U64Vec2, U64Vec3,
+        Vec2,
+        Vec3,
+        Vec3A,
+        Vec4,
+        Quat,
+        Mat2,
+        Mat3,
+        Mat3A,
+        Mat4,
+        Affine2,
+        Affine3A, //
+        DVec2,
+        DVec3,
+        DVec4,
+        DQuat,
+        DMat2,
+        DMat3,
+        DMat4,
+        DAffine2,
+        DAffine3, //
+        I8Vec2,
+        I8Vec3,
+        I8Vec4,
+        U8Vec2,
+        U8Vec3,
+        U8Vec4,
+        I16Vec2,
+        I16Vec3,
+        I16Vec4,
+        U16Vec2,
+        U16Vec3,
+        U16Vec4, //
+        IVec2,
+        IVec3,
+        IVec4,
+        UVec2,
+        UVec3,
+        UVec4,
+        I64Vec2,
+        I64Vec3,
+        I64Vec4,
+        U64Vec2,
+        U64Vec3,
         U64Vec4, //
-        USizeVec2, USizeVec3, USizeVec4, ISizeVec2, ISizeVec3, ISizeVec4, //
-        BVec2, BVec3, BVec4,
+        USizeVec2,
+        USizeVec3,
+        USizeVec4,
+        ISizeVec2,
+        ISizeVec3,
+        ISizeVec4, //
+        BVec2,
+        BVec3,
+        BVec4,
+        EulerRot, //
+        Option<u8>,
+        Option<u16>,
+        Option<u32>,
+        Option<u64>,
+        Option<i8>,
+        Option<i16>,
+        Option<i32>,
+        Option<i64>,
+        Option<usize>,
+        Option<isize>,
+        Option<f32>,
+        Option<f64>, //
+        Option<Vec2>,
+        Option<Vec3>,
+        Option<Vec4>,
+        Option<Quat>,
+        Option<DVec2>,
+        Option<DVec3>,
+        Option<DVec4>,
+        Option<IVec2>,
+        Option<IVec3>,
+        Option<IVec4>,
+        Option<UVec2>,
+        Option<UVec3>,
+        Option<UVec4>,
     ]
 }
 
@@ -226,6 +298,65 @@ mod tests {
                 bms_ffi_BVec3C_get,
                 bms_ffi_BVec3C_set,
             );
+        }
+
+        type OptionF32C = <Option<f32> as FfiField>::Overlay;
+        type OptionVec3C = <Option<glam::Vec3> as FfiField>::Overlay;
+        type EulerRotC = <glam::EulerRot as FfiField>::Overlay;
+
+        #[allow(improper_ctypes)]
+        unsafe extern "C" {
+            fn bms_ffi_OptionF32C_tag(o: *const OptionF32C) -> u32;
+            fn bms_ffi_OptionF32C_get(o: *const OptionF32C) -> f32;
+            fn bms_ffi_OptionF32C_set_some(o: *mut OptionF32C, tag: u32, value: f32);
+            fn bms_ffi_OptionF32C_set_none(o: *mut OptionF32C, tag: u32);
+            fn bms_ffi_OptionVec3C_set_some(o: *mut OptionVec3C, tag: u32, x: f32, y: f32, z: f32);
+            fn bms_ffi_EulerRotC_tag(r: *const EulerRotC) -> u8;
+            fn bms_ffi_EulerRotC_set(r: *mut EulerRotC, tag: u8);
+        }
+
+        #[test]
+        fn c_reads_and_switches_enum_variants() {
+            // SAFETY: each pointer comes from a live Rust value of the overlay's real type, C writes the tags Rust
+            // probed, and the payload before switching to `Some`
+            unsafe {
+                let mut o: Option<f32> = None;
+                let p = (&raw mut o).cast::<OptionF32C>();
+                assert_eq!(bms_ffi_OptionF32C_tag(p), OptionF32C::TAG_None);
+                bms_ffi_OptionF32C_set_some(p, OptionF32C::TAG_Some, 2.5);
+                assert_eq!(o, Some(2.5));
+                o = Some(-1.5);
+                assert_eq!(
+                    (bms_ffi_OptionF32C_tag(p), bms_ffi_OptionF32C_get(p)),
+                    (OptionF32C::TAG_Some, -1.5)
+                );
+                bms_ffi_OptionF32C_set_none(p, OptionF32C::TAG_None);
+                assert_eq!(o, None);
+
+                let mut v: Option<glam::Vec3> = None;
+                bms_ffi_OptionVec3C_set_some(
+                    (&raw mut v).cast(),
+                    OptionVec3C::TAG_Some,
+                    1.0,
+                    2.0,
+                    3.0,
+                );
+                assert_eq!(v, Some(glam::Vec3::new(1.0, 2.0, 3.0)));
+
+                use glam::EulerRot::*;
+                let mut r = ZYX;
+                let p = (&raw mut r).cast::<EulerRotC>();
+                for (rot, tag) in [
+                    (XZXEx, EulerRotC::TAG_XZXEx),
+                    (YXZ, EulerRotC::TAG_YXZ),
+                    (ZYZEx, EulerRotC::TAG_ZYZEx),
+                    (ZYX, EulerRotC::TAG_ZYX),
+                ] {
+                    bms_ffi_EulerRotC_set(p, tag);
+                    assert_eq!(r, rot, "C wrote the tag of {rot:?}");
+                    assert_eq!(bms_ffi_EulerRotC_tag(p), tag, "C read the tag of {rot:?}");
+                }
+            }
         }
 
         /// Distinct value per element, so a field read from the wrong place shows up.

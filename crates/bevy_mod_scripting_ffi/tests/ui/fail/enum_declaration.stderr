@@ -1,0 +1,84 @@
+error: `Circle` has fields, give it a `#[probe(<constructor>)]`
+ --> tests/ui/fail/enum_declaration.rs:9:9
+  |
+9 |         Circle { #[probe = 1.1] _0: f32 },
+  |         ^^^^^^
+
+error[E0277]: enum tags are 1, 2, 4 or 8 bytes, not Tag<3>
+  --> tests/ui/fail/enum_declaration.rs:24:1
+   |
+24 | / unsafe_c_overlay! {
+25 | |     enum foreign::NarrowTag as ThreeByteTagC {
+26 | |         #[tag] tag: [u8; 3],
+27 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+...  |
+31 | | }
+   | |_^ the trait `TagWidth` is not implemented for `Tag<3>`
+   |
+help: the following other types implement trait `TagWidth`
+  --> src/lib.rs
+   |
+   |         impl TagWidth for Tag<$n> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `Tag<1>`
+   |         `Tag<2>`
+   |         `Tag<4>`
+   |         `Tag<8>`
+...
+   | impl_tag_width!(1 => u8, "uint8_t"; 2 => u16, "uint16_t"; 4 => u32, "uint32_t"; 8 => u64, "uint64_t");
+   | ----------------------------------------------------------------------------------------------------- in this macro invocation
+   = note: this error originates in the macro `unsafe_c_overlay` which comes from the expansion of the macro `impl_tag_width` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0004]: non-exhaustive patterns: `&Shape::Rect { .. }` not covered
+  --> tests/ui/fail/enum_declaration.rs:15:1
+   |
+15 | / unsafe_c_overlay! {
+16 | |     enum foreign::Shape as MissingVariantC {
+17 | |         #[tag] tag: [u8; 4],
+18 | |         #[probe(foreign::Shape::Circle(1.1))]
+...  |
+22 | | }
+   | |_^ pattern `&Shape::Rect { .. }` not covered
+   |
+note: `Shape` defined here
+  --> tests/ui/fail/../support/foreign.rs
+   |
+   | pub enum Shape {
+   |          ^^^^^
+   |     Circle(f32),
+   |     Rect { w: f32, h: f32 },
+   |     ---- not covered
+   = note: the matched value is of type `&Shape`
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
+   |
+22 ~ },
+23 + &Shape::Rect { .. } => todo!()
+   |
+
+error[E0277]: enum tags are 1, 2, 4 or 8 bytes, not Tag<3>
+  --> tests/ui/fail/enum_declaration.rs:24:1
+   |
+24 | / unsafe_c_overlay! {
+25 | |     enum foreign::NarrowTag as ThreeByteTagC {
+26 | |         #[tag] tag: [u8; 3],
+27 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+...  |
+31 | | }
+   | |_^ the trait `TagWidth` is not implemented for `Tag<3>`
+   |
+help: the following other types implement trait `TagWidth`
+  --> src/lib.rs
+   |
+   |         impl TagWidth for Tag<$n> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `Tag<1>`
+   |         `Tag<2>`
+   |         `Tag<4>`
+   |         `Tag<8>`
+...
+   | impl_tag_width!(1 => u8, "uint8_t"; 2 => u16, "uint16_t"; 4 => u32, "uint32_t"; 8 => u64, "uint64_t");
+   | ----------------------------------------------------------------------------------------------------- in this macro invocation
+   = note: this error originates in the derive macro `Clone` which comes from the expansion of the macro `impl_tag_width` (in Nightly builds, run with -Z macro-backtrace for more info)

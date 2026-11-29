@@ -86,6 +86,21 @@ unsafe_c_overlay! {
     }
 }
 
+unsafe_c_overlay! {
+    enum foreign::Shape as ShapeC {
+        #[tag] tag: [u8; 4],
+        #[probe(foreign::Shape::Circle(1.1))]
+        Circle { #[probe = 1.1] _0: f32 },
+        #[probe(foreign::Shape::Rect { w: 1.1, h: 2.2 })]
+        Rect { #[probe = 1.1] w: f32, #[probe = 2.2] h: f32 },
+        Empty {},
+    }
+}
+
+type OptionF32C = <Option<f32> as FfiField>::Overlay;
+type OptionVec3C = <Option<glam::Vec3> as FfiField>::Overlay;
+type EulerRotC = <glam::EulerRot as FfiField>::Overlay;
+
 /// Reads a real value through its overlay.
 fn view<T: FfiField>(value: &T) -> T::Overlay {
     // SAFETY: FfiField guarantees Overlay mirrors T
@@ -149,12 +164,43 @@ fn overlays_mirror_real_values() {
     let c: FlagsC = view(&foreign::Flags::new(false, true, false));
     assert_eq!((c.a, c.b, c.c), (false, true, false));
     assert!(round_trip::<foreign::Flags>(c).b);
+
+    // enums: the tag tells the variant, the active payload mirrors it, and code outside Rust switches variant by
+    // writing a whole payload, then the tag
+    // SAFETY: payloads are read only when the tag says they are active
+    unsafe {
+        let c: ShapeC = view(&foreign::Shape::Rect { w: 1.0, h: 2.0 });
+        assert_eq!((c.tag, c.Rect.w, c.Rect.h), (ShapeC::TAG_Rect, 1.0, 2.0));
+        assert_eq!(view(&foreign::Shape::Empty).tag, ShapeC::TAG_Empty);
+        let mut c: ShapeC = view(&foreign::Shape::Empty);
+        c.Circle._0 = 3.0;
+        c.tag = ShapeC::TAG_Circle;
+        assert!(matches!(
+            round_trip::<foreign::Shape>(c),
+            foreign::Shape::Circle(3.0)
+        ));
+
+        let o: OptionF32C = view(&Some(2.5f32));
+        assert_eq!((o.tag, o.Some._0), (OptionF32C::TAG_Some, 2.5));
+        assert_eq!(view(&None::<f32>).tag, OptionF32C::TAG_None);
+        let mut o: OptionVec3C = view(&None::<glam::Vec3>);
+        o.Some._0 = view(&glam::Vec3::new(1.0, 2.0, 3.0));
+        o.tag = OptionVec3C::TAG_Some;
+        assert_eq!(
+            round_trip::<Option<glam::Vec3>>(o),
+            Some(glam::Vec3::new(1.0, 2.0, 3.0))
+        );
+
+        let r: EulerRotC = view(&glam::EulerRot::XZXEx);
+        assert_eq!(r.tag, EulerRotC::TAG_XZXEx);
+        assert_ne!(EulerRotC::TAG_ZYX, EulerRotC::TAG_XZXEx);
+    }
 }
 
 #[test]
 fn generated_metadata() {
     // C declarations: own typedef only, field types first and once, `#[c_name]` respected
-    const FOO: &str = "typedef struct __attribute__((aligned(4))) foreign_Foo { uint8_t a; uint8_t _p0[3]; uint32_t b; } foreign_Foo;\n";
+    const FOO: &str = "typedef struct __attribute__((aligned(4))) foreign_Foo { uint8_t a; const uint8_t _p0_0, _p0_1, _p0_2; uint32_t b; } foreign_Foo;\n";
     const PAIR: &str = "typedef struct __attribute__((aligned(4))) FooPairC { foreign_Foo first; foreign_Foo second; } FooPairC;\n";
     let (foo, pair) = (
         <foreign::Foo as FfiField>::C_DECL,
@@ -187,4 +233,39 @@ fn generated_metadata() {
     );
     assert_eq!(<foreign::Mat3 as FfiField>::INIT_MASK, &[true; 36]);
     assert_eq!(<foreign::Vec3A as FfiField>::INIT_MASK, &[true; 16]);
+
+    // enums: a union of the tag and one struct per data variant, each starting with the tag; only the tag is
+    // initialized in every variant
+    let shape = <foreign::Shape as FfiField>::C_DECL;
+    assert_eq!(
+        shape.cdef,
+        "typedef union __attribute__((aligned(4))) ShapeC { const uint32_t tag; \
+         struct { const uint32_t _tag; float _0; } Circle; \
+         struct { const uint32_t _tag; float w; float h; } Rect; } ShapeC;\n"
+    );
+    assert!(
+        shape
+            .header
+            .contains("_Static_assert(offsetof(ShapeC, Rect.h) == 8, \"ShapeC.Rect.h offset\");")
+    );
+    assert_eq!(
+        <foreign::Shape as FfiField>::INIT_MASK,
+        &[[true; 4], [false; 4], [false; 4]].concat()[..]
+    );
+    assert_eq!(
+        <Option<f32> as FfiField>::C_DECL.cdef,
+        "typedef union __attribute__((aligned(4))) OptionF32C { const uint32_t tag; \
+         struct { const uint32_t _tag; float _0; } Some; } OptionF32C;\n"
+    );
+    assert_eq!(
+        <glam::EulerRot as FfiField>::C_DECL.cdef,
+        "typedef union __attribute__((aligned(1))) EulerRotC { const uint8_t tag; } EulerRotC;\n"
+    );
+
+    // niche-free: every bit pattern is valid, so the type can be an enum payload
+    const {
+        assert!(<glam::Vec3 as FfiField>::NICHE_FREE && <foreign::FooPair as FfiField>::NICHE_FREE);
+        assert!(!<bool as FfiField>::NICHE_FREE && !<foreign::Flags as FfiField>::NICHE_FREE);
+        assert!(!<foreign::Shape as FfiField>::NICHE_FREE);
+    }
 }
