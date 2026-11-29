@@ -165,6 +165,61 @@ pub enum Niche {
     B,
 }
 
+/// Niche-filled: byte 0 is `B`'s `bool`, so declaring `B { _0 }` alone would hide where the variant really lives.
+#[derive(Clone, Copy)]
+pub enum NicheFill {
+    A(u8),
+    B(u8, bool),
+}
+
+/// A single variant has no tag at all.
+#[derive(Clone, Copy)]
+pub enum Single {
+    A(u8, u32),
+}
+
+/// Two dataful variants of the same size.
+#[derive(Clone, Copy)]
+pub enum Pair {
+    A(u32, u32),
+    B(u32, u32),
+}
+
+/// Three variants: a `u8` tag, `Flag`'s byte at 1, `S`'s `u32` at 4.
+#[derive(Clone, Copy)]
+pub enum Hidden {
+    N,
+    S(u32),
+    Flag(u8),
+}
+
+/// The tag is 4 bytes, the first is enough to tell `N` and `S` apart on little-endian.
+#[derive(Clone, Copy)]
+pub enum Wide {
+    N,
+    S(u32),
+}
+
+/// A zero-sized field in a variant.
+#[derive(Clone, Copy)]
+pub enum Marked {
+    A(u32, core::marker::PhantomData<u8>),
+    B,
+}
+
+/// An enum inside a struct.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Holder {
+    pub shape: Shape,
+    pub x: u32,
+}
+impl Holder {
+    pub const fn new(shape: Shape, x: u32) -> Self {
+        Self { shape, x }
+    }
+}
+
 #[derive(Clone)]
 pub struct Named {
     pub name: String,

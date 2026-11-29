@@ -1,4 +1,5 @@
-//! Expect: a data variant without a probe, a missing variant (non-exhaustive match), a 3-byte tag
+//! Expect: a data variant without a probe, a missing variant (non-exhaustive match), a 3-byte tag, `#[opaque]` in a
+//! variant (variant fields are public), `#[zst]` on a field that isn't zero-sized
 #[path = "../support/foreign.rs"]
 mod foreign;
 use bevy_mod_scripting_ffi::unsafe_c_overlay;
@@ -26,6 +27,25 @@ unsafe_c_overlay! {
         #[tag] tag: [u8; 3],
         #[probe(foreign::NarrowTag::A(0x1122_3344))]
         A { #[pad] _p0: [u8; 1], #[probe = 0x1122_3344] _0: u32 },
+        B {},
+    }
+}
+
+unsafe_c_overlay! {
+    enum foreign::Pair as OpaqueVariantC {
+        #[tag] tag: [u8; 4],
+        #[probe(foreign::Pair::A(0x1122_3344, 0x5566_7788))]
+        A { #[opaque] #[probe = 0x1122_3344] _0: u32, #[probe = 0x5566_7788] _1: u32 },
+        #[probe(foreign::Pair::B(0x1122_3344, 0x5566_7788))]
+        B { #[probe = 0x1122_3344] _0: u32, #[probe = 0x5566_7788] _1: u32 },
+    }
+}
+
+unsafe_c_overlay! {
+    enum foreign::Marked as NotZeroSizedC {
+        #[tag] tag: [u8; 4],
+        #[probe(foreign::Marked::A(0x1122_3344, core::marker::PhantomData))]
+        A { #[zst] _0: u32, #[zst] _1: core::marker::PhantomData<u8> },
         B {},
     }
 }

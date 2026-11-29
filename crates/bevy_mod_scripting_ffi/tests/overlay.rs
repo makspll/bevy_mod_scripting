@@ -97,7 +97,26 @@ unsafe_c_overlay! {
     }
 }
 
+unsafe_c_overlay! {
+    enum foreign::Marked as MarkedC {
+        #[tag] tag: [u8; 4],
+        #[probe(foreign::Marked::A(0x1122_3344, core::marker::PhantomData))]
+        A { #[probe = 0x1122_3344] _0: u32, #[zst] _1: core::marker::PhantomData<u8> },
+        B {},
+    }
+}
+
+unsafe_c_overlay! {
+    // an enum field is probed by its tag and the probed variant's payload, zero tag bytes included
+    #[probe(foreign::Holder::new(foreign::Shape::Rect { w: 1.1, h: 2.2 }, 0x1122_3344))]
+    foreign::Holder as HolderC {
+        #[probe = foreign::Shape::Rect { w: 1.1, h: 2.2 }] shape: foreign::Shape,
+        #[probe = 0x1122_3344] x: u32,
+    }
+}
+
 type OptionF32C = <Option<f32> as FfiField>::Overlay;
+type OptionVec4C = <Option<glam::Vec4> as FfiField>::Overlay;
 type OptionVec3C = <Option<glam::Vec3> as FfiField>::Overlay;
 type EulerRotC = <glam::EulerRot as FfiField>::Overlay;
 
@@ -194,6 +213,27 @@ fn overlays_mirror_real_values() {
         let r: EulerRotC = view(&glam::EulerRot::XZXEx);
         assert_eq!(r.tag, EulerRotC::TAG_XZXEx);
         assert_ne!(EulerRotC::TAG_ZYX, EulerRotC::TAG_XZXEx);
+
+        // the whole tag is declared (16 bytes on SIMD backends): writing it over garbage gives the real bytes
+        const N: usize = size_of::<Option<glam::Vec4>>();
+        let v = glam::Vec4::new(1.0, 2.0, 3.0, 4.0);
+        let mut o: OptionVec4C = core::mem::transmute([0xFFu8; N]);
+        o.Some._0 = view(&v);
+        o.tag = OptionVec4C::TAG_Some;
+        // every byte of `Some(v)` is initialized, the tag and the payload
+        assert_eq!(
+            core::mem::transmute::<OptionVec4C, [u8; N]>(o),
+            core::mem::transmute::<Option<glam::Vec4>, [u8; N]>(Some(v))
+        );
+
+        let m: MarkedC = view(&foreign::Marked::A(7, core::marker::PhantomData));
+        assert_eq!((m.tag, m.A._0), (MarkedC::TAG_A, 7));
+
+        let h: HolderC = view(&foreign::Holder::new(foreign::Shape::Circle(2.0), 9));
+        assert_eq!(
+            (h.shape.tag, h.shape.Circle._0, h.x),
+            (ShapeC::TAG_Circle, 2.0, 9)
+        );
     }
 }
 
