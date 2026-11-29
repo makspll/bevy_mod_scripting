@@ -1,0 +1,110 @@
+error[E0080]: evaluation panicked: the probe of `WrongVariantC::Circle` is another variant
+ --> tests/ui/fail/enum_checks.rs:8:28
+  |
+8 |     enum foreign::Shape as WrongVariantC {
+  |                            ^^^^^^^^^^^^^ evaluation of `_` failed here
+  |
+  = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `HighTagC::A` and `HighTagC::B` have the same tag bytes, declare the whole tag with `#[tag]`
+  --> tests/ui/fail/enum_checks.rs:19:30
+   |
+19 |     enum foreign::HighTag as HighTagC {
+   |                              ^^^^^^^^ evaluation of `_` failed here
+   |
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: reading memory at alloc5423[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
+  --> tests/ui/fail/enum_checks.rs:29:32
+   |
+29 |     enum foreign::NarrowTag as NarrowTagC {
+   |                                ^^^^^^^^^^ evaluation of `_` failed here
+   |
+   = note: the raw bytes of the constant (size: 1, align: 1) {
+               __                                              │ ░
+           }
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `NicheC::A::_0` has invalid bit patterns (e.g. a `bool` or an enum), enum payloads must be niche-free
+  --> tests/ui/fail/enum_checks.rs:38:28
+   |
+38 |     enum foreign::Niche as NicheC {
+   |                            ^^^^^^ evaluation of `_` failed here
+   |
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: reading memory at alloc6239[0x0..0x4], but memory is uninitialized at [0x1..0x4], and this operation requires initialized memory
+  --> tests/ui/fail/enum_checks.rs:28:1
+   |
+28 | / unsafe_c_overlay! {
+29 | |     enum foreign::NarrowTag as NarrowTagC {
+30 | |         #[tag] tag: [u8; 4],
+31 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+...  |
+35 | | }
+   | |_^ evaluation of `NarrowTagC::TAG_A` failed inside this call
+   |
+   = note: the raw bytes of the constant (size: 4, align: 4) {
+                00 __ __ __                                     │ .░░░
+            }
+note: inside `bevy_mod_scripting_ffi::__private::read_prefix::<ManuallyDrop<NarrowTag>, u32>`
+ --> src/lib.rs
+  |
+  |         unsafe { (value as *const T).cast::<O>().read_unaligned() }
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+  = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/fail/enum_checks.rs:29:32
+   |
+29 |       enum foreign::NarrowTag as NarrowTagC {
+   |  ________________________________^
+30 | |         #[tag] tag: [u8; 4],
+31 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+32 | |         A { #[probe = 0x1122_3344] _0: u32 },
+   | |_________^
+
+error[E0080]: reading memory at alloc6244[0x0..0x4], but memory is uninitialized at [0x1..0x4], and this operation requires initialized memory
+  --> tests/ui/fail/enum_checks.rs:28:1
+   |
+28 | / unsafe_c_overlay! {
+29 | |     enum foreign::NarrowTag as NarrowTagC {
+30 | |         #[tag] tag: [u8; 4],
+31 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+...  |
+35 | | }
+   | |_^ evaluation of `NarrowTagC::TAG_B` failed inside this call
+   |
+   = note: the raw bytes of the constant (size: 4, align: 4) {
+                01 __ __ __                                     │ .░░░
+            }
+note: inside `bevy_mod_scripting_ffi::__private::read_prefix::<ManuallyDrop<NarrowTag>, u32>`
+ --> src/lib.rs
+  |
+  |         unsafe { (value as *const T).cast::<O>().read_unaligned() }
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+  = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/fail/enum_checks.rs:29:32
+   |
+29 |       enum foreign::NarrowTag as NarrowTagC {
+   |  ________________________________^
+30 | |         #[tag] tag: [u8; 4],
+31 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+32 | |         A { #[probe = 0x1122_3344] _0: u32 },
+33 | |         B {},
+   | |_________^
+
+note: erroneous constant encountered
+  --> tests/ui/fail/enum_checks.rs:28:1
+   |
+28 | / unsafe_c_overlay! {
+29 | |     enum foreign::NarrowTag as NarrowTagC {
+30 | |         #[tag] tag: [u8; 4],
+31 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+...  |
+35 | | }
+   | |_^
+   |
+   = note: this note originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
