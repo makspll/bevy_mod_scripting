@@ -461,13 +461,12 @@ impl EnumLayout<'_> {
                 );
             }
             // every tag byte is read: const eval rejects reading padding, so a tag over padding fails here
-            let (image, mut i, mut sum) = (probes[v].probe.image, 0, 0u32);
+            let (image, mut i) = (probes[v].probe.image, 0);
             while i < self.tag_len {
                 // SAFETY: not at runtime, const eval reports an uninitialized byte as an error
-                sum += unsafe { image[i].assume_init() } as u32;
+                let _ = unsafe { image[i].assume_init() };
                 i += 1;
             }
-            let _ = sum;
             self.variants[v]
                 .layout
                 .check::<N>(core::slice::from_ref(&probes[v].probe));
