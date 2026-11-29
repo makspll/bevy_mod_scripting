@@ -1,0 +1,17 @@
+error: only one variant can be `#[untagged]`, the one whose field holds the tag
+  --> tests/ui/fail/enum_niche_declaration.rs:14:9
+   |
+14 |         B {},
+   |         ^
+
+error: `#[untagged]` is the variant whose field holds the tag, `B` has no fields
+  --> tests/ui/fail/enum_niche_declaration.rs:24:9
+   |
+24 |         B {},
+   |         ^
+
+error: a tag of its own is at offset 0, pads before it are only for a niche enum (an `#[untagged]` variant holding the tag)
+  --> tests/ui/fail/enum_niche_declaration.rs:30:16
+   |
+30 |         #[pad] _p0: [u8; 4],
+   |                ^^^

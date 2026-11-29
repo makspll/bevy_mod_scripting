@@ -80,3 +80,9 @@ void bms_ffi_OptionVec3C_set_some(OptionVec3C *o, uint32_t tag, float x, float y
 
 uint8_t bms_ffi_EulerRotC_tag(const EulerRotC *r) { return r->tag; }
 void bms_ffi_EulerRotC_set(EulerRotC *r, uint8_t tag) { *(uint8_t *)&r->tag = tag; }
+
+/* A niche enum: the tag overlaps `Some`'s entity index, `Some` is active when it is not `TAG_None`. */
+uint32_t bms_ffi_OptionEntityC_tag(const OptionEntityC *o) { return o->tag; }
+uint64_t bms_ffi_OptionEntityC_bits(const OptionEntityC *o) {
+    return (uint64_t)o->Some._0.index | ((uint64_t)o->Some._0.generation << 32);
+}

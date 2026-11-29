@@ -10,6 +10,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+bevy_ecs = { workspace = true }
 bevy_mod_scripting_ffi = { workspace = true }
 glam = { workspace = true, features = ["std"] }
 

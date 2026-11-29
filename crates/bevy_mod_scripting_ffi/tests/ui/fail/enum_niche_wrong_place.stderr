@@ -1,0 +1,60 @@
+error[E0080]: reading memory at alloc1972[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
+  --> tests/ui/fail/enum_niche_wrong_place.rs:18:31
+   |
+18 |     enum foreign::GapNiche as GapNicheC {
+   |                               ^^^^^^^^^ evaluation of `_` failed here
+   |
+   = note: the raw bytes of the constant (size: 1, align: 1) {
+               __                                              │ ░
+           }
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: reading memory at alloc2001[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
+  --> tests/ui/fail/enum_niche_wrong_place.rs:17:1
+   |
+17 | / unsafe_c_overlay! {
+18 | |     enum foreign::GapNiche as GapNicheC {
+19 | |         #[tag] tag: [u8; 1],
+20 | |         #[untagged]
+...  |
+25 | | }
+   | |_^ evaluation of `GapNicheC::TAG_B` failed inside this call
+   |
+   = note: the raw bytes of the constant (size: 1, align: 1) {
+               __                                              │ ░
+           }
+note: inside `bevy_mod_scripting_ffi::__private::read_at::<ManuallyDrop<GapNiche>, u8>`
+  --> src/lib.rs
+   |
+   | /             (value as *const T)
+   | |                 .cast::<u8>()
+   | |                 .add(offset)
+   | |                 .cast::<O>()
+   | |                 .read_unaligned()
+   | |_________________________________^ the failure occurred here
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/ui/fail/enum_niche_wrong_place.rs:18:31
+   |
+18 |       enum foreign::GapNiche as GapNicheC {
+   |  _______________________________^
+19 | |         #[tag] tag: [u8; 1],
+20 | |         #[untagged]
+21 | |         #[probe(foreign::GapNiche::A(foreign::Gap::new(0x1122, NonZeroU8::new(0x33).unwrap())))]
+22 | |         A { #[probe = foreign::Gap::new(0x1122, NonZeroU8::new(0x33).unwrap())] _0: foreign::Gap },
+23 | |         B {},
+   | |_________^
+
+note: erroneous constant encountered
+  --> tests/ui/fail/enum_niche_wrong_place.rs:17:1
+   |
+17 | / unsafe_c_overlay! {
+18 | |     enum foreign::GapNiche as GapNicheC {
+19 | |         #[tag] tag: [u8; 1],
+20 | |         #[untagged]
+...  |
+25 | | }
+   | |_^
+   |
+   = note: this note originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)

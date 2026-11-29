@@ -3,6 +3,9 @@
 #[path = "ui/support/foreign.rs"]
 mod foreign;
 
+use core::num::{NonZeroU8, NonZeroU32};
+
+use bevy_ecs::entity::Entity;
 use bevy_mod_scripting_ffi::{CDecl, CNameConflict, FfiField, cdef, unsafe_c_overlay};
 
 unsafe_c_overlay! {
@@ -115,6 +118,92 @@ unsafe_c_overlay! {
     }
 }
 
+// a private niche field (`#[opaque]`), declared per endianness like bevy's `Entity`
+#[cfg(target_endian = "little")]
+unsafe_c_overlay! {
+    #[probe(foreign::Id::from_bits(0x1122_3344_5566_7788))]
+    foreign::Id as IdC {
+        #[opaque] #[probe = NonZeroU32::new(0x5566_7788).unwrap()] index: NonZeroU32,
+        #[opaque] #[probe = 0x1122_3344] generation: u32,
+    }
+}
+
+#[cfg(target_endian = "big")]
+unsafe_c_overlay! {
+    #[probe(foreign::Id::from_bits(0x1122_3344_5566_7788))]
+    foreign::Id as IdC {
+        #[opaque] #[probe = 0x1122_3344] generation: u32,
+        #[opaque] #[probe = NonZeroU32::new(0x5566_7788).unwrap()] index: NonZeroU32,
+    }
+}
+
+// niche enums: `None` is an invalid value of `Some`'s field, at the declared tag bytes (after pads on big-endian)
+#[cfg(target_endian = "little")]
+unsafe_c_overlay! {
+    enum foreign::MaybeId as MaybeIdC {
+        #[tag] tag: [u8; 4],
+        #[untagged]
+        #[probe(foreign::MaybeId::Some(foreign::Id::from_bits(0x1122_3344_5566_7788)))]
+        Some { #[probe = foreign::Id::from_bits(0x1122_3344_5566_7788)] _0: foreign::Id },
+        None {},
+    }
+}
+
+#[cfg(target_endian = "big")]
+unsafe_c_overlay! {
+    enum foreign::MaybeId as MaybeIdC {
+        #[pad] _p0: [u8; 4],
+        #[tag] tag: [u8; 4],
+        #[untagged]
+        #[probe(foreign::MaybeId::Some(foreign::Id::from_bits(0x1122_3344_5566_7788)))]
+        Some { #[probe = foreign::Id::from_bits(0x1122_3344_5566_7788)] _0: foreign::Id },
+        None {},
+    }
+}
+
+unsafe_c_overlay! {
+    #[probe(foreign::Gap::new(0x1122, NonZeroU8::new(0x33).unwrap()))]
+    foreign::Gap as GapC {
+        #[probe = 0x1122] a: u16,
+        #[probe = NonZeroU8::new(0x33).unwrap()] b: NonZeroU8,
+        #[pad] _p0: [u8; 1],
+    }
+}
+
+unsafe_c_overlay! {
+    // the niche after pads: C keeps the tag in an anonymous struct
+    enum foreign::GapNiche as GapNicheC {
+        #[pad] _p0: [u8; 2],
+        #[tag] tag: [u8; 1],
+        #[untagged]
+        #[probe(foreign::GapNiche::A(foreign::Gap::new(0x1122, NonZeroU8::new(0x33).unwrap())))]
+        A { #[probe = foreign::Gap::new(0x1122, NonZeroU8::new(0x33).unwrap())] _0: foreign::Gap },
+        B {},
+    }
+}
+
+unsafe_c_overlay! {
+    enum foreign::Niche as NicheC {
+        #[tag] tag: [u8; 1],
+        #[untagged]
+        #[probe(foreign::Niche::A(true))]
+        A { #[probe = true] _0: bool },
+        B {},
+    }
+}
+
+unsafe_c_overlay! {
+    // a niche enum field is probed by its variant too, the untagged one when no tag matches
+    #[probe(foreign::Slot::new(Some(Entity::from_bits(0x1122_3344_5566_7788)), 0x0102_0304))]
+    foreign::Slot as SlotC {
+        #[probe = Some(Entity::from_bits(0x1122_3344_5566_7788))] target: Option<Entity>,
+        #[probe = 0x0102_0304] x: u32,
+        #[pad] _p0: [u8; 4],
+    }
+}
+
+type OptionNonZeroU32C = <Option<NonZeroU32> as FfiField>::Overlay;
+type OptionEntityC = <Option<Entity> as FfiField>::Overlay;
 type OptionF32C = <Option<f32> as FfiField>::Overlay;
 type OptionVec4C = <Option<glam::Vec4> as FfiField>::Overlay;
 type OptionVec3C = <Option<glam::Vec3> as FfiField>::Overlay;
@@ -234,6 +323,35 @@ fn overlays_mirror_real_values() {
             (h.shape.tag, h.shape.Circle._0, h.x),
             (ShapeC::TAG_Circle, 2.0, 9)
         );
+
+        // niche enums: the untagged variant's field holds the tag, `TAG_*` are its invalid values naming the others
+        let o: OptionNonZeroU32C = view(&NonZeroU32::new(7));
+        assert_eq!(o.Some._0.get(), 7);
+        assert_eq!(view(&None::<NonZeroU32>).tag, OptionNonZeroU32C::TAG_None);
+        let e = Entity::from_bits(0x0000_0002_0000_0005);
+        let o: OptionEntityC = view(&Some(e));
+        // C sees the index as stored, `index ^ u32::MAX`
+        assert_eq!(
+            (o.Some._0.index.get() ^ u32::MAX, o.Some._0.generation),
+            (e.index_u32(), 2)
+        );
+        assert_eq!(round_trip::<Option<Entity>>(o), Some(e));
+        assert!(view(&foreign::Niche::A(true)).A._0);
+        assert_eq!(view(&foreign::Niche::B).tag, NicheC::TAG_B);
+        // on big-endian these tags sit after pads, as `tag.value`
+        #[cfg(target_endian = "little")]
+        {
+            assert_eq!(view(&None::<Entity>).tag, OptionEntityC::TAG_None);
+            assert_eq!(view(&foreign::MaybeId::None).tag, MaybeIdC::TAG_None);
+            let s: SlotC = view(&foreign::Slot::new(None, 3));
+            assert_eq!((s.target.tag, s.x), (OptionEntityC::TAG_None, 3));
+        }
+        let g: GapNicheC = view(&foreign::GapNiche::A(foreign::Gap::new(
+            7,
+            NonZeroU8::new(9).unwrap(),
+        )));
+        assert_eq!((g.A._0.a, g.A._0.b.get()), (7, 9));
+        assert_eq!(view(&foreign::GapNiche::B).tag.value, GapNicheC::TAG_B);
     }
 }
 
@@ -311,10 +429,49 @@ fn generated_metadata() {
         "typedef union __attribute__((aligned(1))) EulerRotC { const uint8_t tag; } EulerRotC;\n"
     );
 
+    // niche types are `const` in C: writing an invalid value (a zero `NonZeroU32`) would be UB. A niche enum has no
+    // tag of its own, `tag` overlaps the untagged variant's field
+    assert_eq!(
+        <Option<NonZeroU32> as FfiField>::C_DECL.cdef,
+        "typedef union __attribute__((aligned(4))) OptionNonZeroU32C { const uint32_t tag; \
+         struct { const uint32_t _0; } Some; } OptionNonZeroU32C;\n"
+    );
+    #[cfg(target_endian = "little")]
+    {
+        assert_eq!(
+            <Entity as FfiField>::C_DECL.cdef,
+            "typedef struct __attribute__((aligned(8))) EntityC { const uint32_t index; uint32_t generation; } \
+             EntityC;\n"
+        );
+        assert_eq!(
+            <Option<Entity> as FfiField>::C_DECL.cdef,
+            "typedef union __attribute__((aligned(8))) OptionEntityC { const uint32_t tag; \
+             struct { EntityC _0; } Some; } OptionEntityC;\n"
+        );
+        assert_eq!(
+            <Option<Entity> as FfiField>::ALWAYS_INITIALIZED_MASK,
+            &[[true; 4], [false; 4]].concat()[..]
+        );
+    }
+    // a tag after pads sits in an anonymous struct, so it is still `tag`
+    let gap_niche = <foreign::GapNiche as FfiField>::C_DECL;
+    assert_eq!(
+        gap_niche.cdef,
+        "typedef union __attribute__((aligned(2))) GapNicheC { struct { const uint8_t _p0_0, _p0_1; \
+         const uint8_t tag; }; struct { GapC _0; } A; } GapNicheC;\n"
+    );
+    assert!(
+        gap_niche
+            .header
+            .contains("_Static_assert(offsetof(GapNicheC, tag) == 2, \"GapNicheC.tag offset\");")
+    );
+
     // niche-free: every bit pattern is valid, so the type can be an enum payload
     const {
         assert!(<glam::Vec3 as FfiField>::NICHE_FREE && <foreign::FooPair as FfiField>::NICHE_FREE);
         assert!(!<bool as FfiField>::NICHE_FREE && !<foreign::Flags as FfiField>::NICHE_FREE);
         assert!(!<foreign::Shape as FfiField>::NICHE_FREE);
+        assert!(!<NonZeroU32 as FfiField>::NICHE_FREE && !<Entity as FfiField>::NICHE_FREE);
+        assert!(!<Option<Entity> as FfiField>::NICHE_FREE);
     }
 }
