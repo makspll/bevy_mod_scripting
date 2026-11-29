@@ -554,7 +554,7 @@ const fn expected_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool
 }
 
 /// Which variant a real enum value is, read from its bytes like C would: the one whose tag it starts with. `None` if
-/// `variants` is empty (not an enum).
+/// `variants` is empty (not an enum). Panics if no tag matches, which a real value of a checked enum can't do.
 ///
 /// Struct overlays only see their fields as bytes and a [`FieldKind`], not the enum type, so they can't `match`. The
 /// tag lookup is sound because the enum's own overlay proved its tags distinct and whole, and `variants` holds the
@@ -563,6 +563,9 @@ const fn variant_of(
     variants: &'static [VariantBytes],
     value: &[MaybeUninit<u8>],
 ) -> Option<&'static VariantBytes> {
+    if variants.is_empty() {
+        return None;
+    }
     let mut variant_idx = 0;
     while variant_idx < variants.len() {
         let tag = variants[variant_idx].tag;
@@ -577,7 +580,9 @@ const fn variant_of(
         }
         variant_idx += 1;
     }
-    None
+    // `VARIANTS` lists every variant (exhaustive `match`) with the tag of a real value, so a real value matches one;
+    // falling back to the tag-only mask instead would silently stop checking the payload
+    concat_panic!("enum value matches no variant's tag: a bug in `unsafe_c_overlay!`")
 }
 
 /// `image[image_offset..]` starts with `value` on the bytes where `mask` is true; other bytes are never read.
