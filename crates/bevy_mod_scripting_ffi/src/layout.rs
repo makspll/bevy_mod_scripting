@@ -101,11 +101,35 @@ pub struct Probe<'a> {
 
 impl Layout<'_> {
     /// The bytes of the real type the declared fields initialize. `N` is the real type's size.
+    ///
+    /// ```text
+    /// Foo { a: u8, #[pad] _p0: [u8; 3], b: u32 }
+    /// byte   0  1  2  3  4  5  6  7
+    ///        a  _p0_____  b_________
+    /// mask   T  F  F  F   T  T  T  T
+    /// ```
     pub const fn always_initialized_mask<const N: usize>(&self) -> [bool; N] {
         self.mask_where::<N>(None)
     }
 
     /// Checks the declared layout against the real type, then each probe. `N` is the real type's size.
+    ///
+    /// Each probe is a real value (`image`) with known field values (`expected`). Every declared field's value must be
+    /// in the image at the field's overlay offset (stored), have no zero bytes (non-zero, else any zeroed memory
+    /// matches), and occur only once in the image (unique, else swapped equal fields would match too):
+    ///
+    /// ```text
+    /// #[probe(Vec3::new(1.1, 2.2, 3.3))]
+    /// image     cd cc 8c 3f | cd cc 0c 40 | 33 33 53 40
+    /// declared  x @0          y @4          z @8
+    /// y = 2.2   ..........    cd cc 0c 40   stored ✓, no zero byte ✓, found once ✓
+    ///
+    /// declared  y @0, x @4 (swapped): image @0 is 1.1, not 2.2 → "probe failed: `Vec3C::y` expected `2.2`"
+    /// #[probe(Vec3::new(1.1, 1.1, 3.3))]: 1.1 occurs at 0 and 4 → "also occurs elsewhere in the probe"
+    /// ```
+    ///
+    /// With several probes (a `bool` has one non-zero value), each byte must be non-zero in at least one probe and
+    /// each value unique in at least one.
     ///
     /// Panics at compile time with what is wrong.
     #[track_caller]
@@ -242,6 +266,14 @@ impl Layout<'_> {
     }
 
     /// Fields are aligned and at their struct offsets, and add up to the real type.
+    ///
+    /// A cursor walks the declaration, pads advancing it by their length and fields by their size:
+    ///
+    /// ```text
+    /// NarrowTag::A { #[pad] _p0: [u8; 3], _0: u32 }, after the 1-byte tag pad
+    /// _tag → 1 │ _p0 → 4 │ _0: 4 % 4 == 0 ✓, offset_in_overlay 4 == 4 ✓ → 8
+    /// without _p0:   _0: 1 % 4 != 0 → "`_0` is misaligned, declare the padding before it with `#[pad]`"
+    /// ```
     #[track_caller]
     const fn check_layout(&self) {
         let (overlay, target) = (self.overlay, self.target);
@@ -303,6 +335,14 @@ impl Layout<'_> {
 
     /// The initialized bytes of the declared fields. With a `probe`, only the fields it expects a value for, each with
     /// the bytes its value initializes (an enum field's probed variant).
+    ///
+    /// ```text
+    /// Holder { shape: Shape, x: u32 }, probed with #[probe = Shape::Circle(1.1)] shape, #[probe = _] x
+    /// byte          0  1  2  3 | 4  5  6  7 | 8  9 10 11 | 12 13 14 15
+    ///               shape tag    Circle._0    (Rect.h)     x
+    /// None          T  T  T  T   F  F  F  F   F  F  F  F   T  T  T  T     every value: shape's tag, x
+    /// Some(probe)   T  T  T  T   T  T  T  T   F  F  F  F   F  F  F  F     Circle's bytes, x left out (`_`)
+    /// ```
     const fn mask_where<const N: usize>(&self, probe: Option<&Probe>) -> [bool; N] {
         let mut out = [false; N];
         let (mut field_idx, mut declared_offset) = (0, 0);
@@ -378,6 +418,12 @@ pub struct VariantProbe<'a> {
 
 impl EnumLayout<'_> {
     /// The bytes initialized in every variant: the tag. `N` is the real type's size.
+    ///
+    /// ```text
+    /// Shape { Circle(f32), Rect { w: f32, h: f32 }, Empty }, #[tag] tag: [u8; 4]
+    /// byte   0  1  2  3 | 4  5  6  7 | 8  9 10 11
+    /// mask   T  T  T  T   F  F  F  F   F  F  F  F     payload bytes depend on the variant
+    /// ```
     pub const fn always_initialized_mask<const N: usize>(&self) -> [bool; N] {
         let mut out = [false; N];
         let mut tag_byte = 0;
@@ -389,6 +435,13 @@ impl EnumLayout<'_> {
     }
 
     /// The bytes variant `variant_idx` initializes: the tag and its declared fields. `N` is the real type's size.
+    ///
+    /// ```text
+    /// byte     0  1  2  3 | 4  5  6  7 | 8  9 10 11
+    /// Circle   T  T  T  T   T  T  T  T   F  F  F  F     tag, _0
+    /// Rect     T  T  T  T   T  T  T  T   T  T  T  T     tag, w, h
+    /// Empty    T  T  T  T   F  F  F  F   F  F  F  F     tag
+    /// ```
     pub const fn variant_mask<const N: usize>(&self, variant_idx: usize) -> [bool; N] {
         let mut out = self.variants[variant_idx].layout.mask_where::<N>(None);
         let mut tag_byte = 0;
@@ -403,6 +456,16 @@ impl EnumLayout<'_> {
     /// `image`, 0xFF in every other byte (pads, undeclared tail, padding inside fields). Reading this back as the real
     /// type and finding variant `variant_idx` proves the declared tag is the whole tag: an undeclared tag byte would be
     /// 0xFF here. `N` is the real type's size.
+    ///
+    /// ```text
+    /// Wide { N, S(u32) }, whose real tag is 4 bytes, declared wrongly as #[tag] tag: [u8; 1]
+    /// image of S(0x11223344)   01 00 00 00 | 44 33 22 11
+    /// declared                 tag           _0
+    /// poisoned                 01 FF FF FF | 44 33 22 11
+    /// read back as Wide        tag 0xFFFFFF01 is no variant → "enum value has invalid tag: 0xffffff01"
+    ///
+    /// declared as #[tag] tag: [u8; 4], poisoned equals the image and reads back as S ✓
+    /// ```
     pub const fn poisoned<const N: usize>(
         &self,
         variant_idx: usize,
@@ -441,6 +504,21 @@ impl EnumLayout<'_> {
 
     /// Checks the overlay against the real type, then each variant's payload against its probe (one per variant, in
     /// order), and that the tags tell the variants apart. `N` is the real type's size.
+    ///
+    /// Each variant's payload is checked as a [`Layout`] starting with a pad over the tag, so [`Layout::check`] only
+    /// sees the fields; the tag bytes are checked here:
+    ///
+    /// ```text
+    /// tag over padding: NarrowTag (repr(u8): A(u32), B) declared as #[tag] tag: [u8; 4]
+    ///   image of A   00 ?? ?? ?? | 44 33 22 11      ?? = padding, uninitialized
+    ///   every tag byte is read → const eval: "memory is uninitialized"
+    ///
+    /// tags must differ: HighTag (repr(u16): A(u16) = 0x100, B(u16) = 0x200) declared as #[tag] tag: [u8; 1]
+    ///   A   00 01 ..
+    ///   B   00 02 ..   byte 0 equal → "have the same tag bytes, declare the whole tag with `#[tag]`"
+    /// ```
+    ///
+    /// A tag too narrow whose bytes happen to differ is caught by [`EnumLayout::poisoned`].
     ///
     /// Panics at compile time with what is wrong.
     #[track_caller]
@@ -538,6 +616,16 @@ pub struct VariantBytes {
 
 /// The bytes `expected` initializes in a field, and how many of them lead as a tag: for an enum field its variant's
 /// (see [`variant_of`]), else the field type's [`FfiField::ALWAYS_INITIALIZED_MASK`].
+///
+/// ```text
+/// y: f32 = 2.2                        cd cc 0c 40                            → [T; 4], tag_len 0
+/// shape: Shape = Rect { w: 1.1, h: 2.2 }
+///   expected.bytes                    01 00 00 00 | cd cc 8c 3f | cd cc 0c 40
+///   ALWAYS_INITIALIZED_MASK           T  T  T  T    F  F  F  F    F  F  F  F   tag only: w, h unchecked
+///   Rect's initialized_mask           T  T  T  T    T  T  T  T    T  T  T  T   → this, tag_len 4
+/// ```
+///
+/// `tag_len` lets the non-zero rule skip the tag, which the compiler chose and may contain zeros.
 const fn expected_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool], usize) {
     let FieldKind::Data {
         always_initialized_mask,
@@ -559,6 +647,12 @@ const fn expected_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool
 /// Struct overlays only see their fields as bytes and a [`FieldKind`], not the enum type, so they can't `match`. The
 /// tag lookup is sound because the enum's own overlay proved its tags distinct and whole, and `variants` holds the
 /// tags of real values from this build (`TAG_*`).
+///
+/// ```text
+/// variants      Circle: 00 00 00 00   Rect: 01 00 00 00   Empty: 02 00 00 00
+/// value         01 00 00 00 | cd cc 8c 3f | cd cc 0c 40
+///               ^^^^^^^^^^^ starts with Rect's tag → Some(Rect)
+/// ```
 const fn variant_of(
     variants: &'static [VariantBytes],
     value: &[MaybeUninit<u8>],
@@ -586,6 +680,13 @@ const fn variant_of(
 }
 
 /// `image[image_offset..]` starts with `value` on the bytes where `mask` is true; other bytes are never read.
+///
+/// ```text
+/// Foo { a: u8, b: u32 } in FooPair { first: Foo, second: Foo }, comparing `second` at image_offset 8
+/// image   .. .. .. .. .. .. .. .. | 11 ?? ?? ?? 44 33 22 11
+/// value                             11 ?? ?? ?? 44 33 22 11
+/// mask                              T  F  F  F  T  T  T  T     ?? (padding) never read → true
+/// ```
 const fn masked_eq(
     image: &[MaybeUninit<u8>],
     image_offset: usize,
@@ -608,6 +709,13 @@ const fn masked_eq(
 }
 
 /// The number of offsets of `image` at which `needle` occurs, comparing the bytes initialized in both.
+///
+/// ```text
+/// image (Vec3::new(1.1, 1.1, 3.3))   cd cc 8c 3f | cd cc 8c 3f | 33 33 53 40
+/// needle (1.1)                       cd cc 8c 3f   cd cc 8c 3f                → 2: x and y can't be told apart
+/// ```
+///
+/// Every offset is tried, not only field offsets, so a value can't also match straddling two fields.
 const fn occurrences(
     image: &[MaybeUninit<u8>],
     image_mask: &[bool],
