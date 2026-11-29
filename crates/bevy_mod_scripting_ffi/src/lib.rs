@@ -98,12 +98,13 @@
 //!   fields), zero-sized ones as `#[zst] _1: PhantomData<T>`
 //! - each probe is its variant, the tag bytes are initialized and differ between variants
 //! - the declared tag is the whole tag: each variant written as its tag and declared fields, 0xFF in every other byte,
-//!   reads back as that variant
-//! - payloads pass the struct checks, and their types are [`FfiField::NICHE_FREE`] (else the compiler could keep the
-//!   tag inside the payload)
+//!   reads back as that variant (a tag declared too narrow fails with rustc's `enum value has invalid tag: 0x..`)
+//! - payloads pass the struct checks with every field probed (no `_`), and their types are [`FfiField::NICHE_FREE`]
+//!   (else the compiler could keep the tag inside the payload)
 //!
 //! Tags are 1, 2, 4 or 8 bytes, or 16 (`BmsTag128`, two `uint64_t` words in memory order) for align-16 payloads.
-//! An enum field of a struct overlay is probed by its tag and its probed variant's fields.
+//! An enum field of a struct overlay is probed by its tag and its probed variant's fields. One nested deeper (an enum
+//! inside a struct field) can't be probed: that field takes `#[probe = _]`.
 //!
 //! Fields in the wrong order fail the probe:
 //! ```compile_fail
