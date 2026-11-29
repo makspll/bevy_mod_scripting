@@ -1,8 +1,0 @@
-// #bench function/call typed args
-pub fn pre_bench() {
-    import_namespace("test_utils")
-}
-
-pub fn bench(test_utils) {
-    test_utils.noop_typed_args(1, "asd", [1, 2, 3], #{ asd: 1 });
-}
