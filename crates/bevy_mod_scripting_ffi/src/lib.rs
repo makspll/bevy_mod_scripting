@@ -70,6 +70,7 @@
 //! ```
 //! Padding whose size depends on the target or features is a const expression, e.g.
 //! `#[pad] _p0: [u8; size_of::<glam::Affine2>() - size_of::<glam::Mat2>() - size_of::<glam::Vec2>()]`.
+//! In C, pads are `const uint8_t` scalars (`_p0_0, _p0_1, ..`), since LuaJIT doesn't bounds-check arrays.
 //!
 //! Fields in the wrong order fail the probe:
 //! ```compile_fail
@@ -169,6 +170,65 @@ pub mod __private {
     pub use crate::layout::{Expected, Field, Layout, Probe};
     pub use const_format::concatcp;
     pub use core::mem::{ManuallyDrop, MaybeUninit, align_of, offset_of, size_of};
+
+    const PAD_TYPE: &str = " const uint8_t ";
+
+    /// The length of [`pad_decl`].
+    pub const fn pad_decl_len(name: &str, len: usize) -> usize {
+        if len == 0 {
+            return 0;
+        }
+        let (mut n, mut i) = (PAD_TYPE.len() + 1, 0);
+        while i < len {
+            n += name.len() + 1 + digits(i) + if i > 0 { 2 } else { 0 };
+            i += 1;
+        }
+        n
+    }
+
+    /// A pad of `len` bytes as C scalars, ` const uint8_t name_0, name_1;` (empty for `len == 0`). Scalars, because
+    /// LuaJIT doesn't bounds-check arrays, and `const` because pads are never written.
+    pub const fn pad_decl<const L: usize>(name: &str, len: usize) -> [u8; L] {
+        let mut out = [0u8; L];
+        if len == 0 {
+            return out;
+        }
+        let (mut at, mut i) = (push(&mut out, 0, PAD_TYPE.as_bytes()), 0);
+        while i < len {
+            if i > 0 {
+                at = push(&mut out, at, b", ");
+            }
+            at = push(&mut out, at, name.as_bytes());
+            at = push(&mut out, at, b"_");
+            let mut digit = digits(i);
+            while digit > 0 {
+                digit -= 1;
+                out[at] = b'0' + ((i / 10usize.pow(digit as u32)) % 10) as u8;
+                at += 1;
+            }
+            i += 1;
+        }
+        push(&mut out, at, b";");
+        out
+    }
+
+    const fn digits(mut n: usize) -> usize {
+        let mut d = 1;
+        while n >= 10 {
+            n /= 10;
+            d += 1;
+        }
+        d
+    }
+
+    const fn push(out: &mut [u8], at: usize, bytes: &[u8]) -> usize {
+        let mut i = 0;
+        while i < bytes.len() {
+            out[at + i] = bytes[i];
+            i += 1;
+        }
+        at + bytes.len()
+    }
 
     /// The bytes of `value`, possibly uninitialized.
     pub const fn bytes<T>(value: &T) -> &[MaybeUninit<u8>] {

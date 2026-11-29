@@ -74,7 +74,7 @@ _Static_assert(offsetof(Mat4C, y_axis) == 16, "Mat4C.y_axis offset");
 _Static_assert(offsetof(Mat4C, z_axis) == 32, "Mat4C.z_axis offset");
 _Static_assert(offsetof(Mat4C, w_axis) == 48, "Mat4C.w_axis offset");
 
-typedef struct BMS_ALIGN(16) Affine2C { Mat2C matrix2; Vec2C translation; uint8_t _p0[8]; } Affine2C;
+typedef struct BMS_ALIGN(16) Affine2C { Mat2C matrix2; Vec2C translation; const uint8_t _p0_0, _p0_1, _p0_2, _p0_3, _p0_4, _p0_5, _p0_6, _p0_7; } Affine2C;
 _Static_assert(sizeof(Affine2C) == 32, "Affine2C size");
 _Static_assert(_Alignof(Affine2C) == 16, "Affine2C align");
 _Static_assert(offsetof(Affine2C, matrix2) == 0, "Affine2C.matrix2 offset");

@@ -342,14 +342,14 @@ impl Overlay {
             .flat_map(|Field { ident, kind }| {
                 let field = lit(ident.to_string());
                 match kind {
-                    // computed pads can be empty (e.g. depending on glam's `scalar-math`), C has no empty arrays
-                    Kind::Pad { len } => vec![quote! {
-                        if (#len) as usize == 0 {
-                            ""
-                        } else {
-                            #p::concatcp!(" uint8_t ", #field, "[", (#len) as usize, "];")
-                        }
-                    }],
+                    // computed pads can be empty (e.g. depending on glam's `scalar-math`)
+                    Kind::Pad { len } => vec![quote! {{
+                        const NAME: &str = #field;
+                        const LEN: usize = (#len) as usize;
+                        const BYTES: [u8; #p::pad_decl_len(NAME, LEN)] = #p::pad_decl(NAME, LEN);
+                        // SAFETY: `pad_decl` writes ASCII
+                        unsafe { ::core::str::from_utf8_unchecked(&BYTES) }
+                    }}],
                     Kind::Data { ty, .. } => vec![
                         quote!(" "),
                         quote!(<#ty as #ffi::FfiField>::C_DECL.name),
