@@ -136,10 +136,10 @@ impl<R: IntoScript, M> IntoScript for TypeOf<R, M> {
     fn into_ret(
         self,
         ret: &mut dyn crate::native::ReturnSink,
-        scope: &CallScope,
+        world: WorldGuard,
         native: &crate::native::NativeReturnType,
     ) -> Result<(), InteropError> {
-        self.0.into_ret(ret, scope, native)
+        self.0.into_ret(ret, world, native)
     }
 }
 
@@ -215,10 +215,10 @@ impl<M, R: IntoScript> IntoScript for ValueOf<M, R> {
     fn into_ret(
         self,
         ret: &mut dyn crate::native::ReturnSink,
-        scope: &CallScope,
+        world: WorldGuard,
         native: &crate::native::NativeReturnType,
     ) -> Result<(), InteropError> {
-        self.0.into_ret(ret, scope, native)
+        self.0.into_ret(ret, world, native)
     }
 }
 
