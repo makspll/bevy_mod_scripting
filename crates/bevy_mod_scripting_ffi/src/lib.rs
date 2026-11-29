@@ -41,11 +41,14 @@
 //! By invoking `unsafe_c_overlay!` you promise:
 //! 1. every declared field lives inside the bytes of the type, at the offset implied by declaration order, with the declared type
 //!    (the type check sees through `Deref`, a wrapper like `NotNan<f32>` declared as `f32` is yours to rule out)
-//! 2. `#[pad]` bytes are real padding, or valid for any byte value (scripts zero and copy them)
+//! 2. `#[pad]` bytes are real padding, or valid for any byte value (pads are `const` in C, but whole overlays are
+//!    copied, e.g. `memcpy`)
 //! 3. `#[probe = _]` fields are valid for any value of the type
 //! 4. `#[opaque]` fields accept every value of their declared type (scripts can write them)
-//! 5. for enums: the tag bytes of a variant don't depend on its payload's value, and code writing an overlay writes
-//!    only the active variant's payload, or a whole new payload and then its `TAG_*` (an unknown tag is UB)
+//!
+//! Code writing an enum overlay keeps the tag one of the `TAG_*` constants, and writes `TAG_V` only once every field of
+//! `V` is written. The tag is `const` in C: casting that away is only allowed on memory Rust created (an overlay object
+//! defined in C is a `const` object there).
 //!
 //! Everything else is checked at compile time:
 //!
@@ -90,10 +93,17 @@
 //! ```text
 //! typedef union ShapeC { const uint32_t tag; struct { const uint32_t _tag; float _0; } Circle; .. } ShapeC;
 //! ```
-//! The tag values the compiler chose are `ShapeC::TAG_Circle`, .. (build-specific). Checked at compile time: every
-//! variant is declared (exhaustive `match`), each probe is its variant, the tag bytes are initialized and differ
-//! between variants, payloads pass the struct checks, and payload types are [`FfiField::NICHE_FREE`] (else the
-//! compiler could keep the tag inside the payload). Tags are 1, 2, 4 or 8 bytes.
+//! The tag values the compiler chose are `ShapeC::TAG_Circle`, .. (build-specific). Checked at compile time:
+//! - every variant is declared (exhaustive `match`), and every field of it (a constructor from exactly the declared
+//!   fields), zero-sized ones as `#[zst] _1: PhantomData<T>`
+//! - each probe is its variant, the tag bytes are initialized and differ between variants
+//! - the declared tag is the whole tag: each variant written as its tag and declared fields, 0xFF in every other byte,
+//!   reads back as that variant
+//! - payloads pass the struct checks, and their types are [`FfiField::NICHE_FREE`] (else the compiler could keep the
+//!   tag inside the payload)
+//!
+//! Tags are 1, 2, 4 or 8 bytes, or 16 (`BmsTag128`, two `uint64_t` words in memory order) for align-16 payloads.
+//! An enum field of a struct overlay is probed by its tag and its probed variant's fields.
 //!
 //! Fields in the wrong order fail the probe:
 //! ```compile_fail
@@ -279,18 +289,20 @@ pub mod __private {
 ///
 /// # Safety
 /// `Overlay` is a `#[repr(C)]` mirror of `Self` with the same size and alignment, and `INIT_MASK` has one entry per byte,
-/// `true` exactly where every value of `Self` has an initialized byte, and `C_DECL` declares `Overlay` in C.
-/// Every `Self` is a valid `Overlay`. An `Overlay` is a valid `Self` if it was written through its fields' types (C and
-/// LuaJIT normalize `bool`s), and for enum overlays only if its tag is one of the variants' and only the active variant's
-/// payload was written. `NICHE_FREE` is `true` only if every bit pattern of the initialized bytes is a valid `Self`.
+/// `true` only where every value of `Self` has an initialized byte (for enums: the tag), and `C_DECL` declares `Overlay`
+/// in C. Every `Self` is a valid `Overlay`. An `Overlay` is a valid `Self` if it was written through its fields' types
+/// (C and LuaJIT normalize `bool`s), and for enum overlays only if its tag is one of the `TAG_*` and the active
+/// variant's fields are all initialized. `NICHE_FREE` is `true` only if every bit pattern of the initialized bytes is a
+/// valid `Self`. `VARIANTS` lists every variant of an enum overlay, with exactly its tag and initialized bytes.
 /// Implemented here for scalars and by `unsafe_c_overlay!`.
 pub unsafe trait FfiField {
     /// The `#[repr(C)]` mirror (`Self` for scalars).
     type Overlay: Copy;
     /// Per-byte initialized mask, `false` over padding.
     const INIT_MASK: &'static [bool];
-    /// Every bit pattern of the initialized bytes is a valid value, so the compiler can't hide an enum tag in it.
-    /// Required of enum payload fields.
+    /// Every bit pattern of the initialized bytes is a valid value. Required of enum payload fields: the compiler
+    /// can't keep the tag in them, and a payload is valid whatever bytes a write left in it (inactive variants share
+    /// bytes, and a new payload is written before its tag).
     const NICHE_FREE: bool;
     /// The C declaration of `Overlay`.
     const C_DECL: CDecl;

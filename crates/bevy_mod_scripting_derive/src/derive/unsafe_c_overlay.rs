@@ -940,8 +940,8 @@ impl EnumOverlay {
             })
         }));
         let overlay_doc = lit(format!(
-            "C overlay of the enum `{target_str}`, generated and checked by `unsafe_c_overlay!`. Write only the active \
-             variant's payload, then its tag."
+            "C overlay of the enum `{target_str}`, generated and checked by `unsafe_c_overlay!`. Write all of a \
+             variant's fields, then its tag."
         ));
 
         quote! {
