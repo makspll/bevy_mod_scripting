@@ -78,7 +78,7 @@ error[E0599]: no associated function or constant named `to_ne_bytes` found for t
    = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: trait `ToBytes` which provides `to_ne_bytes` is implemented but not in scope; perhaps you want to import it
    |
- 4 + use std::simd::ToBytes;
+ 4 + use num_traits::ops::bytes::ToBytes;
    |
 
 error[E0277]: enum tags are 1, 2, 4, 8 or 16 bytes, not Tag<3>
