@@ -537,7 +537,7 @@ pub struct VariantBytes {
 }
 
 /// The bytes `expected` initializes in a field, and how many of them lead as a tag: for an enum field its variant's
-/// (picked by the tag), else the field type's [`FfiField::ALWAYS_INITIALIZED_MASK`].
+/// (see [`variant_of`]), else the field type's [`FfiField::ALWAYS_INITIALIZED_MASK`].
 const fn expected_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool], usize) {
     let FieldKind::Data {
         always_initialized_mask,
@@ -547,21 +547,37 @@ const fn expected_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool
     else {
         return (&[], 0);
     };
+    match variant_of(variants, expected.bytes) {
+        Some(variant) => (variant.initialized_mask, variant.tag.len()),
+        None => (always_initialized_mask, 0),
+    }
+}
+
+/// Which variant a real enum value is, read from its bytes like C would: the one whose tag it starts with. `None` if
+/// `variants` is empty (not an enum).
+///
+/// Struct overlays only see their fields as bytes and a [`FieldKind`], not the enum type, so they can't `match`. The
+/// tag lookup is sound because the enum's own overlay proved its tags distinct and whole, and `variants` holds the
+/// tags of real values from this build (`TAG_*`).
+const fn variant_of(
+    variants: &'static [VariantBytes],
+    value: &[MaybeUninit<u8>],
+) -> Option<&'static VariantBytes> {
     let mut variant_idx = 0;
     while variant_idx < variants.len() {
         let tag = variants[variant_idx].tag;
         let (mut tag_byte, mut tag_matches) = (0, true);
         while tag_byte < tag.len() && tag_matches {
             // SAFETY: every value of an enum initializes its tag
-            tag_matches = unsafe { expected.bytes[tag_byte].assume_init() } == tag[tag_byte];
+            tag_matches = unsafe { value[tag_byte].assume_init() } == tag[tag_byte];
             tag_byte += 1;
         }
         if tag_matches {
-            return (variants[variant_idx].initialized_mask, tag.len());
+            return Some(&variants[variant_idx]);
         }
         variant_idx += 1;
     }
-    (always_initialized_mask, 0)
+    None
 }
 
 /// `image[image_offset..]` starts with `value` on the bytes where `mask` is true; other bytes are never read.
