@@ -22,6 +22,9 @@ pub struct Layout<'a> {
     pub overlay_size: usize,
     /// `align_of` the generated overlay struct
     pub overlay_align: usize,
+    /// The fields must cover the whole type (structs), or may end before it (enum variants, whose tail can be another
+    /// variant's payload)
+    pub exact: bool,
     /// In declaration order
     pub fields: &'a [Field],
 }
@@ -48,6 +51,8 @@ pub enum FieldKind {
         mask: &'static [bool],
         /// `offset_of!` it in the generated overlay struct
         offset: usize,
+        /// Its [`FfiField::NICHE_FREE`]
+        niche_free: bool,
     },
 }
 
@@ -61,6 +66,7 @@ impl Field {
                 align: align_of::<T::Overlay>(),
                 mask: T::INIT_MASK,
                 offset,
+                niche_free: T::NICHE_FREE,
             },
         }
     }
@@ -239,6 +245,19 @@ impl Layout<'_> {
             }
             f += 1;
         }
+        if !self.exact {
+            if at > self.size || self.overlay_size > self.size {
+                concat_panic!(
+                    "the fields and pads of `", display: overlay, "` don't fit in `", display: target, "`"
+                );
+            }
+            if self.overlay_align > self.align {
+                concat_panic!(
+                    "`", display: overlay, "` is more aligned than `", display: target, "`"
+                );
+            }
+            return;
+        }
         if at != self.size || self.overlay_size != self.size {
             concat_panic!(
                 "the fields and pads of `", display: overlay, "` don't add up to the size of `",
@@ -276,6 +295,138 @@ impl Layout<'_> {
             f += 1;
         }
         out
+    }
+}
+
+/// An enum overlay as declared: a tag at offset 0, and per variant a payload that starts after it.
+///
+/// The C type is a union of the tag and one struct per data variant, each starting with the tag:
+/// `union { const uint8_t tag; struct { const uint8_t _tag; float _0; } Some; }`.
+pub struct EnumLayout<'a> {
+    /// The overlay's Rust name, for errors
+    pub overlay: &'static str,
+    /// The real type's name as written, for errors
+    pub target: &'static str,
+    /// `size_of` the real type
+    pub size: usize,
+    /// `align_of` the real type
+    pub align: usize,
+    /// `size_of` the generated overlay union
+    pub overlay_size: usize,
+    /// `align_of` the generated overlay union
+    pub overlay_align: usize,
+    /// The `#[tag]` width in bytes
+    pub tag_len: usize,
+    /// Every variant, in declaration order
+    pub variants: &'a [Variant<'a>],
+}
+
+/// A variant of an [`EnumLayout`]: its payload, starting with a pad over the tag, possibly shorter than the type.
+pub struct Variant<'a> {
+    /// As declared
+    pub name: &'static str,
+    /// The payload, `exact: false`
+    pub layout: Layout<'a>,
+}
+
+/// A value of one variant, for [`EnumLayout::check`].
+pub struct VariantProbe<'a> {
+    /// Which variant the value is, as the generated `match` sees it
+    pub variant: usize,
+    /// Its bytes and payload values
+    pub probe: Probe<'a>,
+}
+
+impl EnumLayout<'_> {
+    /// The bytes initialized in every variant: the tag. `N` is the real type's size.
+    pub const fn init_mask<const N: usize>(&self) -> [bool; N] {
+        let mut out = [false; N];
+        let mut i = 0;
+        while i < self.tag_len && i < N {
+            out[i] = true;
+            i += 1;
+        }
+        out
+    }
+
+    /// Checks the overlay against the real type, then each variant's payload against its probe (one per variant, in
+    /// order), and that the tags tell the variants apart. `N` is the real type's size.
+    ///
+    /// Panics at compile time with what is wrong.
+    #[track_caller]
+    pub const fn check<const N: usize>(&self, probes: &[VariantProbe]) {
+        let (overlay, target) = (self.overlay, self.target);
+        // first, as a niche usually also changes the size: the compiler keeps the tag inside the payload instead of in
+        // the declared tag bytes
+        let mut v = 0;
+        while v < self.variants.len() {
+            let fields = self.variants[v].layout.fields;
+            let mut f = 0;
+            while f < fields.len() {
+                if let FieldKind::Data {
+                    niche_free: false, ..
+                } = fields[f].kind
+                {
+                    let (name, field) = (self.variants[v].name, fields[f].name);
+                    concat_panic!(
+                        "`", display: overlay, "::", display: name, "::", display: field,
+                        "` has invalid bit patterns (e.g. a `bool` or an enum), enum payloads must be niche-free"
+                    );
+                }
+                f += 1;
+            }
+            v += 1;
+        }
+        if self.overlay_size != self.size {
+            concat_panic!(
+                "`", display: overlay, "` has a different size than `", display: target, "`"
+            );
+        }
+        if self.overlay_align != self.align {
+            concat_panic!(
+                "`", display: overlay, "` has a different alignment than `", display: target, "`"
+            );
+        }
+        let mut v = 0;
+        while v < self.variants.len() {
+            let name = self.variants[v].name;
+            if probes[v].variant != v {
+                concat_panic!(
+                    "the probe of `", display: overlay, "::", display: name, "` is another variant"
+                );
+            }
+            // every tag byte is read: const eval rejects reading padding, so a tag over padding fails here
+            let (image, mut i, mut sum) = (probes[v].probe.image, 0, 0u32);
+            while i < self.tag_len {
+                // SAFETY: not at runtime, const eval reports an uninitialized byte as an error
+                sum += unsafe { image[i].assume_init() } as u32;
+                i += 1;
+            }
+            let _ = sum;
+            self.variants[v]
+                .layout
+                .check::<N>(core::slice::from_ref(&probes[v].probe));
+            v += 1;
+        }
+
+        let mut a = 0;
+        while a < self.variants.len() {
+            let mut b = a + 1;
+            while b < self.variants.len() {
+                // `TagWidth` keeps tags at 8 bytes or fewer
+                let all = [true; 8];
+                let tag_mask = all.split_at(self.tag_len).0;
+                if masked_eq(probes[a].probe.image, 0, probes[b].probe.image, tag_mask) {
+                    let (first, second) = (self.variants[a].name, self.variants[b].name);
+                    concat_panic!(
+                        "`", display: overlay, "::", display: first, "` and `", display: overlay, "::",
+                        display: second, "` have the same tag bytes, declare the whole tag with `#[tag]`"
+                    );
+                }
+                b += 1;
+            }
+            a += 1;
+        }
     }
 }
 
