@@ -1,5 +1,6 @@
 //! Expect: a data variant without a probe, a missing variant (non-exhaustive match), a 3-byte tag, `#[opaque]` in a
-//! variant (variant fields are public), `#[zst]` on a field that isn't zero-sized
+//! variant (variant fields are public), `#[zst]` on a field that isn't zero-sized, `#[probe = _]` in a variant (here
+//! a one-variant enum would pass with the low byte of `_1` as its "tag")
 #[path = "../support/foreign.rs"]
 mod foreign;
 use bevy_mod_scripting_ffi::unsafe_c_overlay;
@@ -47,6 +48,14 @@ unsafe_c_overlay! {
         #[probe(foreign::Marked::A(0x1122_3344, core::marker::PhantomData))]
         A { #[zst] _0: u32, #[zst] _1: core::marker::PhantomData<u8> },
         B {},
+    }
+}
+
+unsafe_c_overlay! {
+    enum foreign::Single as UnprobedC {
+        #[tag] tag: [u8; 1],
+        #[probe(foreign::Single::A(0x11, 0x2233_4455))]
+        A { #[probe = _] _0: u8, #[pad] _p0: [u8; 2], #[probe = _] _1: u32 },
     }
 }
 
