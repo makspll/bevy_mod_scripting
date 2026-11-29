@@ -99,6 +99,8 @@ jobs:
           fi
   check:  
     needs: [check-needs-run, generate-job-matrix, check-is-fork]
+    # skipped as a whole when nothing relevant changed, instead of starting a runner per matrix row
+    if: ${{ needs.check-needs-run.outputs.any-changes == 'true' }}
     permissions:
       pull-requests: write
       contents: write
@@ -174,7 +176,7 @@ jobs:
       - name: Check With virtual X11 server
         if: ${{ needs.check-needs-run.outputs.any-changes == 'true' && (matrix.run_args.run_on_forks || needs.check-is-fork.outputs.is_fork != 'true') && matrix.run_args.requires_gpu }}
         run: |
-          xvfb-run ${{ matrix.run_args.command }}
+          xvfb-run bash -c '${{ matrix.run_args.command }}'
 
   # once every benchmark job (one per language and OS) published, so the benchmarks they add get plots. Only main
   # publishes benchmarks. Failed jobs don't stop it, the others still published
@@ -198,13 +200,15 @@ jobs:
 
   rollup-check:
     name: Required Checks Successful
-    needs: [check]
+    needs: [check-needs-run, check]
     runs-on: ubuntu-latest
     if: ${{ always() }}
     steps:
       - name: Check if all jobs succeeded
         run: |
-          if [[ "${{ needs.check.result }}" != "success" ]]; then
+          if [[ "${{ needs.check-needs-run.outputs.any-changes }}" != "true" && "${{ needs.check.result }}" == "skipped" ]]; then
+            echo "Nothing to check."
+          elif [[ "${{ needs.check.result }}" != "success" ]]; then
             echo "One or more checks failed. See detailed job results above."
             exit 1
           else

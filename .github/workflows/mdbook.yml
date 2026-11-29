@@ -7,7 +7,7 @@ on:
       - staging
     paths:
       - 'docs/**'
-      - 'crates/xtask/**'
+      - 'xtask/**'
       - '.github/workflows/mdbook.yml'
       - 'crates/bevy_mod_scripting_functions/**'
   pull_request:
@@ -15,7 +15,7 @@ on:
       - "**"
     paths:
       - 'docs/**'
-      - 'crates/xtask/**'
+      - 'xtask/**'
       - '.github/workflows/mdbook.yml'
       - 'crates/bevy_mod_scripting_functions/**'
 

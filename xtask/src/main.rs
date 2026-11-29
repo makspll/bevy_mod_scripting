@@ -307,7 +307,8 @@ impl App {
                 }
             ),
             os: os.to_string(),
-            init_args: self.subcmd.ci_init_args(),
+            init_args: Xtasks::ci_init_args(self.subcmd.ci_tools()),
+            tools: self.subcmd.ci_tools().to_vec(),
             cache_key: format!("{}{target}-{os}", self.subcmd.as_ref().to_lowercase()),
             run_on_forks: !matches!(self.subcmd, Xtasks::Bencher { .. } | Xtasks::Bench { .. }),
             // both run the docgen example
@@ -695,19 +696,50 @@ struct CiMatrixRow {
     requires_android_emulator: bool,
     /// if it should run on fork PR's
     run_on_forks: bool,
+    /// The tools `init_args` installs
+    #[serde(skip)]
+    tools: Vec<InitTool>,
+}
+
+impl CiMatrixRow {
+    /// Runs the other row in the job of this one, after it. A failure skips the rows after it.
+    fn merge(&mut self, other: CiMatrixRow) {
+        self.command = format!("{} && {}", self.command, other.command);
+        self.tools.extend(other.tools);
+        self.tools.sort();
+        self.tools.dedup();
+        self.init_args = Xtasks::ci_init_args(&self.tools);
+        self.requires_gpu |= other.requires_gpu;
+        self.run_on_forks &= other.run_on_forks;
+    }
 }
 
 impl Xtasks {
-    /// The `cargo xtask init` arguments installing only the optional tools this xtask needs when run in CI
-    fn ci_init_args(&self) -> String {
-        let tools: &[InitTool] = match self {
+    /// The optional tools this xtask needs installed by `cargo xtask init` when run in CI
+    fn ci_tools(&self) -> &'static [InitTool] {
+        match self {
             // the preprocessor tests build a book with `mdbook`
             Xtasks::Docs { .. } | Xtasks::Test { .. } => &[InitTool::Mdbook],
             Xtasks::Bencher { .. } | Xtasks::Bench { .. } => &[InitTool::Bencher],
             Xtasks::CheckLuaTypes { .. } => &[InitTool::Luals],
             _ => &[],
-        };
+        }
+    }
 
+    /// The xtasks sharing most of their build run one after the other in the CI job of this name,
+    /// instead of each building the same thing in its own job
+    fn ci_shared_job(&self) -> Option<&'static str> {
+        match self {
+            // one feature set each, with the same dependencies
+            Xtasks::Build { .. } => Some("BuildPowerset"),
+            // both run the docgen example
+            Xtasks::Docs { .. } | Xtasks::CheckLuaTypes => Some("DocsAndLuaTypes"),
+            _ => None,
+        }
+    }
+
+    /// The `cargo xtask init` arguments installing only the given optional tools
+    fn ci_init_args(tools: &[InitTool]) -> String {
         // the IDE settings are of no use in CI
         format!(
             "--dont-update-ide --tools {}",
@@ -809,7 +841,15 @@ impl Xtasks {
                             continue;
                         }
 
-                        rows.push(row.clone().into_ci_row(*os));
+                        let mut ci_row = row.clone().into_ci_row(*os);
+                        if let Some(job) = row.subcmd.ci_shared_job() {
+                            ci_row.name = format!("{job}({os})");
+                            if let Some(shared) = rows.iter_mut().find(|r| r.name == ci_row.name) {
+                                shared.merge(ci_row);
+                                continue;
+                            }
+                        }
+                        rows.push(ci_row);
                     }
                 }
 
@@ -2744,6 +2784,28 @@ mod tests {
             1
         );
         assert_eq!(device_rows(Some("--full")).len(), rows.len());
+    }
+
+    #[test]
+    fn shared_jobs_run_their_rows_in_one_job() {
+        let app = App::try_parse_from(["xtask", "ci-matrix", "--full"]).unwrap();
+        let json = app.subcmd.run(app.global_args).unwrap();
+        let rows = serde_json::from_str::<Vec<serde_json::Value>>(&json).unwrap();
+        let job = |name: &str| {
+            let jobs = rows
+                .iter()
+                .filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with(name)))
+                .collect::<Vec<_>>();
+            assert_eq!(jobs.len(), 1, "{name}");
+            jobs[0]
+        };
+
+        let builds = job("BuildPowerset")["command"].as_str().unwrap();
+        assert_eq!(builds.matches(" build").count(), 8);
+        // and the tools of every row get installed
+        let docs = job("DocsAndLuaTypes");
+        assert!(docs["command"].as_str().unwrap().contains(" && "));
+        assert!(docs["init_args"].as_str().unwrap().ends_with("mdbook,luals"));
     }
 
     #[test]
