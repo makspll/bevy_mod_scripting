@@ -1,7 +1,15 @@
 error[E0080]: evaluation panicked: probe failed: `ShapeC::Rect::h` expected `2.2`
- --> tests/ui/fail/enum_swapped_fields.rs:7:28
+ --> tests/ui/fail/enum_swapped_fields.rs:8:28
   |
-7 |     enum foreign::Shape as ShapeC {
+8 |     enum foreign::Shape as ShapeC {
   |                            ^^^^^^ evaluation of `_` failed here
   |
   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: probe failed: `HolderC::x` expected `0x1122_3344`
+  --> tests/ui/fail/enum_swapped_fields.rs:20:24
+   |
+20 |     foreign::Holder as HolderC {
+   |                        ^^^^^^^ evaluation of `_` failed here
+   |
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)

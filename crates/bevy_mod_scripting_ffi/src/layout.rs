@@ -53,6 +53,8 @@ pub enum FieldKind {
         offset: usize,
         /// Its [`FfiField::NICHE_FREE`]
         niche_free: bool,
+        /// Its [`FfiField::VARIANTS`]
+        variants: &'static [VariantBytes],
     },
 }
 
@@ -67,6 +69,7 @@ impl Field {
                 mask: T::INIT_MASK,
                 offset,
                 niche_free: T::NICHE_FREE,
+                variants: T::VARIANTS,
             },
         }
     }
@@ -110,22 +113,27 @@ impl Layout<'_> {
         self.check_layout();
         let multi = probes.len() > 1;
 
-        // every probed byte is non-zero in at least one probe
+        // every probed byte is non-zero in at least one probe; an enum field's tag bytes are the compiler's, not the
+        // probe's, and may be zero
         let mut f = 0;
         while f < self.fields.len() {
-            if let FieldKind::Data { mask, .. } = self.fields[f].kind {
+            if let FieldKind::Data { size, .. } = self.fields[f].kind {
                 let (mut i, mut nonzero, mut probed) = (0, true, false);
-                while i < mask.len() {
-                    let (mut p, mut any) = (0, !mask[i]);
+                while i < size {
+                    let (mut p, mut required, mut any) = (0, false, false);
                     while p < probes.len() {
                         if let Some(expected) = &probes[p].expected[f] {
                             probed = true;
-                            // SAFETY: `mask` marks the initialized bytes of the field's type
-                            any |= mask[i] && unsafe { expected.bytes[i].assume_init() } != 0;
+                            let (mask, tag_len) = value_mask(&self.fields[f].kind, expected);
+                            if i >= tag_len && mask[i] {
+                                required = true;
+                                // SAFETY: `mask` marks the bytes the value initializes
+                                any |= unsafe { expected.bytes[i].assume_init() } != 0;
+                            }
                         }
                         p += 1;
                     }
-                    nonzero &= any;
+                    nonzero &= !required || any;
                     i += 1;
                 }
                 if probed && !nonzero {
@@ -153,9 +161,14 @@ impl Layout<'_> {
         while p < probes.len() {
             let mut f = 0;
             while f < self.fields.len() {
-                if let (FieldKind::Data { mask, offset, .. }, Some(expected)) =
+                if let (FieldKind::Data { offset, .. }, Some(expected)) =
                     (&self.fields[f].kind, &probes[p].expected[f])
-                    && !masked_eq(probes[p].image, *offset, expected.bytes, mask)
+                    && !masked_eq(
+                        probes[p].image,
+                        *offset,
+                        expected.bytes,
+                        value_mask(&self.fields[f].kind, expected).0,
+                    )
                 {
                     let (overlay, name, text) = (self.overlay, self.fields[f].name, expected.text);
                     if multi {
@@ -180,12 +193,13 @@ impl Layout<'_> {
         // left out of its image.
         let mut f = 0;
         while f < self.fields.len() {
-            if let FieldKind::Data { mask, .. } = self.fields[f].kind {
+            if let FieldKind::Data { .. } = self.fields[f].kind {
                 let (mut p, mut probed, mut once) = (0, false, false);
                 while p < probes.len() {
                     if let Some(expected) = &probes[p].expected[f] {
                         probed = true;
                         let image_mask = self.mask_where::<N>(Some(&probes[p]));
+                        let mask = value_mask(&self.fields[f].kind, expected).0;
                         once |=
                             occurrences(probes[p].image, &image_mask, expected.bytes, mask) == 1;
                     }
@@ -271,7 +285,8 @@ impl Layout<'_> {
         }
     }
 
-    /// The initialized bytes of the declared fields, only the fields `probe` expects a value for if given.
+    /// The initialized bytes of the declared fields. With a `probe`, only the fields it expects a value for, each with
+    /// the bytes its value initializes (an enum field's probed variant).
     const fn mask_where<const N: usize>(&self, probe: Option<&Probe>) -> [bool; N] {
         let mut out = [false; N];
         let (mut f, mut at) = (0, 0);
@@ -279,13 +294,16 @@ impl Layout<'_> {
             match self.fields[f].kind {
                 FieldKind::Pad(len) => at += len,
                 FieldKind::Data { size, mask, .. } => {
-                    let included = match probe {
-                        Some(probe) => probe.expected[f].is_some(),
-                        None => true,
+                    let mask = match probe {
+                        Some(probe) => match &probe.expected[f] {
+                            Some(expected) => value_mask(&self.fields[f].kind, expected).0,
+                            None => &[],
+                        },
+                        None => mask,
                     };
                     let mut i = 0;
                     // bytes past the end are dropped, an overlay too big for its type fails `check_layout`
-                    while included && i < mask.len() && at + i < N {
+                    while i < mask.len() && at + i < N {
                         out[at + i] = mask[i];
                         i += 1;
                     }
@@ -341,6 +359,17 @@ impl EnumLayout<'_> {
     /// The bytes initialized in every variant: the tag. `N` is the real type's size.
     pub const fn init_mask<const N: usize>(&self) -> [bool; N] {
         let mut out = [false; N];
+        let mut i = 0;
+        while i < self.tag_len && i < N {
+            out[i] = true;
+            i += 1;
+        }
+        out
+    }
+
+    /// The bytes variant `v` initializes: the tag and its declared fields. `N` is the real type's size.
+    pub const fn variant_mask<const N: usize>(&self, v: usize) -> [bool; N] {
+        let mut out = self.variants[v].layout.mask_where::<N>(None);
         let mut i = 0;
         while i < self.tag_len && i < N {
             out[i] = true;
@@ -464,6 +493,37 @@ impl EnumLayout<'_> {
             a += 1;
         }
     }
+}
+
+/// One variant of an enum overlay, for probing enum fields of other overlays: see [`FfiField::VARIANTS`].
+pub struct VariantBytes {
+    /// Its tag, as it is in memory
+    pub tag: &'static [u8],
+    /// The bytes it initializes: the tag and its declared fields
+    pub mask: &'static [bool],
+}
+
+/// The bytes `expected` initializes in a field, and how many of them lead as a tag: for an enum field its variant's
+/// (picked by the tag), else the field type's mask.
+const fn value_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool], usize) {
+    let FieldKind::Data { mask, variants, .. } = kind else {
+        return (&[], 0);
+    };
+    let mut v = 0;
+    while v < variants.len() {
+        let tag = variants[v].tag;
+        let (mut i, mut same) = (0, true);
+        while i < tag.len() && same {
+            // SAFETY: every value of an enum initializes its tag
+            same = unsafe { expected.bytes[i].assume_init() } == tag[i];
+            i += 1;
+        }
+        if same {
+            return (variants[v].mask, tag.len());
+        }
+        v += 1;
+    }
+    (mask, 0)
 }
 
 /// `image[at..]` starts with `value` on the bytes where `mask` is true; other bytes are never read.

@@ -294,6 +294,9 @@ pub unsafe trait FfiField {
     const NICHE_FREE: bool;
     /// The C declaration of `Overlay`.
     const C_DECL: CDecl;
+    /// For enum overlays, every variant's tag and initialized bytes, so an enum field of another overlay is probed by
+    /// its probed variant. Empty otherwise.
+    const VARIANTS: &'static [layout::VariantBytes] = &[];
 }
 
 macro_rules! impl_scalar_field {

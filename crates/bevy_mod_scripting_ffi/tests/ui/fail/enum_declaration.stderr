@@ -56,6 +56,60 @@ help: ensure that all possible cases are being handled by adding a match arm wit
 24 + &Shape::Rect { .. } => todo!()
    |
 
+error[E0599]: no associated function or constant named `to_ne_bytes` found for type `_` in the current scope
+  --> tests/ui/fail/enum_declaration.rs:25:1
+   |
+25 |   unsafe_c_overlay! {
+   |  _^
+26 | |     enum foreign::NarrowTag as ThreeByteTagC {
+27 | |         #[tag] tag: [u8; 3],
+28 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+...  |
+32 | | }
+   | |_^ associated function or constant not found in `_`
+   |
+   = help: items from traits can only be used if the trait is in scope
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: trait `ToBytes` which provides `to_ne_bytes` is implemented but not in scope; perhaps you want to import it
+   |
+ 3 + use std::simd::ToBytes;
+   |
+
+error[E0277]: enum tags are 1, 2, 4, 8 or 16 bytes, not Tag<3>
+  --> tests/ui/fail/enum_declaration.rs:26:32
+   |
+26 |       enum foreign::NarrowTag as ThreeByteTagC {
+   |  ________________________________^
+27 | |         #[tag] tag: [u8; 3],
+28 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+29 | |         A { #[pad] _p0: [u8; 1], #[probe = 0x1122_3344] _0: u32 },
+   | |_________^ the trait `TagWidth` is not implemented for `Tag<3>`
+   |
+   = help: the following other types implement trait `TagWidth`:
+             Tag<16>
+             Tag<1>
+             Tag<2>
+             Tag<4>
+             Tag<8>
+
+error[E0277]: enum tags are 1, 2, 4, 8 or 16 bytes, not Tag<3>
+  --> tests/ui/fail/enum_declaration.rs:26:32
+   |
+26 |       enum foreign::NarrowTag as ThreeByteTagC {
+   |  ________________________________^
+27 | |         #[tag] tag: [u8; 3],
+28 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+29 | |         A { #[pad] _p0: [u8; 1], #[probe = 0x1122_3344] _0: u32 },
+30 | |         B {},
+   | |_________^ the trait `TagWidth` is not implemented for `Tag<3>`
+   |
+   = help: the following other types implement trait `TagWidth`:
+             Tag<16>
+             Tag<1>
+             Tag<2>
+             Tag<4>
+             Tag<8>
+
 error[E0080]: evaluation panicked: `NotZeroSizedC::A::_0` is `#[zst]` but not zero-sized
   --> tests/ui/fail/enum_declaration.rs:48:20
    |

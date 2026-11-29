@@ -806,6 +806,16 @@ impl EnumOverlay {
             }
         });
 
+        let variant_bytes = variants.iter().enumerate().map(|(i, v)| {
+            let konst = format_ident!("TAG_{}", v.ident);
+            quote! {
+                #ffi::layout::VariantBytes {
+                    tag: &<#tag_int>::to_ne_bytes(#name::#konst),
+                    mask: &#name::__LAYOUT.variant_mask::<{ #size }>(#i),
+                }
+            }
+        });
+
         // `match` arms over every variant, without a wildcard: a variant added upstream breaks the build
         let variant_arms = variants.iter().enumerate().map(|(i, v)| {
             let ident = &v.ident;
@@ -971,6 +981,7 @@ impl EnumOverlay {
                 type Overlay = #name;
                 const INIT_MASK: &'static [bool] = &#name::__LAYOUT.init_mask::<{ #size }>();
                 const NICHE_FREE: bool = false;
+                const VARIANTS: &'static [#ffi::layout::VariantBytes] = &[#(#variant_bytes),*];
                 const C_DECL: #ffi::CDecl = #ffi::CDecl {
                     name: #c_name,
                     cdef: #p::concatcp!(
