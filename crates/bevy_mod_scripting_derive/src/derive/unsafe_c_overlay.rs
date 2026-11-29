@@ -356,6 +356,16 @@ impl Parse for VariantDecl {
             ));
         }
         resolve_probes(&mut fields, 1)?;
+        let unprobed = fields.iter().find_map(|f| match &f.kind {
+            Kind::Data { probes, .. } if probes.iter().any(Option::is_none) => Some(&f.ident),
+            _ => None,
+        });
+        if let Some(field) = unprobed {
+            return Err(syn::Error::new_spanned(
+                field,
+                "variant fields are public, give them a probe value instead of `_`",
+            ));
+        }
         Ok(Self {
             ident,
             probe,
