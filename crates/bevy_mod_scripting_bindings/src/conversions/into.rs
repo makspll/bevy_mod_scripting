@@ -2,7 +2,7 @@
 
 use super::{Union, V};
 use crate::function::{DynamicScriptFunction, DynamicScriptFunctionMut};
-use crate::native::{NativeReturnType, ReturnSink};
+use crate::native::ReturnSink;
 use crate::{ReflectReference, ScriptValue, VariadicTuple, error::InteropError};
 use bevy_mod_scripting_world::WorldGuard;
 use bevy_platform::collections::HashMap;
@@ -22,16 +22,10 @@ pub trait IntoScript {
         self.into_script(world).unwrap_or_else(ScriptValue::Error)
     }
 
-    /// Returns this value from a typed call (see [`crate::native`]), in its native form if it has one.
+    /// Returns this value from a typed call (see [`crate::native`]).
     ///
-    /// The default converts it with [`Self::into_script`], types with a faster way override it. `native` is the calling
-    /// thunk's cache of the result's native type.
-    fn into_ret(
-        self,
-        ret: &mut dyn ReturnSink,
-        world: WorldGuard,
-        _native: &NativeReturnType,
-    ) -> Result<(), InteropError>
+    /// The default converts it with [`Self::into_script`], types with a faster way (i.e. numbers) override it.
+    fn into_ret(self, ret: &mut dyn ReturnSink, world: WorldGuard) -> Result<(), InteropError>
     where
         Self: Sized,
     {
@@ -51,12 +45,7 @@ impl IntoScript for () {
         Ok(ScriptValue::Unit)
     }
 
-    fn into_ret(
-        self,
-        ret: &mut dyn ReturnSink,
-        _world: WorldGuard,
-        _native: &NativeReturnType,
-    ) -> Result<(), InteropError> {
+    fn into_ret(self, ret: &mut dyn ReturnSink, _world: WorldGuard) -> Result<(), InteropError> {
         ret.unit();
         Ok(())
     }
@@ -82,12 +71,7 @@ impl IntoScript for bool {
         Ok(ScriptValue::Bool(self))
     }
 
-    fn into_ret(
-        self,
-        ret: &mut dyn ReturnSink,
-        _world: WorldGuard,
-        _native: &NativeReturnType,
-    ) -> Result<(), InteropError> {
+    fn into_ret(self, ret: &mut dyn ReturnSink, _world: WorldGuard) -> Result<(), InteropError> {
         ret.boolean(self);
         Ok(())
     }
@@ -102,7 +86,7 @@ macro_rules! impl_into_with_downcast {
                     Ok(ScriptValue::$variant(self as $cast))
                 }
 
-                fn into_ret(self, ret: &mut dyn ReturnSink, _world: WorldGuard, _native: &NativeReturnType) -> Result<(), InteropError> {
+                fn into_ret(self, ret: &mut dyn ReturnSink, _world: WorldGuard) -> Result<(), InteropError> {
                     ret.$ret(self as $cast);
                     Ok(())
                 }
@@ -152,41 +136,6 @@ impl IntoScript for ReflectReference {
     fn into_script(self, _world: WorldGuard) -> Result<ScriptValue, InteropError> {
         Ok(ScriptValue::Reference(self))
     }
-
-    fn into_ret(
-        self,
-        ret: &mut dyn ReturnSink,
-        world: WorldGuard,
-        native: &NativeReturnType,
-    ) -> Result<(), InteropError> {
-        // a component or resource of a native type is returned as a native handle to it
-        let base = match self.base.base_id {
-            crate::ReflectBase::Component(entity, id) if self.reflect_path.is_empty() => {
-                Some(crate::native::PlaceBase::Component(entity, id))
-            }
-            crate::ReflectBase::Resource(id) if self.reflect_path.is_empty() => {
-                Some(crate::native::PlaceBase::Resource(id))
-            }
-            _ => None,
-        };
-        if let Some(base) = base
-            && let Some(native) = native.get(&world, self.base.type_id)
-        {
-            let mut place = Some(crate::native::NativePlace::new(base, self.base.type_id));
-            // Safety: the place vtable stores a `NativePlace`, of a value of the native type
-            let written = unsafe {
-                ret.native(&native, native.vtable.place_vtable(), &mut |slot| {
-                    if let Some(place) = place.take() {
-                        (slot as *mut crate::native::NativePlace).write(place)
-                    }
-                })
-            };
-            if written {
-                return Ok(());
-            }
-        }
-        ret.script_value(ScriptValue::Reference(self))
-    }
 }
 
 #[profiling::all_functions]
@@ -196,39 +145,6 @@ impl<T: Reflect> IntoScript for V<T> {
         Ok(ScriptValue::Reference(ReflectReference::new_allocated(
             self.0,
         )))
-    }
-
-    fn into_ret(
-        self,
-        ret: &mut dyn ReturnSink,
-        world: WorldGuard,
-        native: &NativeReturnType,
-    ) -> Result<(), InteropError> {
-        // types stored natively are moved into the language's storage, others are allocated as usual
-        if let Some(native) = native.get(&world, std::any::TypeId::of::<T>())
-            && native.inline
-        {
-            let mut value = Some(self.0);
-            // Safety: the native type is T's, `write` is called once by the sink, which writes the T
-            let written = unsafe {
-                ret.native(&native, native.vtable, &mut |slot| {
-                    if let Some(value) = value.take() {
-                        // Safety: the slot is memory for a value of the vtable's type, which is T
-                        (slot as *mut T).write(value)
-                    }
-                })
-            };
-            match value {
-                // not written: the language has no native form for it
-                Some(value) if !written => {
-                    return V(value)
-                        .into_script(world)
-                        .and_then(|v| ret.script_value(v));
-                }
-                _ => return Ok(()),
-            }
-        }
-        ret.script_value(self.into_script(world)?)
     }
 }
 
@@ -241,14 +157,9 @@ impl<T: IntoScript> IntoScript for Option<T> {
         }
     }
 
-    fn into_ret(
-        self,
-        ret: &mut dyn ReturnSink,
-        world: WorldGuard,
-        native: &NativeReturnType,
-    ) -> Result<(), InteropError> {
+    fn into_ret(self, ret: &mut dyn ReturnSink, world: WorldGuard) -> Result<(), InteropError> {
         match self {
-            Some(val) => val.into_ret(ret, world, native),
+            Some(val) => val.into_ret(ret, world),
             None => {
                 ret.unit();
                 Ok(())
@@ -299,15 +210,10 @@ impl<T1: IntoScript, T2: IntoScript> IntoScript for Union<T1, T2> {
         }
     }
 
-    fn into_ret(
-        self,
-        ret: &mut dyn ReturnSink,
-        world: WorldGuard,
-        native: &NativeReturnType,
-    ) -> Result<(), InteropError> {
+    fn into_ret(self, ret: &mut dyn ReturnSink, world: WorldGuard) -> Result<(), InteropError> {
         match self.into_left() {
-            Ok(left) => left.into_ret(ret, world, native),
-            Err(right) => right.into_ret(ret, world, native),
+            Ok(left) => left.into_ret(ret, world),
+            Err(right) => right.into_ret(ret, world),
         }
     }
 }

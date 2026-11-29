@@ -607,8 +607,8 @@ enum Xtasks {
         #[clap(long)]
         lang: Option<BenchLanguage>,
     },
-    /// Runs the tests of the unsafe native value paths (typed calls, native storage) under Miri, with a nightly toolchain
-    /// (installing the `miri` component). Lua is C, so only the language agnostic and Rune paths can run under Miri.
+    /// Runs the tests of typed calls and of the ffi overlays under Miri, with a nightly toolchain (installing the `miri`
+    /// component). Lua is C, so only the language agnostic paths can run under Miri.
     Miri,
     /// Checks the FFI overlays: runs their C round trips (`bevy_mod_scripting_ffi_c_tests`) under valgrind memcheck,
     /// which sees both the Rust and the C side, and the overlay tests with glam's `scalar-math` layouts. Linux only,
@@ -1484,7 +1484,7 @@ impl Xtasks {
                 "miri,rust-src",
             ],
         )?;
-        // the tests of the native paths in the crates whose code Miri can run
+        // the tests of typed calls, in the bindings crate (Miri can't run the languages' C code)
         run(
             "cargo",
             &[
@@ -1493,8 +1493,6 @@ impl Xtasks {
                 "test",
                 "-p",
                 "bevy_mod_scripting_bindings",
-                "-p",
-                "bevy_mod_scripting_rune",
                 "--lib",
                 "native::",
             ],

@@ -156,13 +156,6 @@ pub fn from_rune(value: &Value) -> Result<ScriptValue, InteropError> {
             .map_err(IntoInteropError::to_bms_error)?;
         return Ok(ScriptValue::Reference(reference.0.clone()));
     }
-    if hash == <crate::native::RuneNative as TypeHash>::HASH {
-        // a copy, see `crate::native`
-        let native = value
-            .borrow_ref::<crate::native::RuneNative>()
-            .map_err(IntoInteropError::to_bms_error)?;
-        return native.to_script();
-    }
     if hash == <RuneType as TypeHash>::HASH {
         let type_ref = value
             .borrow_ref::<RuneType>()

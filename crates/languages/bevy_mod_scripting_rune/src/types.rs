@@ -299,10 +299,8 @@ fn binary(operator: ScriptOperatorNames, this: &RuneRef, other: &Value) -> VmRes
 }
 
 fn same_reference(this: &RuneRef, other: &Value) -> Result<Option<bool>, InteropError> {
-    // like in Lua, values of different kinds are never equal; native values are references BMS stores natively
-    if other.borrow_ref::<RuneRef>().is_err()
-        && other.borrow_ref::<crate::native::RuneNative>().is_err()
-    {
+    // like in Lua, values of different kinds are never equal
+    if other.borrow_ref::<RuneRef>().is_err() {
         return Ok(Some(false));
     }
     let rhs = from_rune(other)?;
@@ -370,7 +368,6 @@ pub fn register_types(
     module.ty::<RuneNamespace>()?;
     module.ty::<RuneFunction>()?;
     module.ty::<RuneIter>()?;
-    register_native(module, names)?;
 
     // `v["name"]` works for any name
     module.associated_function(&Protocol::INDEX_GET, |this: &RuneRef, key: Value| {
@@ -578,75 +575,6 @@ pub fn register_types(
         module.field_function(&Protocol::GET, name, move |this: &RuneNamespace| {
             vm(get_namespace_member(this, name))
         })?;
-    }
-    Ok(())
-}
-
-/// Registers what can be done with native values, see [`crate::native`].
-fn register_native(
-    module: &mut Module,
-    names: &BTreeSet<&'static str>,
-) -> Result<(), ContextError> {
-    use crate::native::{self, RuneNative};
-    module.ty::<RuneNative>()?;
-
-    module.associated_function(&Protocol::INDEX_GET, |this: &RuneNative, key: Value| {
-        vm(native::index_get(this, &key))
-    })?;
-    module.associated_function(
-        &Protocol::INDEX_SET,
-        |this: &RuneNative, key: Value, value: Value| vm(native::index_set(this, &key, &value)),
-    )?;
-    for (protocol, operator) in [
-        (&Protocol::ADD, ScriptOperatorNames::Addition),
-        (&Protocol::SUB, ScriptOperatorNames::Subtraction),
-        (&Protocol::MUL, ScriptOperatorNames::Multiplication),
-        (&Protocol::DIV, ScriptOperatorNames::Division),
-        (&Protocol::REM, ScriptOperatorNames::Remainder),
-    ] {
-        module.associated_function(protocol, move |this: &RuneNative, other: Value| {
-            vm(native::binary(operator, this, &other))
-        })?;
-    }
-    module.associated_function(&Protocol::PARTIAL_EQ, |this: &RuneNative, other: Value| {
-        vm(native::eq(this, &other))
-    })?;
-    module.associated_function(
-        &Protocol::DISPLAY_FMT,
-        |this: &RuneNative, f: &mut Formatter| {
-            let text = rune::vm_try!(vm(native::display(this, false)));
-            rune::vm_write!(f, "{}", text)
-        },
-    )?;
-    module.associated_function(
-        &Protocol::DEBUG_FMT,
-        |this: &RuneNative, f: &mut Formatter| {
-            let text = rune::vm_try!(vm(native::display(this, true)));
-            rune::vm_write!(f, "{}", text)
-        },
-    )?;
-
-    for &name in names {
-        let convert = converter(name);
-        module
-            .raw_function(
-                name,
-                call_raw(move |values: &[Value]| native::call_method(name, convert, values)),
-            )
-            .build_associated::<RuneNative>()?;
-        module.field_function(&Protocol::GET, name, move |this: &RuneNative| {
-            vm(native::get(this, name))
-        })?;
-        module.field_function(
-            &Protocol::SET,
-            name,
-            move |this: &RuneNative, value: Value| vm(native::set(this, name, &value)),
-        )?;
-        for (protocol, operator) in COMPOUND_ASSIGNMENTS {
-            module.field_function(protocol, name, move |this: &RuneNative, value: Value| {
-                vm(native::assign(operator, this, name, &value))
-            })?;
-        }
     }
     Ok(())
 }

@@ -1,19 +1,16 @@
-//! Typed calls and native values in Lua, see [`bevy_mod_scripting_bindings::native`].
+//! Typed calls in Lua, see [`bevy_mod_scripting_bindings::native`].
 //!
-//! - Functions with a typed entry are raw C closures ([`native_function`]) reading their arguments straight off the stack
-//!   ([`LuaArgs`]). Arguments stay on the stack for the whole call, so the values borrowed from them can't be collected.
-//! - Native values are raw userdata holding a [`NativeStorage`], with one metatable per type, made on first use: fields are read
-//!   and written with the type's typed accessors, methods are the functions registered on the type, everything else goes
-//!   through a reference to a copy of the value (the slow path). Natives are told apart by a marker in their metatable,
-//!   which scripts can't reach (`__metatable` is `false`), see [`native_base`].
+//! Registered functions are raw C closures ([`native_function`]) reading their arguments straight off the stack
+//! ([`LuaArgs`]): numbers and booleans without mlua, anything else through it. Arguments stay on the stack for the whole call,
+//! so the values borrowed from them can't be collected.
 //!
 //! Lua errors are `longjmp`s (C++ exceptions on Luau), which must not skip Rust destructors. So every Lua API call which can
 //! raise runs while no Rust value with a destructor is alive in the frames it would skip: in protected mode (making
-//! metatables and function holders, through mlua's `exec_raw`, which only borrow what they push), or after every Rust value
-//! of the call is gone: results are kept as plain values ([`Ready`]) and pushed last, errors are raised last.
+//! function holders, through mlua's `exec_raw`, which only borrow what they push), or after every Rust value of the call is
+//! gone: results are kept as plain values ([`Ready`]) and pushed last, errors are raised last.
 //!
-//! Finalizers leave tombstones: a collected function holder is marked dead and a collected native value loses its metatable,
-//! so a script finalizer running afterwards gets an error instead of a freed value.
+//! Finalizers leave tombstones: a collected function holder is marked dead, so a script finalizer running afterwards gets an
+//! error instead of a freed function.
 //!
 //! # Reading the stack code
 //!
@@ -36,16 +33,15 @@
 #![allow(unsafe_code)]
 
 use std::{
-    borrow::Cow,
     ffi::c_void,
-    mem::{ManuallyDrop, MaybeUninit},
-    os::raw::{c_char, c_int},
+    mem::ManuallyDrop,
+    os::raw::c_int,
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
 use bevy_mod_scripting_bindings::{
-    DynamicScriptFunction, InteropError, ScriptValue, WorldExtensions, dispatch,
-    native::{ArgSource, NativeStorage, NativeType, NativeVTable, ReturnSink},
+    DynamicScriptFunction, InteropError, ScriptValue, dispatch,
+    native::{ArgSource, ReturnSink},
 };
 use bevy_mod_scripting_bindings_domain::ScriptOperatorNames;
 use bevy_mod_scripting_world::ThreadWorldContainer;
@@ -56,8 +52,6 @@ use super::script_value::{
 };
 use crate::{IntoInteropError, IntoMluaError};
 
-/// Its address keys the marker in the metatables of native values, see [`native_base`]
-static NATIVE_MARKER: u8 = 0;
 /// Its address keys the metatable of function holders in the registry
 static HOLDER_METATABLE: u8 = 0;
 
@@ -94,37 +88,13 @@ unsafe fn raw_set_p(l: *mut ffi::lua_State, idx: c_int, p: *mut c_void) {
     }
 }
 
-/// The alignment of storage and holders, Lua only guarantees its own maximum alignment for userdata, so blocks are
-/// allocated with room to round up to it.
-const ALIGN: usize = NativeStorage::ALIGN;
+/// The alignment of holders, Lua only guarantees its own maximum alignment for userdata, so blocks are allocated with room
+/// to round up to it.
+const ALIGN: usize = align_of::<Holder>();
 
 fn align_up(block: *mut u8) -> *mut u8 {
     let padding = (ALIGN - (block as usize & (ALIGN - 1))) & (ALIGN - 1);
     block.wrapping_add(padding)
-}
-
-/// The base of the native value at `idx`, if it is one: a userdata whose metatable holds the native marker.
-///
-/// The marker's key is a light userdata, which Lua code can't make, and scripts can't reach the metatables of native values
-/// (`__metatable` is `false`) to copy it, so only BMS' metatables hold it. (The `debug` library reaches everything anyway.)
-///
-/// `[-0, +0, -]`, but needs 2 free slots, see `lua_checkstack` at callers which aren't plain C function entries.
-pub(crate) unsafe fn native_base(l: *mut ffi::lua_State, idx: c_int) -> Option<*mut u8> {
-    unsafe {
-        if ffi::lua_type(l, idx) != ffi::LUA_TUSERDATA {
-            return None;
-        }
-        let block = ffi::lua_touserdata(l, idx) as *mut u8;
-        // [.., v, ..] -> [.., v, .., mt], nothing pushed without a metatable
-        if block.is_null() || ffi::lua_getmetatable(l, idx) == 0 {
-            return None;
-        }
-        // [.., v, .., mt, mt[marker]]
-        let native = raw_get_p(l, -1, key(&NATIVE_MARKER)) != ffi::LUA_TNIL;
-        // [.., v, ..]
-        ffi::lua_pop(l, 2);
-        native.then(|| align_up(block))
-    }
 }
 
 /// Runs `f` with mlua's view of the state and the stack it works on, which may be another thread than `l`'s.
@@ -137,17 +107,7 @@ unsafe fn with_raw<R>(l: *mut ffi::lua_State, f: impl FnOnce(&Lua, &RawLua) -> R
     lua.exec_raw_lua(|raw| f(lua, raw))
 }
 
-/// The value at `idx` of `l` as a script value, the slow path.
-unsafe fn script_value_at(l: *mut ffi::lua_State, idx: c_int) -> Result<ScriptValue, InteropError> {
-    unsafe {
-        if let Some(base) = native_base(l, idx) {
-            return NativeStorage::to_script_value(base);
-        }
-        with_raw(l, |_, raw| value_at(raw, l, idx))
-    }
-}
-
-/// The value at `idx` of `l` as a script value through mlua, which looks for native values too (after references).
+/// The value at `idx` of `l` as a script value through mlua.
 unsafe fn value_at(
     raw: &RawLua,
     l: *mut ffi::lua_State,
@@ -225,8 +185,6 @@ pub(crate) struct LuaArgs<'a> {
     len: usize,
     /// mlua, locked once for the call when an argument goes the slow way (else locked if one does anyway)
     raw: Option<&'a RawLua>,
-    /// whether the first arguments are native values, looked up once per call (`Union` and `R` both ask)
-    natives: [std::cell::Cell<Option<Option<*mut u8>>>; 4],
 }
 
 impl LuaArgs<'_> {
@@ -236,8 +194,7 @@ impl LuaArgs<'_> {
     }
 }
 
-// Safety: native bases are only handed out for userdata with a native metatable, which were initialised before getting it
-// (see `push_ready`) and stay on the stack for the call
+// Safety: scalars are read from the values on the stack, as they are
 unsafe impl ArgSource for LuaArgs<'_> {
     fn len(&self) -> usize {
         self.len
@@ -273,26 +230,7 @@ unsafe impl ArgSource for LuaArgs<'_> {
         }
     }
 
-    fn native(&self, i: usize) -> Option<*mut u8> {
-        // Safety: the index is on the stack
-        let look_up = || unsafe { native_base(self.l, self.idx(i)) };
-        let Some(cached) = self.natives.get(i) else {
-            return look_up();
-        };
-        if let Some(native) = cached.get() {
-            return native;
-        }
-        let native = look_up();
-        cached.set(Some(native));
-        native
-    }
-
     fn script_value(&self, i: usize) -> Result<ScriptValue, InteropError> {
-        // a native value found by a typed argument, else mlua, which finds natives after references (the common case)
-        if let Some(Some(Some(base))) = self.natives.get(i).map(std::cell::Cell::get) {
-            // Safety: a native base handed out above, on the stack for the call
-            return unsafe { NativeStorage::to_script_value(base) };
-        }
         // Safety: the index is on the stack
         unsafe {
             match self.raw {
@@ -305,61 +243,11 @@ unsafe impl ArgSource for LuaArgs<'_> {
 
 // ---------------------------------------------------------------- results
 
-/// Room for the native values most types need without a heap allocation.
-#[repr(C, align(16))]
-struct InlineBuffer([MaybeUninit<u8>; 64]);
-
-// handles to components (`t.translation`) are made on every field access: they must fit without a heap allocation
-const _: () = assert!(
-    size_of::<bevy_mod_scripting_bindings::native::NativePlace>() <= size_of::<InlineBuffer>()
-        && align_of::<bevy_mod_scripting_bindings::native::NativePlace>()
-            <= align_of::<InlineBuffer>()
-);
-
-/// A native value made by a call, waiting to be pushed: plain bytes, so a Lua error raised while pushing it skips no
-/// destructor (the value is leaked then).
-struct PendingNative {
-    vtable: &'static NativeVTable,
-    /// null when the value is in `inline`
-    heap: *mut u8,
-    inline: InlineBuffer,
-}
-
-impl PendingNative {
-    fn ptr(&mut self) -> *mut u8 {
-        match self.heap.is_null() {
-            true => self.inline.0.as_mut_ptr() as *mut u8,
-            false => self.heap,
-        }
-    }
-
-    /// Frees the heap memory, the value having been moved out of it.
-    unsafe fn free(&mut self) {
-        if !self.heap.is_null() && self.vtable.layout.size() != 0 {
-            // Safety: allocated in `LuaReturn::native` with this layout
-            unsafe { std::alloc::dealloc(self.heap, self.vtable.layout) };
-            self.heap = std::ptr::null_mut();
-        }
-    }
-
-    /// Drops the value, which won't be pushed.
-    unsafe fn discard(mut self) {
-        // Safety: written by the call, not moved out
-        unsafe {
-            if let Some(drop) = self.vtable.drop {
-                drop(self.ptr());
-            }
-            self.free();
-        }
-    }
-}
-
 enum Pending {
     Nothing,
     Number(f64),
     Integer(i64),
     Boolean(bool),
-    Native(PendingNative),
     Value(ScriptValue),
 }
 
@@ -375,43 +263,28 @@ impl LuaReturn {
         }
     }
 
-    /// Makes what pushing the result needs (mlua values, the native metatable), while Rust values may still be around.
-    ///
-    /// `[-0, +(0|1), -]`: a native result leaves its metatable on the top for [`push_ready`] (`[..] -> [.., mt]`), others
-    /// push nothing. Raising is avoided: the metatable is made in protected mode.
+    /// Makes what pushing the result needs (mlua values), while Rust values may still be around. `[-0, +0, -]`.
     unsafe fn prepare(self, l: *mut ffi::lua_State) -> Result<Ready, InteropError> {
         // Safety: `l` is the state of the call
-        unsafe {
-            match self.pending {
-                // only script values need mlua
-                Pending::Value(_) => with_raw(l, |lua, _| self.prepare_with(l, lua)),
-                _ => self.prepare_plain(l),
-            }
+        match self.pending {
+            // only script values need mlua
+            Pending::Value(_) => unsafe { with_raw(l, |lua, _| self.prepare_with(lua)) },
+            _ => self.prepare_plain(),
         }
     }
 
     /// [`Self::prepare`] of results which aren't script values: no mlua needed.
-    unsafe fn prepare_plain(self, l: *mut ffi::lua_State) -> Result<Ready, InteropError> {
+    fn prepare_plain(self) -> Result<Ready, InteropError> {
         Ok(match self.pending {
             Pending::Nothing | Pending::Value(_) => Ready::Nothing,
             Pending::Number(n) => Ready::Number(n),
             Pending::Integer(i) => Ready::Integer(i),
             Pending::Boolean(b) => Ready::Boolean(b),
-            Pending::Native(native) => {
-                // left on the stack for `push_ready`
-                // Safety: `l` is the state of the call
-                if let Err(e) = unsafe { push_native_metatable(l, native.vtable) } {
-                    // Safety: never pushed
-                    unsafe { native.discard() };
-                    return Err(e);
-                }
-                Ready::Native(native)
-            }
         })
     }
 
     /// [`Self::prepare`] with mlua already at hand.
-    unsafe fn prepare_with(self, l: *mut ffi::lua_State, lua: &Lua) -> Result<Ready, InteropError> {
+    fn prepare_with(self, lua: &Lua) -> Result<Ready, InteropError> {
         Ok(match self.pending {
             // a tuple is several values, anything else one, without a `MultiValue`
             Pending::Value(value @ ScriptValue::Tuple(_)) => Ready::Values(
@@ -424,21 +297,12 @@ impl LuaReturn {
                     .into_lua(lua)
                     .map_err(IntoInteropError::to_bms_error)?,
             ),
-            // Safety: `l` is the state of the call
-            _ => return unsafe { self.prepare_plain(l) },
+            _ => return self.prepare_plain(),
         })
-    }
-
-    /// Drops a result which won't be pushed.
-    fn discard(self) {
-        if let Pending::Native(native) = self.pending {
-            // Safety: never pushed
-            unsafe { native.discard() }
-        }
     }
 }
 
-// Safety: `native` calls `write` exactly once with memory for the vtable's layout, which it keeps and drops or pushes later
+// Safety: keeps exactly the value it's given, until it's pushed
 unsafe impl ReturnSink for LuaReturn {
     fn unit(&mut self) {}
 
@@ -454,39 +318,6 @@ unsafe impl ReturnSink for LuaReturn {
         self.pending = Pending::Boolean(b);
     }
 
-    unsafe fn native(
-        &mut self,
-        _: &std::sync::Arc<NativeType>,
-        vtable: &'static NativeVTable,
-        write: &mut dyn FnMut(*mut u8),
-    ) -> bool {
-        let layout = vtable.layout;
-        let heap = if layout.size() <= size_of::<InlineBuffer>()
-            && layout.align() <= align_of::<InlineBuffer>()
-        {
-            std::ptr::null_mut()
-        } else if layout.size() == 0 {
-            // zero sized and aligned more than the buffer: any aligned pointer, never freed (see `free`)
-            std::ptr::without_provenance_mut(layout.align())
-        } else {
-            // Safety: not zero sized
-            let heap = unsafe { std::alloc::alloc(layout) };
-            if heap.is_null() {
-                return false;
-            }
-            heap
-        };
-        self.pending = Pending::Native(PendingNative {
-            vtable,
-            heap,
-            inline: InlineBuffer([MaybeUninit::uninit(); 64]),
-        });
-        if let Pending::Native(native) = &mut self.pending {
-            write(native.ptr());
-        }
-        true
-    }
-
     fn script_value(&mut self, value: ScriptValue) -> Result<(), InteropError> {
         self.pending = Pending::Value(value);
         Ok(())
@@ -499,18 +330,11 @@ enum Ready {
     Number(f64),
     Integer(i64),
     Boolean(bool),
-    Native(PendingNative),
     Value(mlua::Value),
     Values(MultiValue),
 }
 
-/// Pushes a result, after every other Rust value of the call is gone: allocating the userdata of a native value can raise.
-///
-/// `[-0, +n, m]`, returns `n`, the number of results. A native result expects its metatable on the top (see
-/// [`LuaReturn::prepare`]), which it takes:
-/// ```text
-/// [.., mt] -> new_userdata -> [.., mt, v] -> insert(-2) -> [.., v, mt] -> setmetatable(-2) -> [.., v]
-/// ```
+/// Pushes a result, after every other Rust value of the call is gone. `[-0, +n, m]`, returns `n`, the number of results.
 unsafe fn push_ready(l: *mut ffi::lua_State, ready: Ready) -> Result<c_int, &'static str> {
     unsafe {
         match ready {
@@ -525,32 +349,6 @@ unsafe fn push_ready(l: *mut ffi::lua_State, ready: Ready) -> Result<c_int, &'st
             }
             Ready::Boolean(b) => {
                 ffi::lua_pushboolean(l, b as c_int);
-                Ok(1)
-            }
-            Ready::Native(mut native) => {
-                if ffi::lua_checkstack(l, 2) == 0 {
-                    native.discard();
-                    return Err("stack overflow");
-                }
-                let vtable = native.vtable;
-                // only plain values are alive in this frame: if this raises, the value is leaked, nothing is skipped
-                let block = new_userdata(
-                    l,
-                    NativeStorage::size(vtable) + ALIGN - 1,
-                    vtable.drop.is_some().then_some(Dtor::Native),
-                );
-                let base = align_up(block);
-                let source = native.ptr();
-                let size = vtable.layout.size();
-                // moved bitwise into the storage, before the metatable (the only thing which can drop it) is set
-                NativeStorage::init(base, vtable, &mut |slot| {
-                    std::ptr::copy_nonoverlapping(source, slot, size)
-                });
-                native.free();
-                // the metatable `LuaReturn::prepare` left below the value: [.., mt, v] -> [.., v, mt]
-                ffi::lua_insert(l, -2);
-                // pops mt into v's metatable: [.., v]
-                ffi::lua_setmetatable(l, -2);
                 Ok(1)
             }
             Ready::Value(value) => {
@@ -588,58 +386,23 @@ unsafe fn push_ready(l: *mut ffi::lua_State, ready: Ready) -> Result<c_int, &'st
     }
 }
 
-/// Which destructor Luau runs for a userdata, other Lua versions use the `__gc` of its metatable.
-#[derive(Clone, Copy)]
-enum Dtor {
-    Native,
-    Holder,
-}
-
-/// Pushes a new userdata of `size` bytes and returns its block. `[-0, +1, m]`.
-unsafe fn new_userdata(l: *mut ffi::lua_State, size: usize, dtor: Option<Dtor>) -> *mut u8 {
+/// Pushes a new userdata for a function holder and returns its block. `[-0, +1, m]`. Luau drops it through its destructor,
+/// other Lua versions through the `__gc` of its metatable.
+unsafe fn new_holder_userdata(l: *mut ffi::lua_State, size: usize) -> *mut u8 {
     #[cfg(feature = "luau")]
     unsafe {
-        match dtor {
-            Some(Dtor::Native) => {
-                return ffi::lua_newuserdatadtor(l, size, luau_native_dtor) as *mut u8;
-            }
-            Some(Dtor::Holder) => {
-                return ffi::lua_newuserdatadtor(l, size, luau_holder_dtor) as *mut u8;
-            }
-            None => {}
-        }
+        ffi::lua_newuserdatadtor(l, size, luau_holder_dtor) as *mut u8
     }
-    let _ = dtor;
-    unsafe { ffi::lua_newuserdata(l, size) as *mut u8 }
-}
-
-#[cfg(feature = "luau")]
-unsafe extern "C" fn luau_native_dtor(_l: *mut ffi::lua_State, block: *mut c_void) {
-    // Safety: only for native values, initialised right after they're made
-    let _ = catch_unwind(|| unsafe { NativeStorage::drop_value(align_up(block as *mut u8)) });
+    #[cfg(not(feature = "luau"))]
+    unsafe {
+        ffi::lua_newuserdata(l, size) as *mut u8
+    }
 }
 
 #[cfg(feature = "luau")]
 unsafe extern "C" fn luau_holder_dtor(_l: *mut ffi::lua_State, block: *mut c_void) {
     // Safety: only for holders, initialised right after they're made
     unsafe { drop_holder(align_up(block as *mut u8)) }
-}
-
-/// `__gc` of native values: drops the value and takes its metatable, so it's no native value anymore.
-///
-/// Called with the collected value as the only argument: `[v]`.
-#[cfg(not(feature = "luau"))]
-unsafe extern "C-unwind" fn native_gc(l: *mut ffi::lua_State) -> c_int {
-    unsafe {
-        if let Some(base) = native_base(l, 1) {
-            // a panicking drop must not unwind through the collector
-            let _ = catch_unwind(|| NativeStorage::drop_value(base));
-            // [v, nil] -> setmetatable pops nil -> [v], without a metatable
-            ffi::lua_pushnil(l);
-            ffi::lua_setmetatable(l, 1);
-        }
-    }
-    0
 }
 
 /// `__gc` of function holders: drops the function and marks the holder dead.
@@ -676,9 +439,6 @@ struct Holder {
     function: ManuallyDrop<DynamicScriptFunction>,
 }
 
-// holders are written at `align_up(block)`
-const _: () = assert!(align_of::<Holder>() <= ALIGN);
-
 /// The function of a holder, `None` once it was collected.
 unsafe fn holder_function<'a>(block: *mut c_void) -> Option<&'a DynamicScriptFunction> {
     // Safety: holders are `Holder`s, initialised when they're made
@@ -704,7 +464,7 @@ unsafe fn drop_holder(base: *mut u8) {
 unsafe fn push_holder(l: *mut ffi::lua_State, function: &DynamicScriptFunction) {
     unsafe {
         // [.., h]
-        let block = new_userdata(l, size_of::<Holder>() + ALIGN - 1, Some(Dtor::Holder));
+        let block = new_holder_userdata(l, size_of::<Holder>() + ALIGN - 1);
         // cloned once the userdata exists, nothing to drop if making it raises
         (align_up(block) as *mut Holder).write(Holder {
             state: HOLDER_ALIVE,
@@ -824,55 +584,30 @@ unsafe fn resume_panic(l: *mut ffi::lua_State, payload: Box<dyn std::any::Any + 
 
 /// Calls `function` with the `len` values from the absolute index `first` up as arguments (see [`LuaArgs`]).
 ///
-/// `[-0, +(0|1), -]`: returns the result to push; a native result's metatable is left on the top, see
-/// [`LuaReturn::prepare`]. The arguments stay where they are.
+/// `[-0, +0, -]`: returns the result to push. The arguments stay where they are.
 unsafe fn call(
     l: *mut ffi::lua_State,
     function: &DynamicScriptFunction,
     first: c_int,
     len: usize,
 ) -> Result<Ready, InteropError> {
-    let natives: [std::cell::Cell<Option<Option<*mut u8>>>; 4] = Default::default();
-    // whether an argument goes the slow way (anything but numbers, booleans, nil and natives): mlua is then locked once
-    // for the whole call instead of once per argument (the lock is reentrant, callbacks into Lua lock it again)
+    // whether an argument goes the slow way (anything but numbers, booleans and nil): mlua is then locked once for the
+    // whole call instead of once per argument (the lock is reentrant, callbacks into Lua lock it again)
     let needs_mlua = (0..len).any(|i| {
-        let idx = first + i as c_int;
         // Safety: the index is on the stack
-        match unsafe { ffi::lua_type(l, idx) } {
-            ffi::LUA_TNUMBER | ffi::LUA_TBOOLEAN | ffi::LUA_TNIL => false,
-            ffi::LUA_TUSERDATA => {
-                // Safety: see above
-                let native = unsafe { native_base(l, idx) };
-                if let Some(cached) = natives.get(i) {
-                    cached.set(Some(native));
-                }
-                native.is_none()
-            }
-            _ => true,
-        }
+        !matches!(
+            unsafe { ffi::lua_type(l, first + i as c_int) },
+            ffi::LUA_TNUMBER | ffi::LUA_TBOOLEAN | ffi::LUA_TNIL
+        )
     });
     let run = |lua: Option<&Lua>, raw: Option<&RawLua>| {
-        let args = LuaArgs {
-            l,
-            first,
-            len,
-            raw,
-            natives,
-        };
+        let args = LuaArgs { l, first, len, raw };
         let mut ret = LuaReturn::new();
-        let result = function.call_with(&args, &mut ret, LUA_CALLER_CONTEXT);
-        match result {
+        function.call_with(&args, &mut ret, LUA_CALLER_CONTEXT)?;
+        match lua {
+            Some(lua) => ret.prepare_with(lua),
             // Safety: `l` is the state of the call
-            Ok(()) => unsafe {
-                match lua {
-                    Some(lua) => ret.prepare_with(l, lua),
-                    None => ret.prepare(l),
-                }
-            },
-            Err(error) => {
-                ret.discard();
-                Err(error)
-            }
+            None => unsafe { ret.prepare(l) },
         }
     };
     match needs_mlua {
@@ -920,363 +655,7 @@ unsafe fn caller_line(l: *mut ffi::lua_State) -> Option<u32> {
     }
 }
 
-// ---------------------------------------------------------------- native values
-
-/// Pushes the metatable of native values of `vtable`'s type, made in protected mode if this Lua state has none yet.
-///
-/// `[-0, +1, -]` on success (`[..] -> [.., mt]`), `[-0, +0, -]` on error. Metatables live in the registry, keyed by the
-/// vtable's address.
-unsafe fn push_native_metatable(
-    l: *mut ffi::lua_State,
-    vtable: &'static NativeVTable,
-) -> Result<(), InteropError> {
-    let vtable_key = vtable as *const NativeVTable as *mut c_void;
-    unsafe {
-        // [.., mt | nil]
-        if raw_get_p(l, ffi::LUA_REGISTRYINDEX, vtable_key) != ffi::LUA_TNIL {
-            return Ok(());
-        }
-        // [..]
-        ffi::lua_pop(l, 1);
-    }
-    let needs_drop = vtable.drop.is_some();
-    let world = ThreadWorldContainer::try_get_context()?.world;
-    let (fields, methods) = {
-        let registry = world.script_function_registry();
-        let registry = registry.read();
-        let native = registry.native_type(vtable.type_id).ok_or_else(|| {
-            InteropError::string(format!("{} is not a native type", vtable.type_name))
-        })?;
-        let fields = native
-            .fields
-            .iter()
-            .map(|(name, field)| (name.clone(), field.get.clone(), field.set.clone()))
-            .collect::<Vec<_>>();
-        let methods = native
-            .methods
-            .iter()
-            .map(|(name, function)| (name.clone(), function.clone()))
-            .collect::<Vec<_>>();
-        (fields, methods)
-    };
-    // Safety: protected mode, the stack guard of `exec_raw` keeps the stack balanced, the functions are dropped outside of it
-    unsafe {
-        with_raw(l, |lua, _| {
-            lua.exec_raw::<()>((), |state| {
-                build_native_metatable(state, vtable_key, needs_drop, &fields, &methods)
-            })
-        })
-    }
-    .map_err(IntoInteropError::to_bms_error)?;
-    // [.., mt]
-    // Safety: a raw get, made above
-    unsafe { raw_get_p(l, ffi::LUA_REGISTRYINDEX, vtable_key) };
-    Ok(())
-}
-
-type Fields = Vec<(
-    Cow<'static, str>,
-    DynamicScriptFunction,
-    Option<DynamicScriptFunction>,
-)>;
-
-/// Makes the metatable of a native type and keeps it in the registry (`registry[vtable_key] = mt`).
-/// `[-0, +0, m]`: protected mode only, so it owns no Rust value.
-///
-/// Every step below leaves the stack as `[.., mt]`, `mt` on the top, so `-2` is `mt` after pushing a value to set in it.
-unsafe fn build_native_metatable(
-    l: *mut ffi::lua_State,
-    vtable_key: *mut c_void,
-    needs_drop: bool,
-    fields: &Fields,
-    methods: &[(Cow<'static, str>, DynamicScriptFunction)],
-) {
-    unsafe {
-        // [.., mt]
-        ffi::lua_createtable(l, 0, 16);
-        // Luau drops through the userdata's destructor instead
-        #[cfg(feature = "luau")]
-        let _ = needs_drop;
-        // values which need no drop need no finalizer either: their memory is only freed once nothing, a finalizer
-        // included, can reach them, and finalizers make collecting slower
-        #[cfg(not(feature = "luau"))]
-        if needs_drop {
-            ffi::lua_pushcfunction(l, native_gc);
-            ffi::lua_setfield(l, -2, c"__gc".as_ptr());
-        }
-        // scripts can't get or change it
-        ffi::lua_pushboolean(l, 0);
-        ffi::lua_setfield(l, -2, c"__metatable".as_ptr());
-
-        // the functions of the operators, i.e. `add` and the reflected `mul` for `2 * v`
-        let typed = |name: &str| methods.iter().find(|(n, _)| n == name).map(|(_, f)| f);
-        let operators = OPERATORS.map(|(meta, operator)| {
-            (
-                meta,
-                operator,
-                typed(operator.script_function_name()),
-                operator.reflected_script_function_name().and_then(typed),
-            )
-        });
-
-        // __index: getters, then methods, then the slow path
-        // [.., mt, getters], each `getters[name] = holder`
-        ffi::lua_createtable(l, 0, fields.len() as c_int);
-        for (name, get, _) in fields {
-            push_holder(l, get);
-            set_field(l, name);
-        }
-        // [.., mt, getters, methods], each `methods[name] = function`
-        ffi::lua_createtable(l, 0, methods.len() as c_int);
-        for (name, function) in methods {
-            push_function(l, function);
-            set_field(l, name);
-        }
-        // pops both into upvalues 1 and 2: [.., mt, __index]
-        ffi::lua_pushcclosure(l, native_index, 2);
-        // [.., mt]
-        ffi::lua_setfield(l, -2, c"__index".as_ptr());
-
-        // __newindex: setters
-        // [.., mt, setters] -> pushcclosure -> [.., mt, __newindex] -> setfield -> [.., mt]
-        ffi::lua_createtable(l, 0, fields.len() as c_int);
-        for (name, _, set) in fields {
-            if let Some(set) = set {
-                push_holder(l, set);
-                set_field(l, name);
-            }
-        }
-        ffi::lua_pushcclosure(l, native_newindex, 1);
-        ffi::lua_setfield(l, -2, c"__newindex".as_ptr());
-
-        // upvalues: the operator, its typed function and its typed reflected function, if any
-        for (name, operator, forward, reflected) in operators {
-            // [.., mt, operator, forward | nil, reflected | nil]
-            ffi::lua_pushinteger(l, operator as ffi::lua_Integer);
-            for function in [forward, reflected] {
-                match function {
-                    Some(function) => push_holder(l, function),
-                    None => ffi::lua_pushnil(l),
-                }
-            }
-            // pops the three into upvalues 1, 2, 3: [.., mt, metamethod] -> setfield -> [.., mt]
-            ffi::lua_pushcclosure(l, native_operator, 3);
-            // comparisons are shared by every metatable, which call the type's own, see `push_comparison`
-            let name = match operator {
-                ScriptOperatorNames::Equality => OWN_EQ,
-                ScriptOperatorNames::LessThanComparison => OWN_LT,
-                _ => name,
-            };
-            ffi::lua_setfield(l, -2, name.as_ptr());
-        }
-        for (name, op) in [(c"__eq", EQ), (c"__lt", LT), (c"__le", LE)] {
-            push_comparison(l, op);
-            ffi::lua_setfield(l, -2, name.as_ptr());
-        }
-        ffi::lua_pushstring(l, c"BMS native value".as_ptr());
-        ffi::lua_setfield(l, -2, c"__name".as_ptr());
-
-        // tells native values apart, see `native_base`: [.., mt, true] -> [.., mt]
-        ffi::lua_pushboolean(l, 1);
-        raw_set_p(l, -2, key(&NATIVE_MARKER));
-
-        // pops mt into the registry: [..]
-        raw_set_p(l, ffi::LUA_REGISTRYINDEX, vtable_key);
-    }
-}
-
-/// `t[name] = v`, `v` being the top and `t` just below it; `v` is popped. `[-1, +0, m]`: protected mode only.
-///
-/// ```text
-/// [.., t, v]  ->  [.., t]
-/// ```
-unsafe fn set_field(l: *mut ffi::lua_State, name: &str) {
-    unsafe {
-        // [.., t, v, name]
-        ffi::lua_pushlstring(l, name.as_ptr() as *const c_char, name.len());
-        // [.., t, name, v]
-        ffi::lua_insert(l, -2);
-        // [.., t]
-        ffi::lua_rawset(l, -3);
-    }
-}
-
-/// Pushes a registered function as Lua sees it: a [`native_entry`] closure over its holder. `[-0, +1, m]`: protected mode
-/// only.
-unsafe fn push_function(l: *mut ffi::lua_State, function: &DynamicScriptFunction) {
-    unsafe {
-        push_holder(l, function);
-        ffi::lua_pushcclosure(l, native_entry, 1);
-    }
-}
-
-/// A registered function as a value to return.
-unsafe fn function_value(
-    l: *mut ffi::lua_State,
-    function: DynamicScriptFunction,
-) -> Result<Ready, InteropError> {
-    // Safety: `l` is the state of the call
-    unsafe {
-        with_raw(l, |lua, _| {
-            let value = super::script_value::registered_function_into_lua(lua, function)?;
-            Ok::<_, mlua::Error>(MultiValue::from_vec(vec![value]))
-        })
-    }
-    .map(Ready::Values)
-    .map_err(IntoInteropError::to_bms_error)
-}
-
-/// `__index`, `v.name`: the getter in upvalue 1 (`getters`), else the method in upvalue 2 (`methods`), else the slow path.
-///
-/// Called with `[v (1), name (2)]`.
-unsafe extern "C-unwind" fn native_index(l: *mut ffi::lua_State) -> c_int {
-    unsafe {
-        // [v, name, name] -> rawget pops the key -> [v, name, getters[name]]
-        ffi::lua_pushvalue(l, 2);
-        if ffi::lua_rawget(l, ffi::lua_upvalueindex(1)) == ffi::LUA_TUSERDATA {
-            // kept alive by the table in the upvalue
-            let getter = holder_function(ffi::lua_touserdata(l, -1));
-            // [v]: the getter's only argument
-            ffi::lua_settop(l, 1);
-            let Some(getter) = getter else {
-                raise_str(l, c"the getter was collected")
-            };
-            return call_holder(l, getter, 1, 1);
-        }
-        // [v, name] -> [v, name, methods[name]]
-        ffi::lua_pop(l, 1);
-        ffi::lua_pushvalue(l, 2);
-        if ffi::lua_rawget(l, ffi::lua_upvalueindex(2)) != ffi::LUA_TNIL {
-            // the method on the top is the result
-            return 1;
-        }
-        // [v, name]
-        ffi::lua_pop(l, 1);
-        run(l, || {
-            let receiver = script_value_at(l, 1)?;
-            let key = script_value_at(l, 2)?;
-            let ScriptValue::Reference(receiver) = receiver else {
-                return Err(InteropError::str(
-                    "a native value is indexed with a reference to it",
-                ));
-            };
-            let world = ThreadWorldContainer::try_get_context()?.world;
-            match dispatch::index(world, receiver, key, LUA_CALLER_CONTEXT)? {
-                dispatch::Member::Method(function) => function_value(l, function),
-                dispatch::Member::Static(value) => {
-                    let mut ret = LuaReturn::new();
-                    ret.script_value(value)?;
-                    ret.prepare(l)
-                }
-            }
-        })
-    }
-}
-
-/// `__newindex`, `v.name = x`: the setter in upvalue 1 (`setters`), called with `(v, x)`.
-///
-/// Called with `[v (1), name (2), x (3)]`.
-unsafe extern "C-unwind" fn native_newindex(l: *mut ffi::lua_State) -> c_int {
-    unsafe {
-        // [v, name, x, name] -> rawget pops the key -> [v, name, x, setters[name]]
-        ffi::lua_pushvalue(l, 2);
-        if ffi::lua_rawget(l, ffi::lua_upvalueindex(1)) == ffi::LUA_TUSERDATA {
-            // kept alive by the table in the upvalue
-            let setter = holder_function(ffi::lua_touserdata(l, -1));
-            // [v, name, x]
-            ffi::lua_pop(l, 1);
-            let Some(setter) = setter else {
-                raise_str(l, c"the setter was collected")
-            };
-            // [v, x]: the setter's arguments
-            ffi::lua_remove(l, 2);
-            return call_holder(l, setter, 1, 2);
-        }
-        // [v, name, x]
-        ffi::lua_pop(l, 1);
-        run(l, || {
-            let name = match script_value_at(l, 2)? {
-                ScriptValue::String(name) => name,
-                key => Cow::Owned(format!("{key:?}")),
-            };
-            Err(InteropError::string(format!(
-                "`{name}` is not a field which can be set on a native value"
-            )))
-        })
-    }
-}
-
-/// Operators and other metamethods: the operator's function of the native operand, see [`dispatch::binary`].
-///
-/// Upvalue 1 is the operator (its index in [`OPERATORS`]), typed functions are in upvalues 2 (the operator's) and 3 (its
-/// reflected one, for a native value on the right), each a holder or nil.
-///
-/// Called with `[a (1), b (2)]` for binary operators, `[a (1), ..]` for unary ones (some Lua versions pass `a` twice).
-unsafe extern "C-unwind" fn native_operator(l: *mut ffi::lua_State) -> c_int {
-    unsafe {
-        let operator = ffi::lua_tointeger(l, ffi::lua_upvalueindex(1));
-        let typed = |upvalue: c_int| {
-            (ffi::lua_type(l, ffi::lua_upvalueindex(upvalue)) == ffi::LUA_TUSERDATA)
-                .then(|| holder_function(ffi::lua_touserdata(l, ffi::lua_upvalueindex(upvalue))))
-                .flatten()
-        };
-        match operator_from_index(operator) {
-            Ok(ScriptOperatorNames::DisplayPrint) | Err(_) => {}
-            Ok(ScriptOperatorNames::Negation | ScriptOperatorNames::Length) => {
-                if native_base(l, 1).is_some()
-                    && let Some(function) = typed(2)
-                {
-                    // [a]
-                    ffi::lua_settop(l, 1);
-                    return call_holder(l, function, 1, 1);
-                }
-            }
-            Ok(_) => {
-                if native_base(l, 1).is_some() {
-                    if let Some(function) = typed(2) {
-                        // [a, b] -> f(a, b)
-                        ffi::lua_settop(l, 2);
-                        return call_holder(l, function, 1, 2);
-                    }
-                } else if native_base(l, 2).is_some()
-                    && let Some(function) = typed(3)
-                {
-                    // the native value is the receiver of the reflected function:
-                    // [a, b] -> insert(1) moves the top to the bottom -> [b, a] -> reflected(b, a)
-                    ffi::lua_settop(l, 2);
-                    ffi::lua_insert(l, 1);
-                    return call_holder(l, function, 1, 2);
-                }
-            }
-        }
-        run(l, || {
-            let operator = operator_from_index(operator)?;
-            let world = ThreadWorldContainer::try_get_context()?.world;
-            let lhs = script_value_at(l, 1)?;
-            let result = match operator {
-                ScriptOperatorNames::Negation | ScriptOperatorNames::Length => {
-                    let ScriptValue::Reference(value) = lhs else {
-                        return Err(InteropError::str("expected a native value"));
-                    };
-                    dispatch::unary(world, operator, value, LUA_CALLER_CONTEXT)?
-                }
-                ScriptOperatorNames::DisplayPrint => {
-                    let ScriptValue::Reference(value) = lhs else {
-                        return Err(InteropError::str("expected a native value"));
-                    };
-                    ScriptValue::String(dispatch::display(world, value, LUA_CALLER_CONTEXT)?.into())
-                }
-                _ => {
-                    let rhs = script_value_at(l, 2)?;
-                    dispatch::binary(world, operator, lhs, rhs, LUA_CALLER_CONTEXT)?
-                }
-            };
-            let mut ret = LuaReturn::new();
-            ret.script_value(result)?;
-            ret.prepare(l)
-        })
-    }
-}
+// ---------------------------------------------------------------- operators
 
 /// The metamethod of an operator of references, see [`reference_operator`].
 pub(crate) fn reference_operator_function(operator: ScriptOperatorNames) -> ffi::lua_CFunction {
@@ -1372,13 +751,8 @@ pub(crate) const EQ: usize = 0;
 pub(crate) const LT: usize = 1;
 /// `<=`
 pub(crate) const LE: usize = 2;
-/// Where a native type's own comparisons are in its metatable, `__eq` and `__lt` are the shared ones.
-const OWN_EQ: &std::ffi::CStr = c"bms_eq";
-const OWN_LT: &std::ffi::CStr = c"bms_lt";
 
-/// Pushes the comparison `op` (`EQ`, `LT`, `LE`): one function per Lua state, the `__eq`, `__lt` and `__le` of every native
-/// metatable and of references. Lua 5.1, 5.2, LuaJIT and Luau only call them when both operands have the same one, i.e.
-/// a component's handle and a value of its type, which have different metatables.
+/// Pushes the comparison `op` (`EQ`, `LT`, `LE`): one function per Lua state, the `__eq`, `__lt` and `__le` of references.
 /// `[-0, +1, m]`: protected mode only.
 pub(crate) unsafe fn push_comparison(l: *mut ffi::lua_State, op: usize) {
     unsafe {
@@ -1400,8 +774,7 @@ pub(crate) unsafe fn push_comparison(l: *mut ffi::lua_State, op: usize) {
     }
 }
 
-/// Compares with the native operand's own comparison (the first operand's, as Lua 5.4 would), or as references when neither
-/// operand is native. `a <= b` is `not (b < a)`.
+/// Compares as references. `a <= b` is `not (b < a)`.
 ///
 /// Called with `[a (1), b (2)]`, returns the top: `[x, y, .., result]`.
 unsafe extern "C-unwind" fn comparison<const OP: usize>(l: *mut ffi::lua_State) -> c_int {
@@ -1412,27 +785,12 @@ unsafe extern "C-unwind" fn comparison<const OP: usize>(l: *mut ffi::lua_State) 
             // `b < a`: [a, b] -> [b, a]
             ffi::lua_insert(l, 1);
         }
-        match [1, 2].into_iter().find(|i| native_base(l, *i).is_some()) {
-            Some(native) => {
-                // its metatable has the type's comparisons: [x, y, mt]
-                ffi::lua_getmetatable(l, native);
-                // [x, y, mt, own_key] -> rawget -> [x, y, mt, own] -> remove(-2) -> [x, y, own]
-                ffi::lua_pushstring(l, if OP == EQ { OWN_EQ } else { OWN_LT }.as_ptr());
-                ffi::lua_rawget(l, -2);
-                ffi::lua_remove(l, -2);
-                // [x, y, own, x, y] -> call pops the function and arguments -> [x, y, result]
-                ffi::lua_pushvalue(l, 1);
-                ffi::lua_pushvalue(l, 2);
-                ffi::lua_call(l, 2, 1);
-            }
-            None if OP == EQ => {
-                reference_operator::<{ ScriptOperatorNames::Equality as ffi::lua_Integer }>(l);
-            }
-            None => {
-                reference_operator::<{ ScriptOperatorNames::LessThanComparison as ffi::lua_Integer }>(
-                    l,
-                );
-            }
+        if OP == EQ {
+            reference_operator::<{ ScriptOperatorNames::Equality as ffi::lua_Integer }>(l);
+        } else {
+            reference_operator::<{ ScriptOperatorNames::LessThanComparison as ffi::lua_Integer }>(
+                l,
+            );
         }
         if OP == LE {
             // [x, y, b < a, not (b < a)]
@@ -1444,7 +802,7 @@ unsafe extern "C-unwind" fn comparison<const OP: usize>(l: *mut ffi::lua_State) 
     }
 }
 
-/// The metamethods of native values and their operators.
+/// Lua's operator metamethods and the operators they stand for.
 const OPERATORS: [(&std::ffi::CStr, ScriptOperatorNames); 11] = [
     (c"__add", ScriptOperatorNames::Addition),
     (c"__sub", ScriptOperatorNames::Subtraction),
@@ -1467,31 +825,10 @@ fn operator_from_index(index: ffi::lua_Integer) -> Result<ScriptOperatorNames, I
         .ok_or_else(|| InteropError::str("unknown operator"))
 }
 
-/// The base of a native value held by mlua, if `value` is one.
-pub(crate) fn native_value_base(lua: &Lua, value: &mlua::AnyUserData) -> Option<*mut u8> {
-    // Safety: the value is pushed and popped by `exec_raw`'s stack guard
-    unsafe {
-        // `exec_raw` pushes `value` and takes the top as the result: [value] -> [value, base | nil]
-        lua.exec_raw::<Option<mlua::LightUserData>>(value, |l| {
-            // the lookup pushes two values, the result one; protected mode, so failing raises
-            if ffi::lua_checkstack(l, 2) == 0 {
-                raise_str(l, c"stack overflow");
-            }
-            match native_base(l, -1) {
-                Some(base) => ffi::lua_pushlightuserdata(l, base as *mut c_void),
-                None => ffi::lua_pushnil(l),
-            }
-        })
-    }
-    .ok()
-    .flatten()
-    .map(|p| p.0 as *mut u8)
-}
-
 #[cfg(test)]
 mod test {
     use bevy_ecs::world::World;
-    use bevy_mod_scripting_bindings::{CurrentScriptAttachment, ScriptFunction};
+    use bevy_mod_scripting_bindings::{CurrentScriptAttachment, ScriptFunction, WorldExtensions};
     use bevy_mod_scripting_world::WorldAccessGuard;
 
     use super::*;
@@ -1520,20 +857,17 @@ mod test {
         x: f32,
     }
 
-    /// Comparisons across metatables (native values, references, both), which Lua 5.1, 5.2, LuaJIT and Luau only call when
-    /// both operands share the metamethod, and a typed function holding a native argument calling back into Lua from a
-    /// coroutine.
+    /// Comparisons of references, and a typed function holding a borrowed argument calling back into Lua from a coroutine.
     #[test]
     fn comparisons_and_callbacks() {
         use bevy_mod_scripting_bindings::{
-            FunctionCallContext, R, ReflectReference, V, function::namespace::NamespaceBuilder,
+            FunctionCallContext, R, ReflectReference, function::namespace::NamespaceBuilder,
         };
         let mut world = World::default();
         world
             .get_resource_or_init::<bevy_ecs::reflect::AppTypeRegistry>()
             .write()
             .register::<P>();
-        bevy_mod_scripting_bindings::script_native!(&mut world, P { x: f32 });
         NamespaceBuilder::<P>::new(&mut world)
             .register("eq", |a: R<P>, b: R<P>| a.x == b.x)
             .register("lt", |a: R<P>, b: R<P>| a.x < b.x);
@@ -1541,10 +875,6 @@ mod test {
         WorldAccessGuard::with_static_guard(&mut world, cache, |_| {
             let lua = Lua::new();
             let globals = [
-                (
-                    "value",
-                    (|x: f32| V(P { x })).into_dynamic_script_function(),
-                ),
                 (
                     "reference",
                     (|x: f32| ReflectReference::new_allocated(P { x }))
@@ -1568,10 +898,8 @@ mod test {
             }
             lua.load(
                 r#"
-                local a, b, r = value(1), value(2), reference(1)
-                assert(a == value(1) and a ~= b and a < b and a <= value(1) and not (b <= a), "values")
-                assert(a == r and r == a and r <= b and a <= r and not (b < r), "a value and a reference")
-                assert(r == reference(1) and r < reference(2), "references")
+                local a, b = reference(1), reference(2)
+                assert(a == reference(1) and a ~= b and a < b and a <= reference(1) and not (b <= a), "references")
                 local x = coroutine.wrap(function()
                     return call_back(a, function() return a.x + b.x end)
                 end)()
