@@ -344,6 +344,7 @@ impl Parse for VariantDecl {
 }
 
 /// A struct or enum overlay.
+#[allow(clippy::large_enum_variant, reason = "parse-time only")]
 enum Input {
     Struct(Overlay),
     Enum(EnumOverlay),
