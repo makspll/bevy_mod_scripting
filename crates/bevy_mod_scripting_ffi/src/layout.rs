@@ -15,13 +15,13 @@ pub struct Layout<'a> {
     /// The real type's name as written, for errors
     pub target: &'static str,
     /// `size_of` the real type
-    pub size: usize,
+    pub size_of_target: usize,
     /// `align_of` the real type
-    pub align: usize,
+    pub align_of_target: usize,
     /// `size_of` the generated overlay struct
-    pub overlay_size: usize,
+    pub size_of_overlay: usize,
     /// `align_of` the generated overlay struct
-    pub overlay_align: usize,
+    pub align_of_overlay: usize,
     /// The fields must cover the whole type (structs), or may end before it (enum variants, whose tail can be another
     /// variant's payload)
     pub exact: bool,
@@ -39,18 +39,18 @@ pub struct Field {
 
 /// See [`Field`].
 pub enum FieldKind {
-    /// `#[pad] name: [u8; len]`, never read
+    /// `#[pad] name: [u8; pad_len]`, never read
     Pad(usize),
     /// A field of a [`FfiField`] type.
     Data {
         /// `size_of` its overlay
-        size: usize,
+        size_of_overlay: usize,
         /// `align_of` its overlay
-        align: usize,
-        /// Its [`FfiField::INIT_MASK`]
-        mask: &'static [bool],
+        align_of_overlay: usize,
+        /// Its [`FfiField::ALWAYS_INITIALIZED_MASK`]
+        always_initialized_mask: &'static [bool],
         /// `offset_of!` it in the generated overlay struct
-        offset: usize,
+        offset_in_overlay: usize,
         /// Its [`FfiField::NICHE_FREE`]
         niche_free: bool,
         /// Its [`FfiField::VARIANTS`]
@@ -59,26 +59,26 @@ pub enum FieldKind {
 }
 
 impl Field {
-    /// A field of type `T`, at `offset` in the generated overlay struct.
-    pub const fn data<T: FfiField>(name: &'static str, offset: usize) -> Self {
+    /// A field of type `T`, at `offset_in_overlay` in the generated overlay struct.
+    pub const fn data<T: FfiField>(name: &'static str, offset_in_overlay: usize) -> Self {
         Self {
             name,
             kind: FieldKind::Data {
-                size: size_of::<T::Overlay>(),
-                align: align_of::<T::Overlay>(),
-                mask: T::INIT_MASK,
-                offset,
+                size_of_overlay: size_of::<T::Overlay>(),
+                align_of_overlay: align_of::<T::Overlay>(),
+                always_initialized_mask: T::ALWAYS_INITIALIZED_MASK,
+                offset_in_overlay,
                 niche_free: T::NICHE_FREE,
                 variants: T::VARIANTS,
             },
         }
     }
 
-    /// `#[pad] name: [u8; len]`.
-    pub const fn pad(name: &'static str, len: usize) -> Self {
+    /// `#[pad] name: [u8; pad_len]`.
+    pub const fn pad(name: &'static str, pad_len: usize) -> Self {
         Self {
             name,
-            kind: FieldKind::Pad(len),
+            kind: FieldKind::Pad(pad_len),
         }
     }
 }
@@ -101,7 +101,7 @@ pub struct Probe<'a> {
 
 impl Layout<'_> {
     /// The bytes of the real type the declared fields initialize. `N` is the real type's size.
-    pub const fn init_mask<const N: usize>(&self) -> [bool; N] {
+    pub const fn always_initialized_mask<const N: usize>(&self) -> [bool; N] {
         self.mask_where::<N>(None)
     }
 
@@ -111,34 +111,40 @@ impl Layout<'_> {
     #[track_caller]
     pub const fn check<const N: usize>(&self, probes: &[Probe]) {
         self.check_layout();
-        let multi = probes.len() > 1;
+        let has_many_probes = probes.len() > 1;
 
         // every probed byte is non-zero in at least one probe; an enum field's tag bytes are the compiler's, not the
         // probe's, and may be zero
-        let mut f = 0;
-        while f < self.fields.len() {
-            if let FieldKind::Data { size, .. } = self.fields[f].kind {
-                let (mut i, mut nonzero, mut probed) = (0, true, false);
-                while i < size {
-                    let (mut p, mut required, mut any) = (0, false, false);
-                    while p < probes.len() {
-                        if let Some(expected) = &probes[p].expected[f] {
-                            probed = true;
-                            let (mask, tag_len) = value_mask(&self.fields[f].kind, expected);
-                            if i >= tag_len && mask[i] {
-                                required = true;
-                                // SAFETY: `mask` marks the bytes the value initializes
-                                any |= unsafe { expected.bytes[i].assume_init() } != 0;
+        let mut field_idx = 0;
+        while field_idx < self.fields.len() {
+            let field = &self.fields[field_idx];
+            if let FieldKind::Data {
+                size_of_overlay, ..
+            } = field.kind
+            {
+                let (mut field_byte, mut all_nonzero, mut field_probed) = (0, true, false);
+                while field_byte < size_of_overlay {
+                    let (mut probe_idx, mut probed_somewhere, mut nonzero_somewhere) =
+                        (0, false, false);
+                    while probe_idx < probes.len() {
+                        if let Some(expected) = &probes[probe_idx].expected[field_idx] {
+                            field_probed = true;
+                            let (expected_mask, tag_len) = expected_mask(&field.kind, expected);
+                            if field_byte >= tag_len && expected_mask[field_byte] {
+                                probed_somewhere = true;
+                                // SAFETY: `expected_mask` marks the bytes the value initializes
+                                nonzero_somewhere |=
+                                    unsafe { expected.bytes[field_byte].assume_init() } != 0;
                             }
                         }
-                        p += 1;
+                        probe_idx += 1;
                     }
-                    nonzero &= !required || any;
-                    i += 1;
+                    all_nonzero &= !probed_somewhere || nonzero_somewhere;
+                    field_byte += 1;
                 }
-                if probed && !nonzero {
-                    let name = self.fields[f].name;
-                    if multi {
+                if field_probed && !all_nonzero {
+                    let name = field.name;
+                    if has_many_probes {
                         concat_panic!(
                             "probe values for `",
                             display: name,
@@ -153,28 +159,34 @@ impl Layout<'_> {
                     }
                 }
             }
-            f += 1;
+            field_idx += 1;
         }
 
         // each probe stored the expected values
-        let mut p = 0;
-        while p < probes.len() {
-            let mut f = 0;
-            while f < self.fields.len() {
-                if let (FieldKind::Data { offset, .. }, Some(expected)) =
-                    (&self.fields[f].kind, &probes[p].expected[f])
+        let mut probe_idx = 0;
+        while probe_idx < probes.len() {
+            let probe = &probes[probe_idx];
+            let mut field_idx = 0;
+            while field_idx < self.fields.len() {
+                let field = &self.fields[field_idx];
+                if let (
+                    FieldKind::Data {
+                        offset_in_overlay, ..
+                    },
+                    Some(expected),
+                ) = (&field.kind, &probe.expected[field_idx])
                     && !masked_eq(
-                        probes[p].image,
-                        *offset,
+                        probe.image,
+                        *offset_in_overlay,
                         expected.bytes,
-                        value_mask(&self.fields[f].kind, expected).0,
+                        expected_mask(&field.kind, expected).0,
                     )
                 {
-                    let (overlay, name, text) = (self.overlay, self.fields[f].name, expected.text);
-                    if multi {
+                    let (overlay, name, text) = (self.overlay, field.name, expected.text);
+                    if has_many_probes {
                         concat_panic!(
                             "probe failed: `", display: overlay, "::", display: name, "` expected `",
-                            display: text, "` in probe ", p
+                            display: text, "` in probe ", probe_idx
                         );
                     } else {
                         concat_panic!(
@@ -183,31 +195,34 @@ impl Layout<'_> {
                         );
                     }
                 }
-                f += 1;
+                field_idx += 1;
             }
-            p += 1;
+            probe_idx += 1;
         }
 
         // each probed value occurs once in at least one probe, which pins the field's offset: the value can't be
         // another field's bytes read at the wrong place. Fields not probed in a probe (`_`) hold unknown bytes and are
         // left out of its image.
-        let mut f = 0;
-        while f < self.fields.len() {
-            if let FieldKind::Data { .. } = self.fields[f].kind {
-                let (mut p, mut probed, mut once) = (0, false, false);
-                while p < probes.len() {
-                    if let Some(expected) = &probes[p].expected[f] {
-                        probed = true;
-                        let image_mask = self.mask_where::<N>(Some(&probes[p]));
-                        let mask = value_mask(&self.fields[f].kind, expected).0;
-                        once |=
-                            occurrences(probes[p].image, &image_mask, expected.bytes, mask) == 1;
+        let mut field_idx = 0;
+        while field_idx < self.fields.len() {
+            let field = &self.fields[field_idx];
+            if let FieldKind::Data { .. } = field.kind {
+                let (mut probe_idx, mut field_probed, mut unique_somewhere) = (0, false, false);
+                while probe_idx < probes.len() {
+                    let probe = &probes[probe_idx];
+                    if let Some(expected) = &probe.expected[field_idx] {
+                        field_probed = true;
+                        let image_mask = self.mask_where::<N>(Some(probe));
+                        let expected_mask = expected_mask(&field.kind, expected).0;
+                        unique_somewhere |=
+                            occurrences(probe.image, &image_mask, expected.bytes, expected_mask)
+                                == 1;
                     }
-                    p += 1;
+                    probe_idx += 1;
                 }
-                if probed && !once {
-                    let name = self.fields[f].name;
-                    if multi {
+                if field_probed && !unique_somewhere {
+                    let name = field.name;
+                    if has_many_probes {
                         concat_panic!(
                             "probe values for `",
                             display: name,
@@ -222,7 +237,7 @@ impl Layout<'_> {
                     }
                 }
             }
-            f += 1;
+            field_idx += 1;
         }
     }
 
@@ -230,55 +245,56 @@ impl Layout<'_> {
     #[track_caller]
     const fn check_layout(&self) {
         let (overlay, target) = (self.overlay, self.target);
-        let (mut f, mut at) = (0, 0);
-        while f < self.fields.len() {
-            match self.fields[f].kind {
-                FieldKind::Pad(len) => at += len,
+        let (mut field_idx, mut declared_offset) = (0, 0);
+        while field_idx < self.fields.len() {
+            let field = &self.fields[field_idx];
+            match field.kind {
+                FieldKind::Pad(pad_len) => declared_offset += pad_len,
                 FieldKind::Data {
-                    size,
-                    align,
-                    offset,
+                    size_of_overlay,
+                    align_of_overlay,
+                    offset_in_overlay,
                     ..
                 } => {
-                    let name = self.fields[f].name;
-                    if at % align != 0 {
+                    let name = field.name;
+                    if declared_offset % align_of_overlay != 0 {
                         concat_panic!(
                             "`", display: overlay, "::", display: name,
                             "` is misaligned, declare the padding before it with `#[pad]`"
                         );
                     }
                     // aligned fields of a `#[repr(C)]` struct get no padding between them, so this always holds
-                    if at != offset {
+                    if declared_offset != offset_in_overlay {
                         concat_panic!(
-                            "`", display: overlay, "::", display: name, "` is at offset ", offset,
-                            " in the overlay struct, but the declaration puts it at ", at
+                            "`", display: overlay, "::", display: name, "` is at offset ", offset_in_overlay,
+                            " in the overlay struct, but the declaration puts it at ", declared_offset
                         );
                     }
-                    at += size;
+                    declared_offset += size_of_overlay;
                 }
             }
-            f += 1;
+            field_idx += 1;
         }
         if !self.exact {
-            if at > self.size || self.overlay_size > self.size {
+            if declared_offset > self.size_of_target || self.size_of_overlay > self.size_of_target {
                 concat_panic!(
                     "the fields and pads of `", display: overlay, "` don't fit in `", display: target, "`"
                 );
             }
-            if self.overlay_align > self.align {
+            if self.align_of_overlay > self.align_of_target {
                 concat_panic!(
                     "`", display: overlay, "` is more aligned than `", display: target, "`"
                 );
             }
             return;
         }
-        if at != self.size || self.overlay_size != self.size {
+        if declared_offset != self.size_of_target || self.size_of_overlay != self.size_of_target {
             concat_panic!(
                 "the fields and pads of `", display: overlay, "` don't add up to the size of `",
                 display: target, "`"
             );
         }
-        if self.overlay_align != self.align {
+        if self.align_of_overlay != self.align_of_target {
             concat_panic!(
                 "`", display: overlay, "` has a different alignment than `", display: target, "`"
             );
@@ -289,28 +305,33 @@ impl Layout<'_> {
     /// the bytes its value initializes (an enum field's probed variant).
     const fn mask_where<const N: usize>(&self, probe: Option<&Probe>) -> [bool; N] {
         let mut out = [false; N];
-        let (mut f, mut at) = (0, 0);
-        while f < self.fields.len() {
-            match self.fields[f].kind {
-                FieldKind::Pad(len) => at += len,
-                FieldKind::Data { size, mask, .. } => {
-                    let mask = match probe {
-                        Some(probe) => match &probe.expected[f] {
-                            Some(expected) => value_mask(&self.fields[f].kind, expected).0,
+        let (mut field_idx, mut declared_offset) = (0, 0);
+        while field_idx < self.fields.len() {
+            let field = &self.fields[field_idx];
+            match field.kind {
+                FieldKind::Pad(pad_len) => declared_offset += pad_len,
+                FieldKind::Data {
+                    size_of_overlay,
+                    always_initialized_mask,
+                    ..
+                } => {
+                    let field_mask = match probe {
+                        Some(probe) => match &probe.expected[field_idx] {
+                            Some(expected) => expected_mask(&field.kind, expected).0,
                             None => &[],
                         },
-                        None => mask,
+                        None => always_initialized_mask,
                     };
-                    let mut i = 0;
+                    let mut field_byte = 0;
                     // bytes past the end are dropped, an overlay too big for its type fails `check_layout`
-                    while i < mask.len() && at + i < N {
-                        out[at + i] = mask[i];
-                        i += 1;
+                    while field_byte < field_mask.len() && declared_offset + field_byte < N {
+                        out[declared_offset + field_byte] = field_mask[field_byte];
+                        field_byte += 1;
                     }
-                    at += size;
+                    declared_offset += size_of_overlay;
                 }
             }
-            f += 1;
+            field_idx += 1;
         }
         out
     }
@@ -326,13 +347,13 @@ pub struct EnumLayout<'a> {
     /// The real type's name as written, for errors
     pub target: &'static str,
     /// `size_of` the real type
-    pub size: usize,
+    pub size_of_target: usize,
     /// `align_of` the real type
-    pub align: usize,
+    pub align_of_target: usize,
     /// `size_of` the generated overlay union
-    pub overlay_size: usize,
+    pub size_of_overlay: usize,
     /// `align_of` the generated overlay union
-    pub overlay_align: usize,
+    pub align_of_overlay: usize,
     /// The `#[tag]` width in bytes
     pub tag_len: usize,
     /// Every variant, in declaration order
@@ -357,59 +378,63 @@ pub struct VariantProbe<'a> {
 
 impl EnumLayout<'_> {
     /// The bytes initialized in every variant: the tag. `N` is the real type's size.
-    pub const fn init_mask<const N: usize>(&self) -> [bool; N] {
+    pub const fn always_initialized_mask<const N: usize>(&self) -> [bool; N] {
         let mut out = [false; N];
-        let mut i = 0;
-        while i < self.tag_len && i < N {
-            out[i] = true;
-            i += 1;
+        let mut tag_byte = 0;
+        while tag_byte < self.tag_len && tag_byte < N {
+            out[tag_byte] = true;
+            tag_byte += 1;
         }
         out
     }
 
-    /// The bytes variant `v` initializes: the tag and its declared fields. `N` is the real type's size.
-    pub const fn variant_mask<const N: usize>(&self, v: usize) -> [bool; N] {
-        let mut out = self.variants[v].layout.mask_where::<N>(None);
-        let mut i = 0;
-        while i < self.tag_len && i < N {
-            out[i] = true;
-            i += 1;
+    /// The bytes variant `variant_idx` initializes: the tag and its declared fields. `N` is the real type's size.
+    pub const fn variant_mask<const N: usize>(&self, variant_idx: usize) -> [bool; N] {
+        let mut out = self.variants[variant_idx].layout.mask_where::<N>(None);
+        let mut tag_byte = 0;
+        while tag_byte < self.tag_len && tag_byte < N {
+            out[tag_byte] = true;
+            tag_byte += 1;
         }
         out
     }
 
-    /// Variant `v` as a writer outside Rust leaves it: the tag and the declared fields from its probe `image`, 0xFF in
-    /// every other byte (pads, undeclared tail, padding inside fields). Reading this back as the real type and finding
-    /// variant `v` proves the declared tag is the whole tag: an undeclared tag byte would be 0xFF here. `N` is the real
-    /// type's size.
+    /// Variant `variant_idx` as a writer outside Rust leaves it: the tag and the declared fields from its probe
+    /// `image`, 0xFF in every other byte (pads, undeclared tail, padding inside fields). Reading this back as the real
+    /// type and finding variant `variant_idx` proves the declared tag is the whole tag: an undeclared tag byte would be
+    /// 0xFF here. `N` is the real type's size.
     pub const fn poisoned<const N: usize>(
         &self,
-        v: usize,
+        variant_idx: usize,
         image: &[MaybeUninit<u8>],
     ) -> [MaybeUninit<u8>; N] {
         let mut out = [MaybeUninit::new(0xFF); N];
-        let mut i = 0;
-        while i < self.tag_len {
-            out[i] = image[i];
-            i += 1;
+        let mut tag_byte = 0;
+        while tag_byte < self.tag_len {
+            out[tag_byte] = image[tag_byte];
+            tag_byte += 1;
         }
-        let fields = self.variants[v].layout.fields;
-        let (mut f, mut at) = (0, 0);
-        while f < fields.len() {
-            match fields[f].kind {
-                FieldKind::Pad(len) => at += len,
-                FieldKind::Data { size, mask, .. } => {
-                    let mut i = 0;
-                    while i < mask.len() {
-                        if mask[i] {
-                            out[at + i] = image[at + i];
+        let fields = self.variants[variant_idx].layout.fields;
+        let (mut field_idx, mut declared_offset) = (0, 0);
+        while field_idx < fields.len() {
+            match fields[field_idx].kind {
+                FieldKind::Pad(pad_len) => declared_offset += pad_len,
+                FieldKind::Data {
+                    size_of_overlay,
+                    always_initialized_mask,
+                    ..
+                } => {
+                    let mut field_byte = 0;
+                    while field_byte < always_initialized_mask.len() {
+                        if always_initialized_mask[field_byte] {
+                            out[declared_offset + field_byte] = image[declared_offset + field_byte];
                         }
-                        i += 1;
+                        field_byte += 1;
                     }
-                    at += size;
+                    declared_offset += size_of_overlay;
                 }
             }
-            f += 1;
+            field_idx += 1;
         }
         out
     }
@@ -423,73 +448,82 @@ impl EnumLayout<'_> {
         let (overlay, target) = (self.overlay, self.target);
         // first, as a niche usually also changes the size: the compiler keeps the tag inside the payload instead of in
         // the declared tag bytes
-        let mut v = 0;
-        while v < self.variants.len() {
-            let fields = self.variants[v].layout.fields;
-            let mut f = 0;
-            while f < fields.len() {
+        let mut variant_idx = 0;
+        while variant_idx < self.variants.len() {
+            let variant = &self.variants[variant_idx];
+            let fields = variant.layout.fields;
+            let mut field_idx = 0;
+            while field_idx < fields.len() {
                 if let FieldKind::Data {
                     niche_free: false, ..
-                } = fields[f].kind
+                } = fields[field_idx].kind
                 {
-                    let (name, field) = (self.variants[v].name, fields[f].name);
+                    let (variant_name, field_name) = (variant.name, fields[field_idx].name);
                     concat_panic!(
-                        "`", display: overlay, "::", display: name, "::", display: field,
+                        "`", display: overlay, "::", display: variant_name, "::", display: field_name,
                         "` has invalid bit patterns (e.g. a `bool` or an enum), enum payloads must be niche-free"
                     );
                 }
-                f += 1;
+                field_idx += 1;
             }
-            v += 1;
+            variant_idx += 1;
         }
-        if self.overlay_size != self.size {
+        if self.size_of_overlay != self.size_of_target {
             concat_panic!(
                 "`", display: overlay, "` has a different size than `", display: target, "`"
             );
         }
-        if self.overlay_align != self.align {
+        if self.align_of_overlay != self.align_of_target {
             concat_panic!(
                 "`", display: overlay, "` has a different alignment than `", display: target, "`"
             );
         }
-        let mut v = 0;
-        while v < self.variants.len() {
-            let name = self.variants[v].name;
-            if probes[v].variant != v {
+        let mut variant_idx = 0;
+        while variant_idx < self.variants.len() {
+            let (variant, variant_probe) = (&self.variants[variant_idx], &probes[variant_idx]);
+            let variant_name = variant.name;
+            if variant_probe.variant != variant_idx {
                 concat_panic!(
-                    "the probe of `", display: overlay, "::", display: name, "` is another variant"
+                    "the probe of `", display: overlay, "::", display: variant_name, "` is another variant"
                 );
             }
             // every tag byte is read: const eval rejects reading padding, so a tag over padding fails here
-            let (image, mut i) = (probes[v].probe.image, 0);
-            while i < self.tag_len {
+            let (image, mut tag_byte) = (variant_probe.probe.image, 0);
+            while tag_byte < self.tag_len {
                 // SAFETY: not at runtime, const eval reports an uninitialized byte as an error
-                let _ = unsafe { image[i].assume_init() };
-                i += 1;
+                let _ = unsafe { image[tag_byte].assume_init() };
+                tag_byte += 1;
             }
-            self.variants[v]
+            variant
                 .layout
-                .check::<N>(core::slice::from_ref(&probes[v].probe));
-            v += 1;
+                .check::<N>(core::slice::from_ref(&variant_probe.probe));
+            variant_idx += 1;
         }
 
-        let mut a = 0;
-        while a < self.variants.len() {
-            let mut b = a + 1;
-            while b < self.variants.len() {
+        let mut first_idx = 0;
+        while first_idx < self.variants.len() {
+            let mut second_idx = first_idx + 1;
+            while second_idx < self.variants.len() {
                 // `TagWidth` keeps tags at 16 bytes or fewer
-                let all = [true; 16];
-                let tag_mask = all.split_at(self.tag_len).0;
-                if masked_eq(probes[a].probe.image, 0, probes[b].probe.image, tag_mask) {
-                    let (first, second) = (self.variants[a].name, self.variants[b].name);
+                let all_true = [true; 16];
+                let tag_mask = all_true.split_at(self.tag_len).0;
+                let (first_image, second_image) = (
+                    probes[first_idx].probe.image,
+                    probes[second_idx].probe.image,
+                );
+                if masked_eq(first_image, 0, second_image, tag_mask) {
+                    let (first, second) = (
+                        self.variants[first_idx].name,
+                        self.variants[second_idx].name,
+                    );
                     concat_panic!(
                         "`", display: overlay, "::", display: first, "` and `", display: overlay, "::",
                         display: second, "` have the same tag bytes, declare the whole tag with `#[tag]`"
                     );
                 }
-                b += 1;
+                second_idx += 1;
             }
-            a += 1;
+            first_idx += 1;
         }
     }
 }
@@ -499,46 +533,55 @@ pub struct VariantBytes {
     /// Its tag, as it is in memory
     pub tag: &'static [u8],
     /// The bytes it initializes: the tag and its declared fields
-    pub mask: &'static [bool],
+    pub initialized_mask: &'static [bool],
 }
 
 /// The bytes `expected` initializes in a field, and how many of them lead as a tag: for an enum field its variant's
-/// (picked by the tag), else the field type's mask.
-const fn value_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool], usize) {
-    let FieldKind::Data { mask, variants, .. } = kind else {
+/// (picked by the tag), else the field type's [`FfiField::ALWAYS_INITIALIZED_MASK`].
+const fn expected_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool], usize) {
+    let FieldKind::Data {
+        always_initialized_mask,
+        variants,
+        ..
+    } = kind
+    else {
         return (&[], 0);
     };
-    let mut v = 0;
-    while v < variants.len() {
-        let tag = variants[v].tag;
-        let (mut i, mut same) = (0, true);
-        while i < tag.len() && same {
+    let mut variant_idx = 0;
+    while variant_idx < variants.len() {
+        let tag = variants[variant_idx].tag;
+        let (mut tag_byte, mut tag_matches) = (0, true);
+        while tag_byte < tag.len() && tag_matches {
             // SAFETY: every value of an enum initializes its tag
-            same = unsafe { expected.bytes[i].assume_init() } == tag[i];
-            i += 1;
+            tag_matches = unsafe { expected.bytes[tag_byte].assume_init() } == tag[tag_byte];
+            tag_byte += 1;
         }
-        if same {
-            return (variants[v].mask, tag.len());
+        if tag_matches {
+            return (variants[variant_idx].initialized_mask, tag.len());
         }
-        v += 1;
+        variant_idx += 1;
     }
-    (mask, 0)
+    (always_initialized_mask, 0)
 }
 
-/// `image[at..]` starts with `value` on the bytes where `mask` is true; other bytes are never read.
+/// `image[image_offset..]` starts with `value` on the bytes where `mask` is true; other bytes are never read.
 const fn masked_eq(
     image: &[MaybeUninit<u8>],
-    at: usize,
+    image_offset: usize,
     value: &[MaybeUninit<u8>],
     mask: &[bool],
 ) -> bool {
-    let mut i = 0;
-    while i < mask.len() {
+    let mut value_byte = 0;
+    while value_byte < mask.len() {
         // SAFETY: `mask` marks initialized bytes, `check_layout` keeps fields inside the image
-        if mask[i] && unsafe { image[at + i].assume_init() != value[i].assume_init() } {
+        if mask[value_byte]
+            && unsafe {
+                image[image_offset + value_byte].assume_init() != value[value_byte].assume_init()
+            }
+        {
             return false;
         }
-        i += 1;
+        value_byte += 1;
     }
     true
 }
@@ -550,20 +593,23 @@ const fn occurrences(
     needle: &[MaybeUninit<u8>],
     needle_mask: &[bool],
 ) -> usize {
-    let (mut count, mut at) = (0, 0);
-    while at + needle.len() <= image.len() {
-        let (mut i, mut hit) = (0, true);
-        while i < needle.len() && hit {
+    let (mut count, mut image_offset) = (0, 0);
+    while image_offset + needle.len() <= image.len() {
+        let (mut needle_byte, mut matches) = (0, true);
+        while needle_byte < needle.len() && matches {
+            let image_byte = image_offset + needle_byte;
             // SAFETY: both masks mark initialized bytes
-            hit = !needle_mask[i]
-                || (image_mask[at + i]
-                    && unsafe { image[at + i].assume_init() == needle[i].assume_init() });
-            i += 1;
+            matches = !needle_mask[needle_byte]
+                || (image_mask[image_byte]
+                    && unsafe {
+                        image[image_byte].assume_init() == needle[needle_byte].assume_init()
+                    });
+            needle_byte += 1;
         }
-        if hit {
+        if matches {
             count += 1;
         }
-        at += 1;
+        image_offset += 1;
     }
     count
 }

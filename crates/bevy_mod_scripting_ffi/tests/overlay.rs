@@ -266,13 +266,22 @@ fn generated_metadata() {
 
     // init masks
     const FOO_MASK: [bool; 8] = [true, false, false, false, true, true, true, true];
-    assert_eq!(<foreign::Foo as FfiField>::INIT_MASK, &FOO_MASK);
     assert_eq!(
-        <foreign::FooPair as FfiField>::INIT_MASK,
+        <foreign::Foo as FfiField>::ALWAYS_INITIALIZED_MASK,
+        &FOO_MASK
+    );
+    assert_eq!(
+        <foreign::FooPair as FfiField>::ALWAYS_INITIALIZED_MASK,
         &[FOO_MASK, FOO_MASK].concat()[..]
     );
-    assert_eq!(<foreign::Mat3 as FfiField>::INIT_MASK, &[true; 36]);
-    assert_eq!(<foreign::Vec3A as FfiField>::INIT_MASK, &[true; 16]);
+    assert_eq!(
+        <foreign::Mat3 as FfiField>::ALWAYS_INITIALIZED_MASK,
+        &[true; 36]
+    );
+    assert_eq!(
+        <foreign::Vec3A as FfiField>::ALWAYS_INITIALIZED_MASK,
+        &[true; 16]
+    );
 
     // enums: a union of the tag and one struct per data variant, each starting with the tag; only the tag is
     // initialized in every variant
@@ -289,7 +298,7 @@ fn generated_metadata() {
             .contains("_Static_assert(offsetof(ShapeC, Rect.h) == 8, \"ShapeC.Rect.h offset\");")
     );
     assert_eq!(
-        <foreign::Shape as FfiField>::INIT_MASK,
+        <foreign::Shape as FfiField>::ALWAYS_INITIALIZED_MASK,
         &[[true; 4], [false; 4], [false; 4]].concat()[..]
     );
     assert_eq!(

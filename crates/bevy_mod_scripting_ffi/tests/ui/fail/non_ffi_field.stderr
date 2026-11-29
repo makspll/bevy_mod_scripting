@@ -277,5 +277,5 @@ error[E0277]: the trait bound `String: FfiField` is not satisfied
 note: required by a bound in `bevy_mod_scripting_ffi::layout::Field::data`
  --> src/layout.rs
   |
-  |     pub const fn data<T: FfiField>(name: &'static str, offset: usize) -> Self {
+  |     pub const fn data<T: FfiField>(name: &'static str, offset_in_overlay: usize) -> Self {
   |                          ^^^^^^^^ required by this bound in `Field::data`

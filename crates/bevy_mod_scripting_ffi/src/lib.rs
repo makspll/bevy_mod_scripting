@@ -289,7 +289,7 @@ pub mod __private {
 /// A type usable as an overlay field: a C scalar, or a foreign type with a generated overlay.
 ///
 /// # Safety
-/// `Overlay` is a `#[repr(C)]` mirror of `Self` with the same size and alignment, and `INIT_MASK` has one entry per byte,
+/// `Overlay` is a `#[repr(C)]` mirror of `Self` with the same size and alignment, and `ALWAYS_INITIALIZED_MASK` has one entry per byte,
 /// `true` only where every value of `Self` has an initialized byte (for enums: the tag), and `C_DECL` declares `Overlay`
 /// in C. Every `Self` is a valid `Overlay`. An `Overlay` is a valid `Self` if it was written through its fields' types
 /// (C and LuaJIT normalize `bool`s), and for enum overlays only if its tag is one of the `TAG_*` and the active
@@ -300,7 +300,7 @@ pub unsafe trait FfiField {
     /// The `#[repr(C)]` mirror (`Self` for scalars).
     type Overlay: Copy;
     /// Per-byte initialized mask, `false` over padding.
-    const INIT_MASK: &'static [bool];
+    const ALWAYS_INITIALIZED_MASK: &'static [bool];
     /// Every bit pattern of the initialized bytes is a valid value. Required of enum payload fields: the compiler
     /// can't keep the tag in them, and a payload is valid whatever bytes a write left in it (inactive variants share
     /// bytes, and a new payload is written before its tag).
@@ -317,7 +317,7 @@ macro_rules! impl_scalar_field {
         // SAFETY: C scalars have no padding, every byte is initialized
         unsafe impl FfiField for $ty {
             type Overlay = $ty;
-            const INIT_MASK: &'static [bool] = &[true; size_of::<$ty>()];
+            const ALWAYS_INITIALIZED_MASK: &'static [bool] = &[true; size_of::<$ty>()];
             const NICHE_FREE: bool = $niche_free;
             const C_DECL: CDecl = CDecl { name: $c, cdef: "", header: "", deps: &[] };
         }

@@ -14,7 +14,7 @@ error[E0080]: evaluation panicked: `HighTagC::A` and `HighTagC::B` have the same
    |
    = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0080]: reading memory at alloc5408[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
+error[E0080]: reading memory at alloc5413[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
   --> tests/ui/fail/enum_checks.rs:29:32
    |
 29 |     enum foreign::NarrowTag as NarrowTagC {
@@ -33,7 +33,7 @@ error[E0080]: evaluation panicked: `NicheC::A::_0` has invalid bit patterns (e.g
    |
    = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0080]: reading memory at alloc6224[0x0..0x4], but memory is uninitialized at [0x1..0x4], and this operation requires initialized memory
+error[E0080]: reading memory at alloc6229[0x0..0x4], but memory is uninitialized at [0x1..0x4], and this operation requires initialized memory
   --> tests/ui/fail/enum_checks.rs:28:1
    |
 28 | / unsafe_c_overlay! {
@@ -64,7 +64,7 @@ note: erroneous constant encountered
 32 | |         A { #[probe = 0x1122_3344] _0: u32 },
    | |_________^
 
-error[E0080]: reading memory at alloc6229[0x0..0x4], but memory is uninitialized at [0x1..0x4], and this operation requires initialized memory
+error[E0080]: reading memory at alloc6234[0x0..0x4], but memory is uninitialized at [0x1..0x4], and this operation requires initialized memory
   --> tests/ui/fail/enum_checks.rs:28:1
    |
 28 | / unsafe_c_overlay! {

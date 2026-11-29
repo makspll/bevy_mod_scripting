@@ -656,8 +656,8 @@ impl Overlay {
             // SAFETY: promised by the `unsafe_c_overlay!` invocation, layout and probe checked below
             unsafe impl #ffi::FfiField for #target {
                 type Overlay = #name;
-                const INIT_MASK: &'static [bool] =
-                    &#name::__LAYOUT.init_mask::<{ #p::size_of::<#target>() }>();
+                const ALWAYS_INITIALIZED_MASK: &'static [bool] =
+                    &#name::__LAYOUT.always_initialized_mask::<{ #p::size_of::<#target>() }>();
                 const NICHE_FREE: bool = true #(#niche_free)*;
                 const C_DECL: #ffi::CDecl = #ffi::CDecl {
                     name: #c_name,
@@ -684,10 +684,10 @@ impl Overlay {
                 pub const __LAYOUT: #p::Layout<'static> = #p::Layout {
                     overlay: #name_str,
                     target: #target_lit,
-                    size: #p::size_of::<#target>(),
-                    align: #p::align_of::<#target>(),
-                    overlay_size: #p::size_of::<Self>(),
-                    overlay_align: #p::align_of::<Self>(),
+                    size_of_target: #p::size_of::<#target>(),
+                    align_of_target: #p::align_of::<#target>(),
+                    size_of_overlay: #p::size_of::<Self>(),
+                    align_of_overlay: #p::align_of::<Self>(),
                     exact: true,
                     fields: &[#(#layout_fields),*],
                 };
@@ -767,31 +767,32 @@ impl EnumOverlay {
         let layout_variants = variants.iter().map(|v| {
             let vname = lit(v.ident.to_string());
             let overlay = lit(format!("{name_str}::{}", v.ident));
-            let (overlay_size, overlay_align, fields) = if data.iter().any(|d| d.ident == v.ident) {
-                let ty = struct_of(v);
-                let fields = layout_fields(&v.fields, &ty, &p).collect::<Vec<_>>();
-                (
-                    quote!(#p::size_of::<#ty>()),
-                    quote!(#p::align_of::<#ty>()),
-                    fields,
-                )
-            } else {
-                (
-                    quote!(#p::size_of::<#tag_int>()),
-                    quote!(#p::align_of::<#tag_int>()),
-                    Vec::new(),
-                )
-            };
+            let (size_of_overlay, align_of_overlay, fields) =
+                if data.iter().any(|d| d.ident == v.ident) {
+                    let ty = struct_of(v);
+                    let fields = layout_fields(&v.fields, &ty, &p).collect::<Vec<_>>();
+                    (
+                        quote!(#p::size_of::<#ty>()),
+                        quote!(#p::align_of::<#ty>()),
+                        fields,
+                    )
+                } else {
+                    (
+                        quote!(#p::size_of::<#tag_int>()),
+                        quote!(#p::align_of::<#tag_int>()),
+                        Vec::new(),
+                    )
+                };
             quote! {
                 #p::Variant {
                     name: #vname,
                     layout: #p::Layout {
                         overlay: #overlay,
                         target: #target_lit,
-                        size: #size,
-                        align: #p::align_of::<#target>(),
-                        overlay_size: #overlay_size,
-                        overlay_align: #overlay_align,
+                        size_of_target: #size,
+                        align_of_target: #p::align_of::<#target>(),
+                        size_of_overlay: #size_of_overlay,
+                        align_of_overlay: #align_of_overlay,
                         exact: false,
                         fields: &[#p::Field::pad("_tag", #tag_len), #(#fields),*],
                     },
@@ -821,7 +822,7 @@ impl EnumOverlay {
             quote! {
                 #ffi::layout::VariantBytes {
                     tag: &<#tag_int>::to_ne_bytes(#name::#konst),
-                    mask: &#name::__LAYOUT.variant_mask::<{ #size }>(#i),
+                    initialized_mask: &#name::__LAYOUT.variant_mask::<{ #size }>(#i),
                 }
             }
         });
@@ -977,10 +978,10 @@ impl EnumOverlay {
                 pub const __LAYOUT: #p::EnumLayout<'static> = #p::EnumLayout {
                     overlay: #name_str,
                     target: #target_lit,
-                    size: #size,
-                    align: #p::align_of::<#target>(),
-                    overlay_size: #p::size_of::<Self>(),
-                    overlay_align: #p::align_of::<Self>(),
+                    size_of_target: #size,
+                    align_of_target: #p::align_of::<#target>(),
+                    size_of_overlay: #p::size_of::<Self>(),
+                    align_of_overlay: #p::align_of::<Self>(),
                     tag_len: #tag_len,
                     variants: &[#(#layout_variants),*],
                 };
@@ -989,7 +990,7 @@ impl EnumOverlay {
             // SAFETY: promised by the `unsafe_c_overlay!` invocation, layout, tags and payloads checked below
             unsafe impl #ffi::FfiField for #target {
                 type Overlay = #name;
-                const INIT_MASK: &'static [bool] = &#name::__LAYOUT.init_mask::<{ #size }>();
+                const ALWAYS_INITIALIZED_MASK: &'static [bool] = &#name::__LAYOUT.always_initialized_mask::<{ #size }>();
                 const NICHE_FREE: bool = false;
                 const VARIANTS: &'static [#ffi::layout::VariantBytes] = &[#(#variant_bytes),*];
                 const C_DECL: #ffi::CDecl = #ffi::CDecl {

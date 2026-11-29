@@ -330,13 +330,19 @@ mod tests {
         let c: &Mat3C = view(&m);
         assert_eq!((c.x_axis.x, c.y_axis.y, c.z_axis.z), (1.0, 5.0, 9.0));
 
-        assert_eq!(<glam::Vec3A as FfiField>::INIT_MASK, &[true; 16]);
-        assert_eq!(<glam::Mat3 as FfiField>::INIT_MASK, &[true; 36]);
+        assert_eq!(
+            <glam::Vec3A as FfiField>::ALWAYS_INITIALIZED_MASK,
+            &[true; 16]
+        );
+        assert_eq!(
+            <glam::Mat3 as FfiField>::ALWAYS_INITIALIZED_MASK,
+            &[true; 36]
+        );
 
         // Affine2's tail padding exists only on SIMD backends (Mat2 is 16 aligned there), and is left out of the cdef
         // when empty
         let tail = size_of::<glam::Affine2>() - 24;
-        let mask = <glam::Affine2 as FfiField>::INIT_MASK;
+        let mask = <glam::Affine2 as FfiField>::ALWAYS_INITIALIZED_MASK;
         assert!(
             mask[..24].iter().all(|b| *b)
                 && mask[24..].iter().all(|b| !b)
