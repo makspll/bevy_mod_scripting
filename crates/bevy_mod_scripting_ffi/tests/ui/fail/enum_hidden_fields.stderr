@@ -1,0 +1,31 @@
+error[E0063]: missing field `1` in initializer of `NicheFill`
+  --> tests/ui/fail/enum_hidden_fields.rs:13:9
+   |
+13 |         B { #[probe = 0x11] _0: u8 },
+   |         ^ missing `1`
+   |
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0063]: missing field `1` in initializer of `Single`
+  --> tests/ui/fail/enum_hidden_fields.rs:21:9
+   |
+21 |         A { #[pad] _p0: [u8; 3], #[probe = 0x11] _0: u8 },
+   |         ^ missing `1`
+   |
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0063]: missing field `1` in initializer of `Pair`
+  --> tests/ui/fail/enum_hidden_fields.rs:31:9
+   |
+31 |         B { #[probe = 0x1122_3344] _0: u32 },
+   |         ^ missing `1`
+   |
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0063]: missing field `0` in initializer of `Hidden`
+  --> tests/ui/fail/enum_hidden_fields.rs:42:9
+   |
+42 |         Flag {},
+   |         ^^^^ missing `0`
+   |
+   = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)

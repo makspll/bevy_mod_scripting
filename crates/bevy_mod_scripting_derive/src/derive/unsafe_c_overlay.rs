@@ -55,6 +55,8 @@ fn probe_value(value: &Expr) -> Option<Expr> {
 enum Kind {
     /// `#[pad] ident: [u8; len]`
     Pad { len: Expr },
+    /// `#[zst] ident: Type`, a zero-sized field: type-checked, no bytes, no C member
+    Zst { ty: Type },
     /// A scalar or a type with an overlay.
     Data {
         ty: Type,
@@ -159,10 +161,11 @@ impl Parse for Field {
         input.parse::<Token![:]>()?;
         let ty: Type = input.parse()?;
 
-        let (mut pad, mut opaque, mut probe) = (false, false, None);
+        let (mut pad, mut opaque, mut zst, mut probe) = (false, false, false, None);
         for attr in attrs {
             match &attr.meta {
                 Meta::Path(p) if p.is_ident("pad") => pad = true,
+                Meta::Path(p) if p.is_ident("zst") => zst = true,
                 Meta::Path(p) if p.is_ident("opaque") => opaque = true,
                 Meta::NameValue(nv) if nv.path.is_ident("probe") => {
                     probe = Some(FieldProbe::Single(probe_value(&nv.value)));
@@ -179,13 +182,21 @@ impl Parse for Field {
                 _ => {
                     return Err(syn::Error::new_spanned(
                         attr,
-                        "expected `#[probe = <value>]`, `#[probe(<value per probe>, ..)]`, `#[probe = _]`, `#[opaque]` or `#[pad]`",
+                        "expected `#[probe = <value>]`, `#[probe(<value per probe>, ..)]`, `#[probe = _]`, `#[opaque]`, `#[pad]` or `#[zst]`",
                     ));
                 }
             }
         }
 
-        let kind = if pad {
+        let kind = if zst {
+            if probe.is_some() || opaque || pad {
+                return Err(syn::Error::new_spanned(
+                    &ident,
+                    "`#[zst]` fields take no other attributes",
+                ));
+            }
+            Kind::Zst { ty }
+        } else if pad {
             if probe.is_some() || opaque {
                 return Err(syn::Error::new_spanned(
                     &ident,
@@ -327,8 +338,18 @@ impl Parse for VariantDecl {
             .parse_terminated(Field::parse, Token![,])?
             .into_iter()
             .collect();
-        let has_data = fields.iter().any(|f| matches!(f.kind, Kind::Data { .. }));
-        if has_data && probe.is_none() {
+        let opaque = fields.iter().find_map(|f| match &f.kind {
+            Kind::Data { opaque: true, .. } => Some(&f.ident),
+            _ => None,
+        });
+        if let Some(field) = opaque {
+            return Err(syn::Error::new_spanned(
+                field,
+                "variant fields are public, `#[opaque]` is for private struct fields",
+            ));
+        }
+        let has_fields = fields.iter().any(|f| !matches!(f.kind, Kind::Pad { .. }));
+        if has_fields && probe.is_none() {
             return Err(syn::Error::new_spanned(
                 &ident,
                 format!("`{ident}` has fields, give it a `#[probe(<constructor>)]`"),
@@ -396,10 +417,8 @@ fn parse_c_name(value: &Expr) -> syn::Result<LitStr> {
     Ok(lit)
 }
 
-/// The C text of fields: ` float x;`, pads as const scalars.
 fn c_fields(fields: &[Field], p: &TokenStream, ffi: &TokenStream) -> Vec<TokenStream> {
-    fields
-        .iter()
+    sized(fields)
         .flat_map(|Field { ident, kind }| {
             let field = lit(ident.to_string());
             match kind {
@@ -418,32 +437,31 @@ fn c_fields(fields: &[Field], p: &TokenStream, ffi: &TokenStream) -> Vec<TokenSt
                     quote!(#field),
                     quote!(";"),
                 ],
+                Kind::Zst { .. } => unreachable!("filtered by `sized`"),
             }
         })
         .collect()
 }
 
-/// `Field::pad(..)` / `Field::data::<T>(.., offset_of!(owner, field))` per field.
 fn layout_fields<'a>(
     fields: &'a [Field],
     owner: &'a Ident,
     p: &'a TokenStream,
 ) -> impl Iterator<Item = TokenStream> + 'a {
-    fields.iter().map(move |Field { ident, kind }| {
+    sized(fields).map(move |Field { ident, kind }| {
         let field = lit(ident.to_string());
         match kind {
             Kind::Pad { len } => quote!(#p::Field::pad(#field, (#len) as usize)),
             Kind::Data { ty, .. } => {
                 quote!(#p::Field::data::<#ty>(#field, #p::offset_of!(#owner, #ident)))
             }
+            Kind::Zst { .. } => unreachable!("filtered by `sized`"),
         }
     })
 }
 
-/// The expected values of probe `i`, one per field (`None` for pads and `_`).
 fn expected_values(fields: &[Field], i: usize, p: &TokenStream) -> Vec<TokenStream> {
-    fields
-        .iter()
+    sized(fields)
         .map(|Field { kind, .. }| match kind {
             Kind::Data { ty, probes, .. } => match &probes[i] {
                 Some(value) => {
@@ -456,24 +474,48 @@ fn expected_values(fields: &[Field], i: usize, p: &TokenStream) -> Vec<TokenStre
                 None => quote!(::core::option::Option::None),
             },
             Kind::Pad { .. } => quote!(::core::option::Option::None),
+            Kind::Zst { .. } => unreachable!("filtered by `sized`"),
         })
         .collect()
 }
 
-/// Rust struct fields of the overlay: pads as uninit bytes, data as the field type's overlay.
 fn struct_fields<'a>(
     fields: &'a [Field],
     owner: &'a str,
     p: &'a TokenStream,
     ffi: &'a TokenStream,
 ) -> impl Iterator<Item = TokenStream> + 'a {
-    fields.iter().map(move |Field { ident, kind }| match kind {
+    sized(fields).map(move |Field { ident, kind }| match kind {
         Kind::Pad { len } => quote!(#ident: [#p::MaybeUninit<u8>; #len]),
         Kind::Data { ty, .. } => {
             let doc = lit(format!("`{ident}` of `{owner}`."));
             quote!(#[doc = #doc] pub #ident: <#ty as #ffi::FfiField>::Overlay)
         }
+        Kind::Zst { .. } => unreachable!("filtered by `sized`"),
     })
+}
+
+/// The fields with bytes: zero-sized fields have no overlay field, C member or layout entry.
+fn sized(fields: &[Field]) -> impl Iterator<Item = &Field> {
+    fields
+        .iter()
+        .filter(|f| !matches!(f.kind, Kind::Zst { .. }))
+}
+
+/// Asserts each `#[zst]` field is zero-sized, in the const check block.
+fn zst_checks(fields: &[Field], owner: &str, p: &TokenStream) -> Vec<TokenStream> {
+    fields
+        .iter()
+        .filter_map(|Field { ident, kind }| match kind {
+            Kind::Zst { ty } => {
+                let msg = lit(format!("`{owner}::{ident}` is `#[zst]` but not zero-sized"));
+                Some(quote_spanned!(at_field(ident.span())=>
+                    ::core::assert!(#p::size_of::<#ty>() == 0, #msg);
+                ))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The Rust field a declared field names: `_N` is tuple field `N`.
@@ -520,7 +562,7 @@ impl Overlay {
         let layout_fields = layout_fields(fields, name, &p);
         let niche_free = fields.iter().filter_map(|Field { kind, .. }| match kind {
             Kind::Data { ty, .. } => Some(quote!(&& <#ty as #ffi::FfiField>::NICHE_FREE)),
-            Kind::Pad { .. } => None,
+            Kind::Pad { .. } | Kind::Zst { .. } => None,
         });
 
         let type_checks = fields
@@ -528,9 +570,13 @@ impl Overlay {
             .filter_map(|Field { ident, kind }| match kind {
                 Kind::Data {
                     ty, opaque: false, ..
-                } => Some(quote_spanned!(at_field(ident.span())=> let _: &#ty = &value.#ident;)),
+                }
+                | Kind::Zst { ty } => {
+                    Some(quote_spanned!(at_field(ident.span())=> let _: &#ty = &value.#ident;))
+                }
                 _ => None,
             });
+        let zst_checks = zst_checks(fields, &name.to_string(), &p);
 
         let probes = self.probes.iter().enumerate().map(|(i, probe)| {
             let expected = expected_values(fields, i, &p);
@@ -576,7 +622,7 @@ impl Overlay {
             Kind::Data { ty, .. } => {
                 Some(quote!((|| <#ty as #ffi::FfiField>::C_DECL) as fn() -> #ffi::CDecl))
             }
-            Kind::Pad { .. } => None,
+            Kind::Pad { .. } | Kind::Zst { .. } => None,
         });
 
         quote! {
@@ -643,6 +689,7 @@ impl Overlay {
                     #(#type_checks)*
                 }
 
+                #(#zst_checks)*
                 #check
             };
         }
@@ -764,24 +811,34 @@ impl EnumOverlay {
             let ident = &v.ident;
             quote!(__T::#ident { .. } => #i,)
         });
-        let type_arms = variants.iter().map(|v| {
+        // a constructor per variant from exactly the declared fields: every real field must be declared (so none can
+        // hide a niche or sit under the tag), with its declared type
+        let constructors = variants.iter().map(|v| {
             let ident = &v.ident;
-            let checks: Vec<_> = v
+            let fields: Vec<_> = v
                 .fields
                 .iter()
                 .filter_map(|Field { ident, kind }| match kind {
-                    Kind::Data {
-                        ty, opaque: false, ..
-                    } => Some((member(ident), format_ident!("__{}", ident), ty, ident)),
-                    _ => None,
+                    Kind::Data { ty, .. } | Kind::Zst { ty } => {
+                        Some((member(ident), format_ident!("__{}", ident), ty))
+                    }
+                    Kind::Pad { .. } => None,
                 })
                 .collect();
-            let bindings = checks.iter().map(|(m, b, ..)| quote!(#m: #b));
-            let lets = checks.iter().map(
-                |(_, b, ty, ident)| quote_spanned!(at_field(ident.span())=> let _: &#ty = #b;),
-            );
-            quote!(__T::#ident { #(#bindings,)* .. } => { #(#lets)* })
+            let params = fields.iter().map(|(_, b, ty)| quote!(#b: #ty));
+            let inits = fields.iter().map(|(m, b, _)| quote!(#m: #b));
+            let constructor = format_ident!("__{}", ident);
+            let body = quote_spanned!(at_field(ident.span())=> __T::#ident { #(#inits),* });
+            quote! {
+                #[allow(dead_code, non_snake_case, clippy::too_many_arguments)]
+                fn #constructor(#(#params),*) -> __T {
+                    #body
+                }
+            }
         });
+        let zst_checks = variants
+            .iter()
+            .flat_map(|v| zst_checks(&v.fields, &format!("{name_str}::{}", v.ident), &p));
         let probes = variants.iter().enumerate().map(|(i, v)| {
             let value = value_of(v);
             let value_ident = format_ident!("__V{}", i);
@@ -848,7 +905,7 @@ impl EnumOverlay {
                 Kind::Data { ty, .. } => {
                     Some(quote!((|| <#ty as #ffi::FfiField>::C_DECL) as fn() -> #ffi::CDecl))
                 }
-                Kind::Pad { .. } => None,
+                Kind::Pad { .. } | Kind::Zst { .. } => None,
             })
         });
         let overlay_doc = lit(format!(
@@ -923,13 +980,9 @@ impl EnumOverlay {
                     }
                 }
 
-                #[allow(dead_code)]
-                fn field_types(value: &__T) {
-                    match value {
-                        #(#type_arms)*
-                    }
-                }
+                #(#constructors)*
 
+                #(#zst_checks)*
                 #(#probe_lets)*
                 #check
             };

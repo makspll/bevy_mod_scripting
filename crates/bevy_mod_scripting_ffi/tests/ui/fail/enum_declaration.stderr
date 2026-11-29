@@ -1,18 +1,24 @@
 error: `Circle` has fields, give it a `#[probe(<constructor>)]`
- --> tests/ui/fail/enum_declaration.rs:9:9
-  |
-9 |         Circle { #[probe = 1.1] _0: f32 },
-  |         ^^^^^^
+  --> tests/ui/fail/enum_declaration.rs:10:9
+   |
+10 |         Circle { #[probe = 1.1] _0: f32 },
+   |         ^^^^^^
+
+error: variant fields are public, `#[opaque]` is for private struct fields
+  --> tests/ui/fail/enum_declaration.rs:38:46
+   |
+38 |         A { #[opaque] #[probe = 0x1122_3344] _0: u32, #[probe = 0x5566_7788] _1: u32 },
+   |                                              ^^
 
 error[E0277]: enum tags are 1, 2, 4 or 8 bytes, not Tag<3>
-  --> tests/ui/fail/enum_declaration.rs:24:1
+  --> tests/ui/fail/enum_declaration.rs:25:1
    |
-24 | / unsafe_c_overlay! {
-25 | |     enum foreign::NarrowTag as ThreeByteTagC {
-26 | |         #[tag] tag: [u8; 3],
-27 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+25 | / unsafe_c_overlay! {
+26 | |     enum foreign::NarrowTag as ThreeByteTagC {
+27 | |         #[tag] tag: [u8; 3],
+28 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
 ...  |
-31 | | }
+32 | | }
    | |_^ the trait `TagWidth` is not implemented for `Tag<3>`
    |
 help: the following other types implement trait `TagWidth`
@@ -31,14 +37,14 @@ help: the following other types implement trait `TagWidth`
    = note: this error originates in the macro `unsafe_c_overlay` which comes from the expansion of the macro `impl_tag_width` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0004]: non-exhaustive patterns: `&Shape::Rect { .. }` not covered
-  --> tests/ui/fail/enum_declaration.rs:15:1
+  --> tests/ui/fail/enum_declaration.rs:16:1
    |
-15 | / unsafe_c_overlay! {
-16 | |     enum foreign::Shape as MissingVariantC {
-17 | |         #[tag] tag: [u8; 4],
-18 | |         #[probe(foreign::Shape::Circle(1.1))]
+16 | / unsafe_c_overlay! {
+17 | |     enum foreign::Shape as MissingVariantC {
+18 | |         #[tag] tag: [u8; 4],
+19 | |         #[probe(foreign::Shape::Circle(1.1))]
 ...  |
-22 | | }
+23 | | }
    | |_^ pattern `&Shape::Rect { .. }` not covered
    |
 note: `Shape` defined here
@@ -53,19 +59,27 @@ note: `Shape` defined here
    = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
    |
-22 ~ },
-23 + &Shape::Rect { .. } => todo!()
+23 ~ },
+24 + &Shape::Rect { .. } => todo!()
    |
 
-error[E0277]: enum tags are 1, 2, 4 or 8 bytes, not Tag<3>
-  --> tests/ui/fail/enum_declaration.rs:24:1
+error[E0080]: evaluation panicked: `NotZeroSizedC::A::_0` is `#[zst]` but not zero-sized
+  --> tests/ui/fail/enum_declaration.rs:48:20
    |
-24 | / unsafe_c_overlay! {
-25 | |     enum foreign::NarrowTag as ThreeByteTagC {
-26 | |         #[tag] tag: [u8; 3],
-27 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
+48 |         A { #[zst] _0: u32, #[zst] _1: core::marker::PhantomData<u8> },
+   |                    ^^ evaluation of `_` failed here
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: enum tags are 1, 2, 4 or 8 bytes, not Tag<3>
+  --> tests/ui/fail/enum_declaration.rs:25:1
+   |
+25 | / unsafe_c_overlay! {
+26 | |     enum foreign::NarrowTag as ThreeByteTagC {
+27 | |         #[tag] tag: [u8; 3],
+28 | |         #[probe(foreign::NarrowTag::A(0x1122_3344))]
 ...  |
-31 | | }
+32 | | }
    | |_^ the trait `TagWidth` is not implemented for `Tag<3>`
    |
 help: the following other types implement trait `TagWidth`
