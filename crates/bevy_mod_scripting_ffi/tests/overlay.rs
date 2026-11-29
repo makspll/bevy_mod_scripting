@@ -154,7 +154,7 @@ fn overlays_mirror_real_values() {
 #[test]
 fn generated_metadata() {
     // C declarations: own typedef only, field types first and once, `#[c_name]` respected
-    const FOO: &str = "typedef struct __attribute__((aligned(4))) foreign_Foo { uint8_t a; uint8_t _p0[3]; uint32_t b; } foreign_Foo;\n";
+    const FOO: &str = "typedef struct __attribute__((aligned(4))) foreign_Foo { uint8_t a; const uint8_t _p0_0, _p0_1, _p0_2; uint32_t b; } foreign_Foo;\n";
     const PAIR: &str = "typedef struct __attribute__((aligned(4))) FooPairC { foreign_Foo first; foreign_Foo second; } FooPairC;\n";
     let (foo, pair) = (
         <foreign::Foo as FfiField>::C_DECL,

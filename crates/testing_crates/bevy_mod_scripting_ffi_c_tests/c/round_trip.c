@@ -60,3 +60,23 @@ BMS_ACCESS(IVec3C, int32_t, 3, &v->x, &v->y, &v->z)
 BMS_ACCESS(U8Vec4C, uint8_t, 4, &v->x, &v->y, &v->z, &v->w)
 BMS_ACCESS(USizeVec2C, uintptr_t, 2, &v->x, &v->y)
 BMS_ACCESS(BVec3C, bool, 3, &v->x, &v->y, &v->z)
+
+/* Enums: read the tag and the active payload; switch variant by writing the payload, then the tag (const in the
+   overlay, so written through a cast; the object itself isn't const). Tags come from Rust, they're build-specific. */
+uint32_t bms_ffi_OptionF32C_tag(const OptionF32C *o) { return o->tag; }
+float bms_ffi_OptionF32C_get(const OptionF32C *o) { return o->Some._0; }
+void bms_ffi_OptionF32C_set_some(OptionF32C *o, uint32_t tag, float value) {
+    o->Some._0 = value;
+    *(uint32_t *)&o->tag = tag;
+}
+void bms_ffi_OptionF32C_set_none(OptionF32C *o, uint32_t tag) { *(uint32_t *)&o->tag = tag; }
+
+void bms_ffi_OptionVec3C_set_some(OptionVec3C *o, uint32_t tag, float x, float y, float z) {
+    o->Some._0.x = x;
+    o->Some._0.y = y;
+    o->Some._0.z = z;
+    *(uint32_t *)&o->tag = tag;
+}
+
+uint8_t bms_ffi_EulerRotC_tag(const EulerRotC *r) { return r->tag; }
+void bms_ffi_EulerRotC_set(EulerRotC *r, uint8_t tag) { *(uint8_t *)&r->tag = tag; }

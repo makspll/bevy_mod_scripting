@@ -1,0 +1,7 @@
+error[E0080]: evaluation panicked: probe failed: `ShapeC::Rect::h` expected `2.2`
+ --> tests/ui/fail/enum_swapped_fields.rs:7:28
+  |
+7 |     enum foreign::Shape as ShapeC {
+  |                            ^^^^^^ evaluation of `_` failed here
+  |
+  = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)

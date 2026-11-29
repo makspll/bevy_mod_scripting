@@ -74,7 +74,7 @@ _Static_assert(offsetof(Mat4C, y_axis) == 16, "Mat4C.y_axis offset");
 _Static_assert(offsetof(Mat4C, z_axis) == 32, "Mat4C.z_axis offset");
 _Static_assert(offsetof(Mat4C, w_axis) == 48, "Mat4C.w_axis offset");
 
-typedef struct BMS_ALIGN(16) Affine2C { Mat2C matrix2; Vec2C translation; uint8_t _p0[8]; } Affine2C;
+typedef struct BMS_ALIGN(16) Affine2C { Mat2C matrix2; Vec2C translation; const uint8_t _p0_0, _p0_1, _p0_2, _p0_3, _p0_4, _p0_5, _p0_6, _p0_7; } Affine2C;
 _Static_assert(sizeof(Affine2C) == 32, "Affine2C size");
 _Static_assert(_Alignof(Affine2C) == 16, "Affine2C align");
 _Static_assert(offsetof(Affine2C, matrix2) == 0, "Affine2C.matrix2 offset");
@@ -378,3 +378,132 @@ _Static_assert(offsetof(BVec4C, x) == 0, "BVec4C.x offset");
 _Static_assert(offsetof(BVec4C, y) == 1, "BVec4C.y offset");
 _Static_assert(offsetof(BVec4C, z) == 2, "BVec4C.z offset");
 _Static_assert(offsetof(BVec4C, w) == 3, "BVec4C.w offset");
+
+typedef union BMS_ALIGN(1) EulerRotC { const uint8_t tag; } EulerRotC;
+_Static_assert(sizeof(EulerRotC) == 1, "EulerRotC size");
+_Static_assert(_Alignof(EulerRotC) == 1, "EulerRotC align");
+
+typedef union BMS_ALIGN(1) OptionU8C { const uint8_t tag; struct { const uint8_t _tag; uint8_t _0; } Some; } OptionU8C;
+_Static_assert(sizeof(OptionU8C) == 2, "OptionU8C size");
+_Static_assert(_Alignof(OptionU8C) == 1, "OptionU8C align");
+_Static_assert(offsetof(OptionU8C, Some._0) == 1, "OptionU8C.Some._0 offset");
+
+typedef union BMS_ALIGN(2) OptionU16C { const uint16_t tag; struct { const uint16_t _tag; uint16_t _0; } Some; } OptionU16C;
+_Static_assert(sizeof(OptionU16C) == 4, "OptionU16C size");
+_Static_assert(_Alignof(OptionU16C) == 2, "OptionU16C align");
+_Static_assert(offsetof(OptionU16C, Some._0) == 2, "OptionU16C.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionU32C { const uint32_t tag; struct { const uint32_t _tag; uint32_t _0; } Some; } OptionU32C;
+_Static_assert(sizeof(OptionU32C) == 8, "OptionU32C size");
+_Static_assert(_Alignof(OptionU32C) == 4, "OptionU32C align");
+_Static_assert(offsetof(OptionU32C, Some._0) == 4, "OptionU32C.Some._0 offset");
+
+typedef union BMS_ALIGN(8) OptionU64C { const uint64_t tag; struct { const uint64_t _tag; uint64_t _0; } Some; } OptionU64C;
+_Static_assert(sizeof(OptionU64C) == 16, "OptionU64C size");
+_Static_assert(_Alignof(OptionU64C) == 8, "OptionU64C align");
+_Static_assert(offsetof(OptionU64C, Some._0) == 8, "OptionU64C.Some._0 offset");
+
+typedef union BMS_ALIGN(1) OptionI8C { const uint8_t tag; struct { const uint8_t _tag; int8_t _0; } Some; } OptionI8C;
+_Static_assert(sizeof(OptionI8C) == 2, "OptionI8C size");
+_Static_assert(_Alignof(OptionI8C) == 1, "OptionI8C align");
+_Static_assert(offsetof(OptionI8C, Some._0) == 1, "OptionI8C.Some._0 offset");
+
+typedef union BMS_ALIGN(2) OptionI16C { const uint16_t tag; struct { const uint16_t _tag; int16_t _0; } Some; } OptionI16C;
+_Static_assert(sizeof(OptionI16C) == 4, "OptionI16C size");
+_Static_assert(_Alignof(OptionI16C) == 2, "OptionI16C align");
+_Static_assert(offsetof(OptionI16C, Some._0) == 2, "OptionI16C.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionI32C { const uint32_t tag; struct { const uint32_t _tag; int32_t _0; } Some; } OptionI32C;
+_Static_assert(sizeof(OptionI32C) == 8, "OptionI32C size");
+_Static_assert(_Alignof(OptionI32C) == 4, "OptionI32C align");
+_Static_assert(offsetof(OptionI32C, Some._0) == 4, "OptionI32C.Some._0 offset");
+
+typedef union BMS_ALIGN(8) OptionI64C { const uint64_t tag; struct { const uint64_t _tag; int64_t _0; } Some; } OptionI64C;
+_Static_assert(sizeof(OptionI64C) == 16, "OptionI64C size");
+_Static_assert(_Alignof(OptionI64C) == 8, "OptionI64C align");
+_Static_assert(offsetof(OptionI64C, Some._0) == 8, "OptionI64C.Some._0 offset");
+
+typedef union BMS_ALIGN(8) OptionUSizeC { const uint64_t tag; struct { const uint64_t _tag; uintptr_t _0; } Some; } OptionUSizeC;
+_Static_assert(sizeof(OptionUSizeC) == 16, "OptionUSizeC size");
+_Static_assert(_Alignof(OptionUSizeC) == 8, "OptionUSizeC align");
+_Static_assert(offsetof(OptionUSizeC, Some._0) == 8, "OptionUSizeC.Some._0 offset");
+
+typedef union BMS_ALIGN(8) OptionISizeC { const uint64_t tag; struct { const uint64_t _tag; intptr_t _0; } Some; } OptionISizeC;
+_Static_assert(sizeof(OptionISizeC) == 16, "OptionISizeC size");
+_Static_assert(_Alignof(OptionISizeC) == 8, "OptionISizeC align");
+_Static_assert(offsetof(OptionISizeC, Some._0) == 8, "OptionISizeC.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionF32C { const uint32_t tag; struct { const uint32_t _tag; float _0; } Some; } OptionF32C;
+_Static_assert(sizeof(OptionF32C) == 8, "OptionF32C size");
+_Static_assert(_Alignof(OptionF32C) == 4, "OptionF32C align");
+_Static_assert(offsetof(OptionF32C, Some._0) == 4, "OptionF32C.Some._0 offset");
+
+typedef union BMS_ALIGN(8) OptionF64C { const uint64_t tag; struct { const uint64_t _tag; double _0; } Some; } OptionF64C;
+_Static_assert(sizeof(OptionF64C) == 16, "OptionF64C size");
+_Static_assert(_Alignof(OptionF64C) == 8, "OptionF64C align");
+_Static_assert(offsetof(OptionF64C, Some._0) == 8, "OptionF64C.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionVec2C { const uint32_t tag; struct { const uint32_t _tag; Vec2C _0; } Some; } OptionVec2C;
+_Static_assert(sizeof(OptionVec2C) == 12, "OptionVec2C size");
+_Static_assert(_Alignof(OptionVec2C) == 4, "OptionVec2C align");
+_Static_assert(offsetof(OptionVec2C, Some._0) == 4, "OptionVec2C.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionVec3C { const uint32_t tag; struct { const uint32_t _tag; Vec3C _0; } Some; } OptionVec3C;
+_Static_assert(sizeof(OptionVec3C) == 16, "OptionVec3C size");
+_Static_assert(_Alignof(OptionVec3C) == 4, "OptionVec3C align");
+_Static_assert(offsetof(OptionVec3C, Some._0) == 4, "OptionVec3C.Some._0 offset");
+
+typedef union BMS_ALIGN(16) OptionVec4C { const uint64_t tag; struct { const uint64_t _tag; const uint8_t _p0_0, _p0_1, _p0_2, _p0_3, _p0_4, _p0_5, _p0_6, _p0_7; Vec4C _0; } Some; } OptionVec4C;
+_Static_assert(sizeof(OptionVec4C) == 32, "OptionVec4C size");
+_Static_assert(_Alignof(OptionVec4C) == 16, "OptionVec4C align");
+_Static_assert(offsetof(OptionVec4C, Some._0) == 16, "OptionVec4C.Some._0 offset");
+
+typedef union BMS_ALIGN(16) OptionQuatC { const uint64_t tag; struct { const uint64_t _tag; const uint8_t _p0_0, _p0_1, _p0_2, _p0_3, _p0_4, _p0_5, _p0_6, _p0_7; QuatC _0; } Some; } OptionQuatC;
+_Static_assert(sizeof(OptionQuatC) == 32, "OptionQuatC size");
+_Static_assert(_Alignof(OptionQuatC) == 16, "OptionQuatC align");
+_Static_assert(offsetof(OptionQuatC, Some._0) == 16, "OptionQuatC.Some._0 offset");
+
+typedef union BMS_ALIGN(8) OptionDVec2C { const uint64_t tag; struct { const uint64_t _tag; DVec2C _0; } Some; } OptionDVec2C;
+_Static_assert(sizeof(OptionDVec2C) == 24, "OptionDVec2C size");
+_Static_assert(_Alignof(OptionDVec2C) == 8, "OptionDVec2C align");
+_Static_assert(offsetof(OptionDVec2C, Some._0) == 8, "OptionDVec2C.Some._0 offset");
+
+typedef union BMS_ALIGN(8) OptionDVec3C { const uint64_t tag; struct { const uint64_t _tag; DVec3C _0; } Some; } OptionDVec3C;
+_Static_assert(sizeof(OptionDVec3C) == 32, "OptionDVec3C size");
+_Static_assert(_Alignof(OptionDVec3C) == 8, "OptionDVec3C align");
+_Static_assert(offsetof(OptionDVec3C, Some._0) == 8, "OptionDVec3C.Some._0 offset");
+
+typedef union BMS_ALIGN(8) OptionDVec4C { const uint64_t tag; struct { const uint64_t _tag; DVec4C _0; } Some; } OptionDVec4C;
+_Static_assert(sizeof(OptionDVec4C) == 40, "OptionDVec4C size");
+_Static_assert(_Alignof(OptionDVec4C) == 8, "OptionDVec4C align");
+_Static_assert(offsetof(OptionDVec4C, Some._0) == 8, "OptionDVec4C.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionIVec2C { const uint32_t tag; struct { const uint32_t _tag; IVec2C _0; } Some; } OptionIVec2C;
+_Static_assert(sizeof(OptionIVec2C) == 12, "OptionIVec2C size");
+_Static_assert(_Alignof(OptionIVec2C) == 4, "OptionIVec2C align");
+_Static_assert(offsetof(OptionIVec2C, Some._0) == 4, "OptionIVec2C.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionIVec3C { const uint32_t tag; struct { const uint32_t _tag; IVec3C _0; } Some; } OptionIVec3C;
+_Static_assert(sizeof(OptionIVec3C) == 16, "OptionIVec3C size");
+_Static_assert(_Alignof(OptionIVec3C) == 4, "OptionIVec3C align");
+_Static_assert(offsetof(OptionIVec3C, Some._0) == 4, "OptionIVec3C.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionIVec4C { const uint32_t tag; struct { const uint32_t _tag; IVec4C _0; } Some; } OptionIVec4C;
+_Static_assert(sizeof(OptionIVec4C) == 20, "OptionIVec4C size");
+_Static_assert(_Alignof(OptionIVec4C) == 4, "OptionIVec4C align");
+_Static_assert(offsetof(OptionIVec4C, Some._0) == 4, "OptionIVec4C.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionUVec2C { const uint32_t tag; struct { const uint32_t _tag; UVec2C _0; } Some; } OptionUVec2C;
+_Static_assert(sizeof(OptionUVec2C) == 12, "OptionUVec2C size");
+_Static_assert(_Alignof(OptionUVec2C) == 4, "OptionUVec2C align");
+_Static_assert(offsetof(OptionUVec2C, Some._0) == 4, "OptionUVec2C.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionUVec3C { const uint32_t tag; struct { const uint32_t _tag; UVec3C _0; } Some; } OptionUVec3C;
+_Static_assert(sizeof(OptionUVec3C) == 16, "OptionUVec3C size");
+_Static_assert(_Alignof(OptionUVec3C) == 4, "OptionUVec3C align");
+_Static_assert(offsetof(OptionUVec3C, Some._0) == 4, "OptionUVec3C.Some._0 offset");
+
+typedef union BMS_ALIGN(4) OptionUVec4C { const uint32_t tag; struct { const uint32_t _tag; UVec4C _0; } Some; } OptionUVec4C;
+_Static_assert(sizeof(OptionUVec4C) == 20, "OptionUVec4C size");
+_Static_assert(_Alignof(OptionUVec4C) == 4, "OptionUVec4C align");
+_Static_assert(offsetof(OptionUVec4C, Some._0) == 4, "OptionUVec4C.Some._0 offset");

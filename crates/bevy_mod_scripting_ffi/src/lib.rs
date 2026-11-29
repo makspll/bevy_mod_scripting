@@ -44,6 +44,8 @@
 //! 2. `#[pad]` bytes are real padding, or valid for any byte value (scripts zero and copy them)
 //! 3. `#[probe = _]` fields are valid for any value of the type
 //! 4. `#[opaque]` fields accept every value of their declared type (scripts can write them)
+//! 5. for enums: the tag bytes of a variant don't depend on its payload's value, and code writing an overlay writes
+//!    only the active variant's payload, or a whole new payload and then its `TAG_*` (an unknown tag is UB)
 //!
 //! Everything else is checked at compile time:
 //!
@@ -70,6 +72,28 @@
 //! ```
 //! Padding whose size depends on the target or features is a const expression, e.g.
 //! `#[pad] _p0: [u8; size_of::<glam::Affine2>() - size_of::<glam::Mat2>() - size_of::<glam::Vec2>()]`.
+//! In C, pads are `const uint8_t` scalars (`_p0_0, _p0_1, ..`), since LuaJIT doesn't bounds-check arrays.
+//!
+//! # Enums
+//!
+//! An enum overlay declares the tag, then every variant's payload after it, in the same builder format. Data variants
+//! take a `#[probe(..)]` constructor, `_N` names tuple field `N`:
+//! ```text
+//! enum foreign::Shape as ShapeC {
+//!     #[tag] tag: [u8; 4],
+//!     #[probe(foreign::Shape::Circle(1.1))] Circle { #[probe = 1.1] _0: f32 },
+//!     #[probe(foreign::Shape::Rect { w: 1.1, h: 2.2 })] Rect { #[probe = 1.1] w: f32, #[probe = 2.2] h: f32 },
+//!     Empty {},
+//! }
+//! ```
+//! The overlay is a union of the tag and one struct per data variant, each starting with the tag:
+//! ```text
+//! typedef union ShapeC { const uint32_t tag; struct { const uint32_t _tag; float _0; } Circle; .. } ShapeC;
+//! ```
+//! The tag values the compiler chose are `ShapeC::TAG_Circle`, .. (build-specific). Checked at compile time: every
+//! variant is declared (exhaustive `match`), each probe is its variant, the tag bytes are initialized and differ
+//! between variants, payloads pass the struct checks, and payload types are [`FfiField::NICHE_FREE`] (else the
+//! compiler could keep the tag inside the payload). Tags are 1, 2, 4 or 8 bytes.
 //!
 //! Fields in the wrong order fail the probe:
 //! ```compile_fail
@@ -166,9 +190,78 @@ pub use cdef::{CDecl, CNameConflict, c_header, cdef};
 /// Helpers used by `unsafe_c_overlay!` output.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::layout::{Expected, Field, Layout, Probe};
+    pub use crate::layout::{EnumLayout, Expected, Field, Layout, Probe, Variant, VariantProbe};
+    pub use crate::{Tag, TagWidth};
     pub use const_format::concatcp;
     pub use core::mem::{ManuallyDrop, MaybeUninit, align_of, offset_of, size_of};
+
+    /// The first `size_of::<O>()` bytes of `value`, read as an `O` (an enum tag).
+    ///
+    /// # Safety
+    /// They lie inside `value`, are initialized, and are a valid `O`.
+    pub const unsafe fn read_prefix<T, O: Copy>(value: &T) -> O {
+        // SAFETY: promised by the caller, unaligned because tags are declared as bytes
+        unsafe { (value as *const T).cast::<O>().read_unaligned() }
+    }
+
+    const PAD_TYPE: &str = " const uint8_t ";
+
+    /// The length of [`pad_decl`].
+    pub const fn pad_decl_len(name: &str, len: usize) -> usize {
+        if len == 0 {
+            return 0;
+        }
+        let (mut n, mut i) = (PAD_TYPE.len() + 1, 0);
+        while i < len {
+            n += name.len() + 1 + digits(i) + if i > 0 { 2 } else { 0 };
+            i += 1;
+        }
+        n
+    }
+
+    /// A pad of `len` bytes as C scalars, ` const uint8_t name_0, name_1;` (empty for `len == 0`). Scalars, because
+    /// LuaJIT doesn't bounds-check arrays, and `const` because pads are never written.
+    pub const fn pad_decl<const L: usize>(name: &str, len: usize) -> [u8; L] {
+        let mut out = [0u8; L];
+        if len == 0 {
+            return out;
+        }
+        let (mut at, mut i) = (push(&mut out, 0, PAD_TYPE.as_bytes()), 0);
+        while i < len {
+            if i > 0 {
+                at = push(&mut out, at, b", ");
+            }
+            at = push(&mut out, at, name.as_bytes());
+            at = push(&mut out, at, b"_");
+            let mut digit = digits(i);
+            while digit > 0 {
+                digit -= 1;
+                out[at] = b'0' + ((i / 10usize.pow(digit as u32)) % 10) as u8;
+                at += 1;
+            }
+            i += 1;
+        }
+        push(&mut out, at, b";");
+        out
+    }
+
+    const fn digits(mut n: usize) -> usize {
+        let mut d = 1;
+        while n >= 10 {
+            n /= 10;
+            d += 1;
+        }
+        d
+    }
+
+    const fn push(out: &mut [u8], at: usize, bytes: &[u8]) -> usize {
+        let mut i = 0;
+        while i < bytes.len() {
+            out[at + i] = bytes[i];
+            i += 1;
+        }
+        at + bytes.len()
+    }
 
     /// The bytes of `value`, possibly uninitialized.
     pub const fn bytes<T>(value: &T) -> &[MaybeUninit<u8>] {
@@ -187,33 +280,62 @@ pub mod __private {
 /// # Safety
 /// `Overlay` is a `#[repr(C)]` mirror of `Self` with the same size and alignment, and `INIT_MASK` has one entry per byte,
 /// `true` exactly where every value of `Self` has an initialized byte, and `C_DECL` declares `Overlay` in C.
-/// Every `Self` is a valid `Overlay`, and every `Overlay` is a valid `Self` (overlays are written by scripts).
+/// Every `Self` is a valid `Overlay`. An `Overlay` is a valid `Self` if it was written through its fields' types (C and
+/// LuaJIT normalize `bool`s), and for enum overlays only if its tag is one of the variants' and only the active variant's
+/// payload was written. `NICHE_FREE` is `true` only if every bit pattern of the initialized bytes is a valid `Self`.
 /// Implemented here for scalars and by `unsafe_c_overlay!`.
 pub unsafe trait FfiField {
     /// The `#[repr(C)]` mirror (`Self` for scalars).
     type Overlay: Copy;
     /// Per-byte initialized mask, `false` over padding.
     const INIT_MASK: &'static [bool];
+    /// Every bit pattern of the initialized bytes is a valid value, so the compiler can't hide an enum tag in it.
+    /// Required of enum payload fields.
+    const NICHE_FREE: bool;
     /// The C declaration of `Overlay`.
     const C_DECL: CDecl;
 }
 
 macro_rules! impl_scalar_field {
-    ($($ty:ty => $c:literal),*) => {$(
+    ($($ty:ty => $c:literal, $niche_free:literal);*) => {$(
         // SAFETY: C scalars have no padding, every byte is initialized
         unsafe impl FfiField for $ty {
             type Overlay = $ty;
             const INIT_MASK: &'static [bool] = &[true; size_of::<$ty>()];
+            const NICHE_FREE: bool = $niche_free;
             const C_DECL: CDecl = CDecl { name: $c, cdef: "", header: "", deps: &[] };
         }
     )*};
 }
 
 impl_scalar_field!(
-    u8 => "uint8_t", u16 => "uint16_t", u32 => "uint32_t", u64 => "uint64_t",
-    i8 => "int8_t", i16 => "int16_t", i32 => "int32_t", i64 => "int64_t",
-    f32 => "float", f64 => "double",
+    u8 => "uint8_t", true; u16 => "uint16_t", true; u32 => "uint32_t", true; u64 => "uint64_t", true;
+    i8 => "int8_t", true; i16 => "int16_t", true; i32 => "int32_t", true; i64 => "int64_t", true;
+    f32 => "float", true; f64 => "double", true;
     // Rust guarantees `usize` is pointer sized, and `bool` is ABI compatible with C's `_Bool` (1 byte, 0 or 1).
     // C and LuaJIT convert every value stored through a `bool` field to 0 or 1, so typed writes stay valid
-    usize => "uintptr_t", isize => "intptr_t", bool => "bool"
+    usize => "uintptr_t", true; isize => "intptr_t", true; bool => "bool", false
 );
+
+/// The C integer for an enum tag of `N` bytes, see [`TagWidth`].
+pub struct Tag<const N: usize>;
+
+/// Enum tags are C integers of 1, 2, 4 or 8 bytes.
+#[diagnostic::on_unimplemented(message = "enum tags are 1, 2, 4 or 8 bytes, not {Self}")]
+pub trait TagWidth {
+    /// The Rust integer of the tag.
+    type Int: Copy;
+    /// Its C name.
+    const C_NAME: &'static str;
+}
+
+macro_rules! impl_tag_width {
+    ($($n:literal => $int:ty, $c:literal);*) => {$(
+        impl TagWidth for Tag<$n> {
+            type Int = $int;
+            const C_NAME: &'static str = $c;
+        }
+    )*};
+}
+
+impl_tag_width!(1 => u8, "uint8_t"; 2 => u16, "uint16_t"; 4 => u32, "uint32_t"; 8 => u64, "uint64_t");

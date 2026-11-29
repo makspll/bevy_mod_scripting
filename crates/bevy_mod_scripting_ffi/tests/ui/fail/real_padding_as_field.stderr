@@ -1,4 +1,4 @@
-error[E0080]: reading memory at alloc1328[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
+error[E0080]: reading memory at alloc1170[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
  --> tests/ui/fail/real_padding_as_field.rs:8:21
   |
 8 |     foreign::Foo as FooC {

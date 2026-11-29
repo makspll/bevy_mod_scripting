@@ -134,6 +134,37 @@ impl Mixed {
     }
 }
 
+/// A data enum: tag, then a tuple or named payload.
+#[derive(Clone, Copy)]
+pub enum Shape {
+    Circle(f32),
+    Rect { w: f32, h: f32 },
+    Empty,
+}
+
+/// Explicit tags that differ only in the high byte.
+#[repr(u16)]
+#[derive(Clone, Copy)]
+pub enum HighTag {
+    A(u16) = 0x100,
+    B(u16) = 0x200,
+}
+
+/// A `u8` tag followed by 3 bytes of padding before the payload.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub enum NarrowTag {
+    A(u32),
+    B,
+}
+
+/// A niche: `B` lives in `A`'s invalid `bool` values.
+#[derive(Clone, Copy)]
+pub enum Niche {
+    A(bool),
+    B,
+}
+
 #[derive(Clone)]
 pub struct Named {
     pub name: String,

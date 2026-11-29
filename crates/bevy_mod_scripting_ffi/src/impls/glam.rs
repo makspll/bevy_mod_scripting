@@ -290,6 +290,17 @@ unsafe_c_overlay! {
     }
 }
 
+unsafe_c_overlay! {
+    // SAFETY: fieldless, the tag is the whole value
+    enum glam::EulerRot as EulerRotC {
+        #[tag] tag: [u8; size_of::<glam::EulerRot>()],
+        ZYX {}, ZXY {}, YXZ {}, YZX {}, XYZ {}, XZY {},
+        ZYZ {}, ZXZ {}, YXY {}, YZY {}, XYX {}, XZX {},
+        ZYXEx {}, ZXYEx {}, YXZEx {}, YZXEx {}, XYZEx {}, XZYEx {},
+        ZYZEx {}, ZXZEx {}, YXYEx {}, YZYEx {}, XYXEx {}, XZXEx {},
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
