@@ -234,11 +234,14 @@ impl Parse for Field {
     }
 }
 
-/// `enum T as Overlay { #[tag] tag: [u8; N], Variant { fields }, .. }`
+/// `enum T as Overlay { #[tag] tag: [u8; N], Variant { fields }, .. }`, or for a niche enum
+/// `enum T as Overlay { #[pad] _p0: [u8; M], #[tag] tag: [u8; N], #[untagged] Variant { fields }, .. }`
 struct EnumOverlay {
     c_name: LitStr,
     target: Type,
     name: Ident,
+    /// `#[pad]`s before the tag, only with an `#[untagged]` variant
+    tag_pads: Vec<Field>,
     tag_len: Expr,
     variants: Vec<VariantDecl>,
 }
@@ -247,7 +250,9 @@ struct VariantDecl {
     ident: Ident,
     /// `#[probe(<constructor>)]`, required with fields
     probe: Option<Expr>,
-    /// After the tag, `_N` names tuple field `N`
+    /// `#[untagged]`: the dataful variant of a niche enum, whose fields hold the tag
+    untagged: bool,
+    /// After the tag (from offset 0 when untagged), `_N` names tuple field `N`
     fields: Vec<Field>,
 }
 
@@ -275,12 +280,23 @@ impl Parse for EnumOverlay {
 
         let content;
         braced!(content in input);
+        // `#[pad]`s, then `#[tag] tag: [u8; N]`
+        let mut tag_pads = Vec::new();
+        while content
+            .fork()
+            .call(Attribute::parse_outer)?
+            .iter()
+            .any(|attr| attr.path().is_ident("pad"))
+        {
+            tag_pads.push(content.parse::<Field>()?);
+            content.parse::<Token![,]>()?;
+        }
         let tag_attrs = content.call(Attribute::parse_outer)?;
         let tag_ident: Ident = content.parse()?;
         if !matches!(tag_attrs.as_slice(), [attr] if attr.path().is_ident("tag")) {
             return Err(syn::Error::new_spanned(
                 &tag_ident,
-                "an enum overlay starts with its tag, `#[tag] tag: [u8; N]`",
+                "an enum overlay starts with its tag, `#[tag] tag: [u8; N]` (after `#[pad]`s for a niche enum)",
             ));
         }
         content.parse::<Token![:]>()?;
@@ -305,10 +321,40 @@ impl Parse for EnumOverlay {
         if variants.is_empty() {
             return Err(syn::Error::new_spanned(&name, "declare every variant"));
         }
+        let mut untagged = variants.iter().filter(|v| v.untagged);
+        let first_untagged = untagged.next();
+        if let Some(second) = untagged.next() {
+            return Err(syn::Error::new_spanned(
+                &second.ident,
+                "only one variant can be `#[untagged]`, the one whose field holds the tag",
+            ));
+        }
+        if let Some(variant) = first_untagged
+            && !variant
+                .fields
+                .iter()
+                .any(|f| matches!(f.kind, Kind::Data { .. }))
+        {
+            return Err(syn::Error::new_spanned(
+                &variant.ident,
+                format!(
+                    "`#[untagged]` is the variant whose field holds the tag, `{}` has no fields",
+                    variant.ident
+                ),
+            ));
+        }
+        if let (Some(pad), None) = (tag_pads.first(), first_untagged) {
+            return Err(syn::Error::new_spanned(
+                &pad.ident,
+                "a tag of its own is at offset 0, pads before it are only for a niche enum (an `#[untagged]` variant \
+                 holding the tag)",
+            ));
+        }
         Ok(Self {
             c_name,
             target,
             name,
+            tag_pads,
             tag_len,
             variants,
         })
@@ -317,16 +363,17 @@ impl Parse for EnumOverlay {
 
 impl Parse for VariantDecl {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut probe = None;
+        let (mut probe, mut untagged) = (None, false);
         for attr in input.call(Attribute::parse_outer)? {
             match &attr.meta {
                 Meta::List(_) if attr.path().is_ident("probe") && probe.is_none() => {
                     probe = Some(attr.parse_args::<Expr>()?);
                 }
+                Meta::Path(path) if path.is_ident("untagged") && !untagged => untagged = true,
                 _ => {
                     return Err(syn::Error::new_spanned(
                         attr,
-                        "expected `#[probe(<constructor of this variant>)]`",
+                        "expected `#[probe(<constructor of this variant>)]` or `#[untagged]`",
                     ));
                 }
             }
@@ -369,6 +416,7 @@ impl Parse for VariantDecl {
         Ok(Self {
             ident,
             probe,
+            untagged,
             fields,
         })
     }
@@ -441,7 +489,7 @@ fn c_fields(fields: &[Field], p: &TokenStream, ffi: &TokenStream) -> Vec<TokenSt
                     unsafe { ::core::str::from_utf8_unchecked(&BYTES) }
                 }}],
                 Kind::Data { ty, .. } => vec![
-                    quote!(" "),
+                    quote!(#p::c_qualifier(<#ty as #ffi::FfiField>::C_READ_ONLY)),
                     quote!(<#ty as #ffi::FfiField>::C_DECL.name),
                     quote!(" "),
                     quote!(#field),
@@ -714,6 +762,7 @@ impl EnumOverlay {
             c_name,
             target,
             name,
+            tag_pads,
             tag_len,
             variants,
         } = self;
@@ -725,6 +774,23 @@ impl EnumOverlay {
         let tag_int = quote!(<#p::Tag<{ #tag_len }> as #p::TagWidth>::Int);
         let tag_c = quote!(<#p::Tag<{ #tag_len }> as #p::TagWidth>::C_NAME);
         let size = quote!(#p::size_of::<#target>());
+        let pad_lens = tag_pads.iter().filter_map(|f| match &f.kind {
+            Kind::Pad { len } => Some(quote!(+ ((#len) as usize))),
+            _ => None,
+        });
+        let tag_offset = quote!((0usize #(#pad_lens)*));
+        // the pads before the tag again, renamed for the variant structs (which have their own `_pN`s)
+        let variant_tag_pads: Vec<Field> = tag_pads
+            .iter()
+            .filter_map(|f| match &f.kind {
+                Kind::Pad { len } => Some(Field {
+                    ident: format_ident!("_tag{}", f.ident),
+                    kind: Kind::Pad { len: len.clone() },
+                }),
+                _ => None,
+            })
+            .collect();
+        let untagged_idx = variants.iter().position(|v| v.untagged);
         let data: Vec<&VariantDecl> = variants
             .iter()
             .filter(|v| v.fields.iter().any(|f| matches!(f.kind, Kind::Data { .. })))
@@ -739,35 +805,69 @@ impl EnumOverlay {
             }
         };
 
-        // one `#[repr(C)]` struct per data variant, starting with the tag
+        // one `#[repr(C)]` struct per data variant, starting with the tag (the untagged variant's fields hold it)
         let variant_structs = data.iter().map(|v| {
             let ident = struct_of(v);
             let owner = format!("{target_str}::{}", v.ident);
             let fields = struct_fields(&v.fields, &owner, &p, &ffi);
             let doc = lit(format!("The `{}` variant of [`{name}`].", v.ident));
+            let tag = if v.untagged {
+                quote!()
+            } else {
+                let pads = struct_fields(&variant_tag_pads, &owner, &p, &ffi);
+                quote!(#(#pads,)* _tag: #tag_int,)
+            };
             quote! {
                 #[doc = #doc]
                 #[repr(C)]
                 #[derive(Clone, Copy)]
                 #[allow(dead_code, non_camel_case_types)]
                 pub struct #ident {
-                    _tag: #tag_int,
+                    #tag
                     #(#fields,)*
                 }
             }
         });
         let union_fields = data.iter().map(|v| {
             let (ident, ty) = (&v.ident, struct_of(v));
-            let doc = lit(format!(
-                "The payload of `{ident}`, active when `tag` is `TAG_{ident}`."
-            ));
+            let doc = if v.untagged {
+                lit(format!(
+                    "The payload of `{ident}`, active when `tag` is none of the `TAG_*`."
+                ))
+            } else {
+                lit(format!(
+                    "The payload of `{ident}`, active when `tag` is `TAG_{ident}`."
+                ))
+            };
             quote!(#[doc = #doc] pub #ident: #ty)
         });
+        // the tag after pads is a field of a struct, `tag.value`
+        let tag_struct = format_ident!("{}_Tag", name);
+        let (tag_member, tag_struct_def) = if tag_pads.is_empty() {
+            (quote!(pub tag: #tag_int), quote!())
+        } else {
+            let pads = struct_fields(tag_pads, &target_str, &p, &ffi);
+            let doc = lit(format!("The tag of [`{name}`], after the pads before it."));
+            (
+                quote!(pub tag: #tag_struct),
+                quote! {
+                    #[doc = #doc]
+                    #[repr(C)]
+                    #[derive(Clone, Copy)]
+                    #[allow(dead_code, non_camel_case_types)]
+                    pub struct #tag_struct {
+                        #(#pads,)*
+                        /// The tag, one of the `TAG_*` constants or the untagged variant's bytes.
+                        pub value: #tag_int,
+                    }
+                },
+            )
+        };
 
         let layout_variants = variants.iter().map(|v| {
             let vname = lit(v.ident.to_string());
             let overlay = lit(format!("{name_str}::{}", v.ident));
-            let (size_of_overlay, align_of_overlay, fields) =
+            let (size_of_overlay, align_of_overlay, mut fields) =
                 if data.iter().any(|d| d.ident == v.ident) {
                     let ty = struct_of(v);
                     let fields = layout_fields(&v.fields, &ty, &p).collect::<Vec<_>>();
@@ -778,11 +878,14 @@ impl EnumOverlay {
                     )
                 } else {
                     (
-                        quote!(#p::size_of::<#tag_int>()),
+                        quote!(#tag_offset + #p::size_of::<#tag_int>()),
                         quote!(#p::align_of::<#tag_int>()),
                         Vec::new(),
                     )
                 };
+            if !v.untagged {
+                fields.insert(0, quote!(#p::Field::pad("_tag", #tag_offset + #tag_len)));
+            }
             quote! {
                 #p::Variant {
                     name: #vname,
@@ -794,13 +897,14 @@ impl EnumOverlay {
                         size_of_overlay: #size_of_overlay,
                         align_of_overlay: #align_of_overlay,
                         exact: false,
-                        fields: &[#p::Field::pad("_tag", #tag_len), #(#fields),*],
+                        fields: &[#(#fields),*],
                     },
                 }
             }
         });
 
-        let tags = variants.iter().map(|v| {
+        // the untagged variant has no tag value of its own: it is every value whose tag bytes are no `TAG_*`
+        let tags = variants.iter().filter(|v| !v.untagged).map(|v| {
             let konst = format_ident!("TAG_{}", v.ident);
             let doc = lit(format!(
                 "The tag of `{}`, as this build of the compiler lays it out.",
@@ -812,20 +916,40 @@ impl EnumOverlay {
                 #[allow(non_upper_case_globals)]
                 // SAFETY: `EnumLayout::check` proves the tag bytes of every variant initialized, and any bytes are a
                 // valid integer
-                pub const #konst: #tag_int =
-                    unsafe { #p::read_prefix::<_, #tag_int>(&#p::ManuallyDrop::<#target>::new(#value)) };
+                pub const #konst: #tag_int = unsafe {
+                    #p::read_at::<_, #tag_int>(&#p::ManuallyDrop::<#target>::new(#value), #tag_offset)
+                };
             }
         });
 
         let variant_bytes = variants.iter().enumerate().map(|(i, v)| {
             let konst = format_ident!("TAG_{}", v.ident);
+            let tag = if v.untagged {
+                quote!(&[])
+            } else {
+                quote!(&<#tag_int>::to_ne_bytes(#name::#konst))
+            };
             quote! {
                 #ffi::layout::VariantBytes {
-                    tag: &<#tag_int>::to_ne_bytes(#name::#konst),
+                    tag: #tag,
+                    tag_offset: #tag_offset,
                     initialized_mask: &#name::__LAYOUT.variant_mask::<{ #size }>(#i),
                 }
             }
         });
+        let untagged = match untagged_idx {
+            Some(i) => quote!(::core::option::Option::Some(#i)),
+            None => quote!(::core::option::Option::None),
+        };
+        // C has no packed structs here: a tag after pads must sit at its integer's alignment
+        let tag_alignment_check = if tag_pads.is_empty() {
+            quote!()
+        } else {
+            let msg = lit(format!(
+                "the tag of `{name_str}` must be aligned to its width, C would pad before it"
+            ));
+            quote!(::core::assert!(#tag_offset % #p::align_of::<#tag_int>() == 0, #msg);)
+        };
 
         // `match` arms over every variant, without a wildcard: a variant added upstream breaks the build
         let variant_arms = variants.iter().enumerate().map(|(i, v)| {
@@ -863,7 +987,12 @@ impl EnumOverlay {
         let probes = variants.iter().enumerate().map(|(i, v)| {
             let value = value_of(v);
             let value_ident = format_ident!("__V{}", i);
-            let mut expected = vec![quote!(::core::option::Option::None)];
+            // the tag pad leads every tagged variant's layout
+            let mut expected = if v.untagged {
+                Vec::new()
+            } else {
+                vec![quote!(::core::option::Option::None)]
+            };
             expected.extend(expected_values(&v.fields, 0, &p));
             (
                 quote!(let #value_ident: #target = #value;),
@@ -879,23 +1008,25 @@ impl EnumOverlay {
             )
         });
         let (probe_lets, probes): (Vec<_>, Vec<_>) = probes.unzip();
-        // each variant as written from outside Rust (tag + declared fields, 0xFF elsewhere) reads back as that variant;
-        // an undeclared tag byte makes it invalid (a const-eval error) or another variant
-        let poisoned = variants.iter().enumerate().map(|(i, v)| {
+        // each variant as written from outside Rust (tag + declared fields, 0x00 or 0xFF elsewhere) reads back as that
+        // variant; an undeclared tag byte makes it invalid (a const-eval error) or another variant
+        let poisoned = variants.iter().enumerate().flat_map(|(i, v)| {
             let value_ident = format_ident!("__V{}", i);
-            let msg = lit(format!(
-                "`{name_str}::{}` written as its tag and declared fields (0xFF elsewhere) reads as another variant, \
-                 declare the whole tag with `#[tag]`",
-                v.ident
-            ));
-            quote! {
-                let __poisoned = #name::__LAYOUT.poisoned::<{ #size }>(#i, #p::bytes(&#value_ident));
-                // SAFETY: not at runtime; const eval rejects the read if the bytes aren't a valid value
-                let __read: #target = unsafe { #p::read_prefix::<_, #target>(&__poisoned) };
-                if __variant(&__read) != #i {
-                    ::core::panic!(#msg);
+            [("0x00", 0x00u8), ("0xFF", 0xFF)].map(|(fill_text, fill)| {
+                let msg = lit(format!(
+                    "`{name_str}::{}` written as its tag and declared fields ({fill_text} elsewhere) reads as another \
+                     variant, declare the whole tag with `#[tag]`",
+                    v.ident
+                ));
+                quote! {
+                    let __poisoned = #name::__LAYOUT.poisoned::<{ #size }>(#i, #p::bytes(&#value_ident), #fill);
+                    // SAFETY: not at runtime; const eval rejects the read if the bytes aren't a valid value
+                    let __read: #target = unsafe { #p::read_prefix::<_, #target>(&__poisoned) };
+                    if __variant(&__read) != #i {
+                        ::core::panic!(#msg);
+                    }
                 }
-            }
+            })
         });
         let check = quote_spanned! {at_field(name.span())=>
             #name::__LAYOUT.check::<{ #size }>(&[#(#probes),*]);
@@ -906,7 +1037,11 @@ impl EnumOverlay {
         let c_variants = data.iter().flat_map(|v| {
             let body = c_fields(&v.fields, &p, &ffi);
             let vname = lit(v.ident.to_string());
-            let mut parts = vec![quote!(" struct { const "), quote!(#tag_c), quote!(" _tag;")];
+            let mut parts = vec![quote!(" struct {")];
+            if !v.untagged {
+                parts.extend(c_fields(&variant_tag_pads, &p, &ffi));
+                parts.extend([quote!(" const "), quote!(#tag_c), quote!(" _tag;")]);
+            }
             parts.extend(body);
             parts.extend([quote!(" } "), quote!(#vname), quote!(";")]);
             parts
@@ -950,6 +1085,22 @@ impl EnumOverlay {
                 Kind::Pad { .. } | Kind::Zst { .. } => None,
             })
         }));
+        // after pads the tag sits in an anonymous struct, still `tag` in C
+        let c_tag: Vec<TokenStream> = if tag_pads.is_empty() {
+            vec![quote!(" { const "), quote!(#tag_c), quote!(" tag;")]
+        } else {
+            let mut parts = vec![quote!(" { struct {")];
+            parts.extend(c_fields(tag_pads, &p, &ffi));
+            parts.extend([quote!(" const "), quote!(#tag_c), quote!(" tag; };")]);
+            parts
+        };
+        let tag_offset_assert: Vec<TokenStream> = if tag_pads.is_empty() {
+            Vec::new()
+        } else {
+            let open = lit(format!("_Static_assert(offsetof({c_name_str}, tag) == "));
+            let close = lit(format!(", \"{c_name_str}.tag offset\");\n"));
+            vec![quote!(#open), quote!(#tag_offset), quote!(#close)]
+        };
         let overlay_doc = lit(format!(
             "C overlay of the enum `{target_str}`, generated and checked by `unsafe_c_overlay!`. Write all of a \
              variant's fields, then its tag."
@@ -957,6 +1108,7 @@ impl EnumOverlay {
 
         quote! {
             #(#variant_structs)*
+            #tag_struct_def
 
             #[doc = #overlay_doc]
             #[repr(C)]
@@ -965,8 +1117,8 @@ impl EnumOverlay {
             pub union #name {
                 // `[T; 0]` is zero-sized with the alignment of `T`, see the struct overlays
                 __align: [#target; 0],
-                /// The tag, one of the `TAG_*` constants.
-                pub tag: #tag_int,
+                /// The tag, one of the `TAG_*` constants (or, for a niche enum, the untagged variant's bytes).
+                #tag_member,
                 #(#union_fields,)*
             }
 
@@ -983,6 +1135,8 @@ impl EnumOverlay {
                     size_of_overlay: #p::size_of::<Self>(),
                     align_of_overlay: #p::align_of::<Self>(),
                     tag_len: #tag_len,
+                    tag_offset: #tag_offset,
+                    untagged: #untagged,
                     variants: &[#(#layout_variants),*],
                 };
             }
@@ -997,17 +1151,18 @@ impl EnumOverlay {
                     name: #c_name,
                     cdef: #p::concatcp!(
                         "typedef union __attribute__((aligned(", #p::align_of::<#name>(), "))) ", #c_name,
-                        " { const ", #tag_c, " tag;",
+                        #(#c_tag,)*
                         #(#c_variants,)*
                         " } ", #c_name, ";\n"
                     ),
                     header: #p::concatcp!(
                         "typedef union BMS_ALIGN(", #p::align_of::<#name>(), ") ", #c_name,
-                        " { const ", #tag_c, " tag;",
+                        #(#c_tag,)*
                         #(#c_variants,)*
                         " } ", #c_name, ";\n",
                         #size_open, #p::size_of::<#name>(), #size_close,
                         #align_open, #p::align_of::<#name>(), #align_close,
+                        #(#tag_offset_assert,)*
                         #(#offset_asserts),*
                     ),
                     deps: &[#(#deps),*],
@@ -1026,6 +1181,7 @@ impl EnumOverlay {
                 #(#constructors)*
 
                 #(#zst_checks)*
+                #tag_alignment_check
                 #(#probe_lets)*
                 #check
             };

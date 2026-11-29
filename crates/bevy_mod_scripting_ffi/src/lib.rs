@@ -97,14 +97,33 @@
 //! - every variant is declared (exhaustive `match`), and every field of it (a constructor from exactly the declared
 //!   fields), zero-sized ones as `#[zst] _1: PhantomData<T>`
 //! - each probe is its variant, the tag bytes are initialized and differ between variants
-//! - the declared tag is the whole tag: each variant written as its tag and declared fields, 0xFF in every other byte,
-//!   reads back as that variant (a tag declared too narrow fails with rustc's `enum value has invalid tag: 0x..`)
+//! - the declared tag is the whole tag: each variant written as its tag and declared fields, 0x00 and then 0xFF in
+//!   every other byte, reads back as that variant (a tag declared too narrow fails with rustc's
+//!   `enum value has invalid tag: 0x..`)
 //! - payloads pass the struct checks with every field probed (no `_`), and their types are [`FfiField::NICHE_FREE`]
 //!   (else the compiler could keep the tag inside the payload)
 //!
 //! Tags are 1, 2, 4 or 8 bytes, or 16 (`BmsTag128`, two `uint64_t` words in memory order) for align-16 payloads.
 //! An enum field of a struct overlay is probed by its tag and its probed variant's fields. One nested deeper (an enum
 //! inside a struct field) can't be probed: that field takes `#[probe = _]`.
+//!
+//! ## Niches
+//!
+//! Types with invalid values (`NonZeroU32`, `bool` in an enum payload) are [`FfiField::C_READ_ONLY`] leaves: their C
+//! fields are `const`, since a script writing `0` would make an invalid value. A niche enum keeps its other variants
+//! in those invalid values, so it has no tag of its own: the `#[tag]` declares the bytes of the niche (after `#[pad]`s
+//! if it doesn't start the type), and the `#[untagged]` variant, the one holding them, is every value whose tag bytes
+//! are none of the `TAG_*`:
+//! ```text
+//! enum Option<Entity> as OptionEntityC {
+//!     #[tag] tag: [u8; 4],                       // `Entity`'s index, `#[pad] _p0: [u8; 4]` before it on big-endian
+//!     #[untagged] #[probe(Some(ENTITY))] Some { #[probe = ENTITY] _0: Entity },
+//!     None {},                                   // `TAG_None`: the index no entity has
+//! }
+//! typedef union OptionEntityC { const uint32_t tag; struct { EntityC _0; } Some; } OptionEntityC;
+//! ```
+//! The tag must lie inside the untagged variant's fields; the other checks are those of tagged enums. Only one variant
+//! can be untagged, so enums whose payloads sit around a niche (`enum E { A(u32, bool), B(u16) }`) aren't supported.
 //!
 //! Fields in the wrong order fail the probe:
 //! ```compile_fail
@@ -211,8 +230,28 @@ pub mod __private {
     /// # Safety
     /// They lie inside `value`, are initialized, and are a valid `O`.
     pub const unsafe fn read_prefix<T, O: Copy>(value: &T) -> O {
+        // SAFETY: promised by the caller
+        unsafe { read_at(value, 0) }
+    }
+
+    /// The `size_of::<O>()` bytes of `value` at `offset`, read as an `O` (an enum tag, after pads for a niche).
+    ///
+    /// # Safety
+    /// They lie inside `value`, are initialized, and are a valid `O`.
+    pub const unsafe fn read_at<T, O: Copy>(value: &T, offset: usize) -> O {
         // SAFETY: promised by the caller, unaligned because tags are declared as bytes
-        unsafe { (value as *const T).cast::<O>().read_unaligned() }
+        unsafe {
+            (value as *const T)
+                .cast::<u8>()
+                .add(offset)
+                .cast::<O>()
+                .read_unaligned()
+        }
+    }
+
+    /// ` const ` before a C field whose type is [`FfiField::C_READ_ONLY`](crate::FfiField::C_READ_ONLY), else ` `.
+    pub const fn c_qualifier(read_only: bool) -> &'static str {
+        if read_only { " const " } else { " " }
     }
 
     const PAD_TYPE: &str = " const uint8_t ";
@@ -294,7 +333,8 @@ pub mod __private {
 /// in C. Every `Self` is a valid `Overlay`. An `Overlay` is a valid `Self` if it was written through its fields' types
 /// (C and LuaJIT normalize `bool`s), and for enum overlays only if its tag is one of the `TAG_*` and the active
 /// variant's fields are all initialized. `NICHE_FREE` is `true` only if every bit pattern of the initialized bytes is a
-/// valid `Self`. `VARIANTS` lists every variant of an enum overlay, with exactly its tag and initialized bytes.
+/// valid `Self`, and `C_READ_ONLY` is `true` if a C write through the field type can make an invalid `Self`.
+/// `VARIANTS` lists every variant of an enum overlay, with exactly its tag and initialized bytes.
 /// Implemented here for scalars and by `unsafe_c_overlay!`.
 pub unsafe trait FfiField {
     /// The `#[repr(C)]` mirror (`Self` for scalars).
@@ -310,27 +350,41 @@ pub unsafe trait FfiField {
     /// For enum overlays, every variant's tag and initialized bytes, so an enum field of another overlay is probed by
     /// its probed variant. Empty otherwise.
     const VARIANTS: &'static [layout::VariantBytes] = &[];
+    /// A C write through the field's type can make an invalid value (a zero `NonZeroU32`), so its C fields are `const`.
+    const C_READ_ONLY: bool = false;
 }
 
 macro_rules! impl_scalar_field {
-    ($($ty:ty => $c:literal, $niche_free:literal);*) => {$(
+    ($($ty:ty => $c:literal, $niche_free:literal, $read_only:literal);*) => {$(
         // SAFETY: C scalars have no padding, every byte is initialized
         unsafe impl FfiField for $ty {
             type Overlay = $ty;
             const ALWAYS_INITIALIZED_MASK: &'static [bool] = &[true; size_of::<$ty>()];
             const NICHE_FREE: bool = $niche_free;
             const C_DECL: CDecl = CDecl { name: $c, cdef: "", header: "", deps: &[] };
+            const C_READ_ONLY: bool = $read_only;
         }
     )*};
 }
 
 impl_scalar_field!(
-    u8 => "uint8_t", true; u16 => "uint16_t", true; u32 => "uint32_t", true; u64 => "uint64_t", true;
-    i8 => "int8_t", true; i16 => "int16_t", true; i32 => "int32_t", true; i64 => "int64_t", true;
-    f32 => "float", true; f64 => "double", true;
+    u8 => "uint8_t", true, false; u16 => "uint16_t", true, false; u32 => "uint32_t", true, false;
+    u64 => "uint64_t", true, false;
+    i8 => "int8_t", true, false; i16 => "int16_t", true, false; i32 => "int32_t", true, false;
+    i64 => "int64_t", true, false;
+    f32 => "float", true, false; f64 => "double", true, false;
     // Rust guarantees `usize` is pointer sized, and `bool` is ABI compatible with C's `_Bool` (1 byte, 0 or 1).
     // C and LuaJIT convert every value stored through a `bool` field to 0 or 1, so typed writes stay valid
-    usize => "uintptr_t", true; isize => "intptr_t", true; bool => "bool", false
+    usize => "uintptr_t", true, false; isize => "intptr_t", true, false; bool => "bool", false, false
+);
+
+// `NonZero*` has the layout of its integer (Rust guarantees it), and 0 is invalid: `const` in C
+impl_scalar_field!(
+    core::num::NonZeroU8 => "uint8_t", false, true; core::num::NonZeroU16 => "uint16_t", false, true;
+    core::num::NonZeroU32 => "uint32_t", false, true; core::num::NonZeroU64 => "uint64_t", false, true;
+    core::num::NonZeroI8 => "int8_t", false, true; core::num::NonZeroI16 => "int16_t", false, true;
+    core::num::NonZeroI32 => "int32_t", false, true; core::num::NonZeroI64 => "int64_t", false, true;
+    core::num::NonZeroUsize => "uintptr_t", false, true; core::num::NonZeroIsize => "intptr_t", false, true
 );
 
 /// The C integer for an enum tag of `N` bytes, see [`TagWidth`].

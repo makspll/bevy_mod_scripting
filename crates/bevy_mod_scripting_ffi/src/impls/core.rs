@@ -57,3 +57,31 @@ options! {
     glam::UVec3 as OptionUVec3C = glam::UVec3::new(0x1122_3344, 0x5566_7788, 0x1A2B_3C4D);
     glam::UVec4 as OptionUVec4C = glam::UVec4::new(0x1122_3344, 0x5566_7788, 0x1A2B_3C4D, 0x5E6F_7A1B);
 }
+
+macro_rules! nonzero_options {
+    ($($ty:ident as $name:ident = $probe:expr;)*) => {$(
+        unsafe_c_overlay! {
+            // SAFETY: niche-filled, `None` is the invalid zero of `Some`'s field (checked)
+            enum Option<core::num::$ty> as $name {
+                #[tag] tag: [u8; size_of::<core::num::$ty>()],
+                #[untagged]
+                #[probe(Some(core::num::$ty::new($probe).unwrap()))]
+                Some { #[probe = core::num::$ty::new($probe).unwrap()] _0: core::num::$ty },
+                None {},
+            }
+        }
+    )*};
+}
+
+nonzero_options! {
+    NonZeroU8 as OptionNonZeroU8C = 0x11;
+    NonZeroU16 as OptionNonZeroU16C = 0x1122;
+    NonZeroU32 as OptionNonZeroU32C = 0x1122_3344;
+    NonZeroU64 as OptionNonZeroU64C = 0x1122_3344_5566_7788;
+    NonZeroI8 as OptionNonZeroI8C = 0x11;
+    NonZeroI16 as OptionNonZeroI16C = 0x1122;
+    NonZeroI32 as OptionNonZeroI32C = 0x1122_3344;
+    NonZeroI64 as OptionNonZeroI64C = 0x1122_3344_5566_7788;
+    NonZeroUsize as OptionNonZeroUSizeC = usize::from_ne_bytes([0x11; size_of::<usize>()]);
+    NonZeroIsize as OptionNonZeroISizeC = isize::from_ne_bytes([0x11; size_of::<isize>()]);
+}
