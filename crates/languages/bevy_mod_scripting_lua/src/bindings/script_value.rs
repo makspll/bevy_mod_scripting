@@ -11,13 +11,12 @@ use bevy_mod_scripting_bindings::{
     LocationContext, VariadicTuple,
     error::InteropError,
     function::script_function::{DynamicScriptFunction, FunctionCallContext},
-    native::NativeStorage,
     script_value::ScriptValue,
 };
 use bevy_platform::collections::HashMap;
 use mlua::{FromLua, FromLuaMulti, IntoLua, IntoLuaMulti, MultiValue, Value, ffi, state::RawLua};
 
-use crate::{IntoMluaError, LuaContextAppData};
+use crate::LuaContextAppData;
 
 use super::reference::{LuaReflectReference, LuaTypeRef};
 
@@ -168,8 +167,7 @@ impl Drop for TableDepth {
 impl FromLua for LuaScriptValue {
     fn from_lua(value: mlua::Value, lua: &mlua::Lua) -> mlua::Result<Self> {
         let Value::Table(table) = value else {
-            return non_table_value(value, |ud| super::native::native_value_base(lua, ud))
-                .map(LuaScriptValue);
+            return non_table_value(value).map(LuaScriptValue);
         };
         // released when the table is converted, nested tables are converted inside `pairs`
         let _depth = TableDepth::enter()?;
@@ -199,25 +197,14 @@ impl FromLua for LuaScriptValue {
                     String::from_stack(idx, lua)?.into(),
                 ))),
                 ffi::LUA_TTABLE => table_from_stack(idx, lua).map(LuaScriptValue),
-                // native values are copied into a reference, see `super::native`, only looked for when it's no reference
-                _ => non_table_value(Value::from_stack(idx, lua)?, |_| {
-                    // looking it up pushes two values, nothing guarantees room for them here (i.e. deep in a table)
-                    if ffi::lua_checkstack(state, 2) == 0 {
-                        return None;
-                    }
-                    super::native::native_base(state, idx)
-                })
-                .map(LuaScriptValue),
+                _ => non_table_value(Value::from_stack(idx, lua)?).map(LuaScriptValue),
             }
         }
     }
 }
 
-/// Converts any value but a table, `native_base` gives the base of a userdata which is a native value (checked last).
-fn non_table_value(
-    value: Value,
-    native_base: impl FnOnce(&mlua::AnyUserData) -> Option<*mut u8>,
-) -> mlua::Result<ScriptValue> {
+/// Converts any value but a table.
+fn non_table_value(value: Value) -> mlua::Result<ScriptValue> {
     Ok(match value {
         Value::Nil => ScriptValue::Unit,
         Value::Boolean(b) => ScriptValue::Bool(b),
@@ -249,12 +236,6 @@ fn non_table_value(
             let reference = match ud.borrow::<LuaReflectReference>() {
                 Ok(reference) => reference,
                 Err(e) => {
-                    // native values are copied into a reference, see `super::native`, only checked when it's no reference
-                    if let Some(base) = native_base(&ud) {
-                        // Safety: the userdata is a native value, alive while `ud` is
-                        return unsafe { NativeStorage::to_script_value(base) }
-                            .map_err(IntoMluaError::to_lua_error);
-                    }
                     return Err(mlua::Error::FromLuaConversionError {
                         from: "UserData",
                         to: "LuaReflectReference".to_owned(),

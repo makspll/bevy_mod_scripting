@@ -39,20 +39,6 @@ Do not write getters or setters for public fields.
 - There is one function per name: registering a name again replaces the function. For mixed operands accept a `Union`, i.e. `rhs: Union<R<Vec3>, f32>`.
 - Mutate in place by taking `M<Self>`; pure functions return new values.
 
-### Native types
-
-Hot value types, i.e. `Vec3`, can be stored by the languages themselves instead of being referenced through the world. Functions read them without converting to `ScriptValue`s:
-
-```rust,ignore
-// fields are read and written with typed accessors
-script_native!(world, Vec3 { x: f32, y: f32, z: f32 });
-// components (and resources) of native types are native handles: `get_component` returns one, `t.translation` is a
-// handle to the field, `t.translation.x = 5` writes the component
-script_native!(world, Transform { translation: Vec3, rotation: Quat, scale: Vec3 });
-```
-
-Values of types with fields of native types (`Transform.from_xyz(..)`) stay references, so writes to their fields aren't lost on a copy. Handles claim access to their component for each call, and error once the entity or component is gone. Arguments which aren't native, i.e. references, are converted as usual.
-
 ## Documentation
 
 Doc comments end up in the generated docs and in editor declaration files, and are read by script writers rather than Rust developers:

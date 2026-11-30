@@ -489,9 +489,8 @@ impl DVec3 {
     }
 }
 
-/// Registers the functions of all float vectors, which are stored natively by the languages.
+/// Registers the functions of all float vectors.
 pub(crate) fn register(world: &mut World) {
-    use bevy_mod_scripting_bindings::script_native;
     register_vec2_shared_functions(world);
     register_vec3_shared_functions(world);
     register_vec4_shared_functions(world);
@@ -501,40 +500,4 @@ pub(crate) fn register(world: &mut World) {
     register_vec3a_functions(world);
     register_dvec2_functions(world);
     register_dvec3_functions(world);
-    script_native!(world, Vec2 { x: f32, y: f32 });
-    script_native!(
-        world,
-        Vec3 {
-            x: f32,
-            y: f32,
-            z: f32
-        }
-    );
-    // SIMD vectors: fields through `Deref`
-    script_native!(
-        world,
-        deref Vec4 {
-            x: f32,
-            y: f32,
-            z: f32,
-            w: f32
-        }
-    );
-    script_native!(
-        world,
-        deref Vec3A {
-            x: f32,
-            y: f32,
-            z: f32
-        }
-    );
-    script_native!(world, DVec2 { x: f64, y: f64 });
-    script_native!(
-        world,
-        DVec3 {
-            x: f64,
-            y: f64,
-            z: f64
-        }
-    );
 }
