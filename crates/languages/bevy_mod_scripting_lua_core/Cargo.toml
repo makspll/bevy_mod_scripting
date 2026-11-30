@@ -1,5 +1,5 @@
 [package]
-name = "bevy_mod_scripting_lua_runtime"
+name = "bevy_mod_scripting_lua_core"
 description = "The Lua side of bevy_mod_scripting: values, references and typed calls over the Lua C API, for every Lua version"
 version.workspace = true
 edition.workspace = true

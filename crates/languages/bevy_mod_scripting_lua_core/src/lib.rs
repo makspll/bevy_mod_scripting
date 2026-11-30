@@ -15,9 +15,9 @@ pub mod reference;
 /// Script values in Lua
 pub mod script_value;
 
-/// Prepares a new Lua state for BMS values: the caches of functions (see [`reference`]). Call once, before running scripts.
+/// Prepares a new Lua state for BMS values: the metatables of references and types, and their caches (see
+/// [`reference`]). Call once, before pushing any reference or type.
 pub fn install(lua: &mlua::Lua) -> mlua::Result<()> {
-    lua.set_app_data(script_value::LuaFunctionCache::default());
     reference::install(lua)
 }
 

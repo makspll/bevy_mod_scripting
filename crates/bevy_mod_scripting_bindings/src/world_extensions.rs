@@ -1705,16 +1705,23 @@ fn registered_type_id(
     }
 }
 
-/// The type a type registration reference points to (i.e. `Vec3` for the `Vec3` a script gets from `import_namespace`),
-/// if `type_id`, the type of the value behind `reference`, is one of the registration types.
+/// The type `reference` stands for, if `type_id`, the type of the value behind it, is one of the registration types (i.e.
+/// `Vec3` for the `Vec3` a script gets from `import_namespace`) or [`EnumVariantRef`] (the variant's enum, i.e.
+/// `KeyCode` for `KeyCode.KeyA`).
 ///
-/// Members of a type registration depend on the type it points to as well as its own type, which is what languages
+/// Members of such references depend on the type they stand for as well as their own type, which is what languages
 /// caching members per type need to key them by.
 pub fn represented_type_id(
     world: &WorldAccessGuard,
     reference: &ReflectReference,
     type_id: TypeId,
 ) -> Option<TypeId> {
+    if type_id == TypeId::of::<EnumVariantRef>() {
+        return reference
+            .downcast::<EnumVariantRef>(world.clone())
+            .ok()
+            .map(|variant| variant.type_id);
+    }
     registered_type_id(world, reference, type_id)
 }
 

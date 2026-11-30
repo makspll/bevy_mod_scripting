@@ -2,38 +2,46 @@
 //! one metatable per [`CacheKey`], whose `__index` caches functions in a Lua table the first time they're looked up.
 //!
 //! ```text
-//! v:length()   1st: __index (Lua) -> cache["length"] is nil -> reference_index (C) -> dispatch -> cache["length"] = f
+//! v:length()   1st: __index (Lua) -> cache["length"] is nil -> reference_index (C) -> dispatch -> (f, true)
+//!                   -> __index (Lua) sets cache["length"] = f
 //!              then: __index (Lua) -> cache["length"], no C call
-//! v.x          fields aren't cached: always reference_index, which reads the value
+//! v.x          fields aren't cached: reference_index returns (x, false) every time
 //! Vec3.new     the same through type_index, cached per type
 //! ```
 //!
-//! What a member is depends on the value's type, the key: a reference's tail type, plus the type a type registration stands
-//! for (`Vec3.new` on the `Vec3` of `import_namespace`); a type itself for [`ScriptValue::Type`]. Only functions found by
-//! that type are cached ([`dispatch::Member::Method`], [`dispatch::Member::Function`]): functions registered, replaced or
-//! removed after a state cached one aren't seen by it. [`EnumVariantRef`]s, whose members depend on the variant, and
-//! references whose type can't be read get a metatable without a cache.
+//! What a member is depends on the value's type, the key: a reference's tail type, plus the type it stands for if it's a
+//! type registration (`Vec3.new` on the `Vec3` of `import_namespace`) or an enum variant (`KeyCode.KeyA`), see
+//! [`represented_type_id`]; a type itself for [`ScriptValue::Type`]. Only functions found by that type are cached
+//! ([`dispatch::Member::Method`], [`dispatch::Member::Function`]): functions registered, replaced or removed after a state
+//! cached one aren't seen by it. References whose type can't be read get a metatable without a cache.
 //!
-//! Userdata are told apart by a marker in their metatable, which scripts can't reach (`__metatable` is `false`). The stack
-//! notation is the one of [`super::native`].
+//! Metatables are built in Lua (`METATABLE_BUILDER`) around the C functions which touch Rust values. Userdata are told
+//! apart by a marker in their metatable, which scripts can't reach (`__metatable` is `false`). The stack notation is the
+//! one of [`super::native`].
 #![allow(unsafe_code)]
 
-use std::{any::TypeId, borrow::Cow, ffi::c_void, os::raw::c_int, sync::Mutex};
+use std::{
+    any::TypeId,
+    borrow::Cow,
+    ffi::c_void,
+    os::raw::c_int,
+    sync::{Mutex, PoisonError},
+};
 
 use bevy_mod_scripting_bindings::{
-    EnumVariantRef, ReflectReference, ScriptValue, dispatch, error::InteropError,
-    native::ReturnSink, world_extensions::represented_type_id,
+    ReflectReference, ScriptValue, dispatch, error::InteropError, native::ReturnSink,
+    world_extensions::represented_type_id,
 };
 use bevy_mod_scripting_bindings_domain::ScriptOperatorNames;
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use bevy_platform::collections::HashMap;
-use mlua::{FromLua, IntoLua, Lua, ffi};
+use mlua::{FromLua, IntoLua, Lua, MultiValue, ffi};
 
 use super::native::{
-    EQ, LE, LT, LuaReturn, Ready, at_index, key, push_comparison, raw_get_p, raw_set_p,
-    reference_operator_function, run, script_value_at, with_raw,
+    EQ, LE, LT, LuaReturn, Ready, key, native_function, push_comparison, raise_str, raw_get_p,
+    raw_set_p, reference_operator_function, run, script_value_at, with_raw,
 };
-use super::script_value::{LUA_CALLER_CONTEXT, registered_function_into_lua};
+use super::script_value::LUA_CALLER_CONTEXT;
 use crate::IntoInteropError;
 
 /// Lua wrapper for [`ReflectReference`], converting to and from the userdata scripts hold.
@@ -103,12 +111,12 @@ fn not_a(to: &str, value: &mlua::Value) -> mlua::Error {
 
 // ---------------------------------------------------------------- userdata
 
-/// Their addresses mark the metatables of references (0) and types (1), and key the function making `__index` closures in
-/// the registry (2), see [`install`]
+/// Their addresses mark the metatables of references (0) and types (1), and key the function building metatables in the
+/// registry (2), see [`install`]
 static KEYS: [u8; 3] = [0; 3];
 const REFERENCE_MARKER: usize = 0;
 const TYPE_MARKER: usize = 1;
-const INDEX_FACTORY: usize = 2;
+const METATABLE_BUILDER_KEY: usize = 2;
 
 /// The alignment of userdata values: Lua only guarantees its own maximum alignment, blocks have room to round up to it.
 const ALIGN: usize = if align_of::<ReflectReference>() > align_of::<TypeId>() {
@@ -197,25 +205,32 @@ pub(crate) fn userdata_value(lua: &Lua, value: &mlua::Value) -> Option<ScriptVal
 /// What the members of a userdata are found by: one metatable, and cache, each.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum CacheKey {
-    /// A reference: its tail type, and the type it stands for if it's a type registration.
-    Reference(TypeId, Option<TypeId>),
-    /// A reference whose members depend on its value ([`EnumVariantRef`]) or whose type can't be read: nothing cached.
+    /// A reference.
+    Reference {
+        /// The type of the value it points to.
+        tail_type_id: TypeId,
+        /// The type it stands for, if it's a type registration or an enum variant, see [`represented_type_id`].
+        represented_type_id: Option<TypeId>,
+    },
+    /// A reference whose type can't be read: nothing cached.
     Uncached,
     /// A type.
-    Type(TypeId),
+    Type {
+        /// The type itself.
+        type_id: TypeId,
+    },
 }
 
-/// The registry key of the metatable of `key`, in every Lua state: the address of a byte allocated once per key.
-pub(crate) fn registry_key(key: CacheKey) -> *mut c_void {
-    static ADDRESSES: Mutex<Option<HashMap<CacheKey, &'static u8>>> = Mutex::new(None);
-    let mut addresses = ADDRESSES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let address: &'static u8 = addresses
-        .get_or_insert_with(HashMap::default)
-        .entry(key)
-        .or_insert_with(|| Box::leak(Box::new(0u8)));
-    address as *const u8 as *mut c_void
+/// The registry key of the metatable of `cache_key`, the same in every Lua state: a small id as a light userdata, which
+/// is never dereferenced (real addresses, like the ones of `KEYS` or mlua's keys, are far above the ids).
+pub(crate) fn registry_key(cache_key: CacheKey) -> *mut c_void {
+    static IDS: Mutex<Option<HashMap<CacheKey, usize>>> = Mutex::new(None);
+    let mut ids = IDS.lock().unwrap_or_else(PoisonError::into_inner);
+    let ids = ids.get_or_insert_with(HashMap::default);
+    // ids start at 1, null is no key
+    let next_id = ids.len() + 1;
+    let id = *ids.entry(cache_key).or_insert(next_id);
+    std::ptr::without_provenance_mut(id)
 }
 
 /// The key of a reference, read through the world of the running script (its tail type may need the value's path).
@@ -225,9 +240,10 @@ pub(crate) fn reference_key(reference: &ReflectReference) -> CacheKey {
     };
     let world = context.world;
     match reference.tail_type_id(world.clone()) {
-        Ok(Some(type_id)) if type_id != TypeId::of::<EnumVariantRef>() => {
-            CacheKey::Reference(type_id, represented_type_id(&world, reference, type_id))
-        }
+        Ok(Some(tail_type_id)) => CacheKey::Reference {
+            tail_type_id,
+            represented_type_id: represented_type_id(&world, reference, tail_type_id),
+        },
         _ => CacheKey::Uncached,
     }
 }
@@ -235,34 +251,113 @@ pub(crate) fn reference_key(reference: &ReflectReference) -> CacheKey {
 fn userdata_key(value: &Userdata) -> CacheKey {
     match value {
         Userdata::Reference(reference) => reference_key(reference),
-        Userdata::Type(type_id) => CacheKey::Type(*type_id),
+        Userdata::Type(type_id) => CacheKey::Type { type_id: *type_id },
     }
 }
 
-/// Makes the function making cached `__index` closures in a new state, see [`crate::install`]. States without it make
-/// metatables without a cache.
-pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
-    // the cache is a table without a metatable: `cache[key]` is a raw get
-    let factory: mlua::Function = lua
-        .load(
-            r#"
-            return function(cache, slow)
-                return function(self, key)
-                    local member = cache[key]
-                    if member ~= nil then
-                        return member
-                    end
-                    return slow(self, key)
-                end
+/// Lua making the function which builds metatables, run once per state by [`install`]. It gets the markers, the C
+/// functions of references and types, and the other metamethods of references (shared by all of their metatables, so
+/// comparisons work across types on every Lua version), and returns `build(is_type, cached)`.
+///
+/// With `cached`, `__index` keeps the functions the C function returns as cacheable (`member, true`) in a table of the
+/// metatable, a plain table: hits never leave Lua.
+const METATABLE_BUILDER: &str = r#"
+local rawset, next = rawset, next
+return function(reference_marker, type_marker, reference_index, type_index, reference_metamethods)
+    local function cached_index(index)
+        local cache = {}
+        return function(self, key)
+            local member = cache[key]
+            if member ~= nil then
+                return member
             end
-            "#,
-        )
-        .set_name("=bms_index")
+            local value, cacheable = index(self, key)
+            if cacheable then
+                rawset(cache, key, value)
+            end
+            return value
+        end
+    end
+    return function(is_type, cached)
+        local metatable = { __metatable = false }
+        local index
+        if is_type then
+            metatable[type_marker] = true
+            metatable.__name = "BMS type"
+            index = type_index
+        else
+            metatable[reference_marker] = true
+            metatable.__name = "BMS reference"
+            for name, metamethod in next, reference_metamethods do
+                metatable[name] = metamethod
+            end
+            index = reference_index
+        end
+        metatable.__index = cached and cached_index(index) or index
+        return metatable
+    end
+end
+"#;
+
+/// Makes the function building metatables in a new state, see [`crate::install`]. Pushing a reference or type into a state
+/// without it is an error.
+pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
+    let make_builder: mlua::Function = lua
+        .load(METATABLE_BUILDER)
+        .set_name("=bms_metatables")
         .eval()?;
-    // Safety: protected mode, pops the function into the registry
+    let c_function = |function: ffi::lua_CFunction| {
+        // Safety: the functions follow the Lua C API, see each
+        unsafe { lua.create_c_function(function) }
+    };
+    let reference_metamethods = lua.create_table()?;
+    #[cfg(not(feature = "luau"))]
+    reference_metamethods.raw_set("__gc", c_function(reference_gc)?)?;
+    reference_metamethods.raw_set("__newindex", c_function(reference_newindex)?)?;
+    reference_metamethods.raw_set("__tostring", c_function(reference_tostring)?)?;
+    #[cfg(any(
+        feature = "lua54",
+        feature = "lua53",
+        feature = "lua52",
+        feature = "luajit52",
+    ))]
+    reference_metamethods.raw_set("__pairs", c_function(reference_pairs)?)?;
+    // operators call the operator's function with the operands as they are on the stack, see
+    // `super::native::reference_operator`. Lua calls them with the operands in their original order, so for `2 * v` the
+    // value is on the right; `#v` goes through `len` which types can override
+    for (metamethod, operator) in [
+        ("__add", ScriptOperatorNames::Addition),
+        ("__sub", ScriptOperatorNames::Subtraction),
+        ("__mul", ScriptOperatorNames::Multiplication),
+        ("__div", ScriptOperatorNames::Division),
+        ("__mod", ScriptOperatorNames::Remainder),
+        ("__pow", ScriptOperatorNames::Exponentiation),
+        ("__unm", ScriptOperatorNames::Negation),
+        ("__len", ScriptOperatorNames::Length),
+    ] {
+        reference_metamethods.raw_set(
+            metamethod,
+            c_function(reference_operator_function(operator))?,
+        )?;
+    }
+    for (metamethod, comparison) in [("__eq", EQ), ("__lt", LT), ("__le", LE)] {
+        // Safety: protected mode, pushes the comparison function of the state
+        let function = unsafe {
+            lua.exec_raw::<mlua::Function>((), |state| push_comparison(state, comparison))
+        }?;
+        reference_metamethods.raw_set(metamethod, function)?;
+    }
+    let builder: mlua::Function = make_builder.call((
+        mlua::LightUserData(key(&KEYS[REFERENCE_MARKER])),
+        mlua::LightUserData(key(&KEYS[TYPE_MARKER])),
+        c_function(reference_index)?,
+        c_function(type_index)?,
+        reference_metamethods,
+    ))?;
+    // Safety: protected mode, pops the builder into the registry
     unsafe {
-        lua.exec_raw::<()>(factory, |l| {
-            raw_set_p(l, ffi::LUA_REGISTRYINDEX, key(&KEYS[INDEX_FACTORY]))
+        lua.exec_raw::<()>(builder, |l| {
+            raw_set_p(l, ffi::LUA_REGISTRYINDEX, key(&KEYS[METATABLE_BUILDER_KEY]))
         })
     }
 }
@@ -276,105 +371,31 @@ unsafe fn has_metatable(l: *mut ffi::lua_State, registry_key: *mut c_void) -> bo
     }
 }
 
-/// Pushes the metatable of `key`, made if this state has none yet. `[-0, +1, m]`: protected mode only.
-unsafe fn push_metatable(l: *mut ffi::lua_State, key: CacheKey) {
-    let registry_key = registry_key(key);
+/// Pushes the metatable of `cache_key`, made if this state has none yet. `[-0, +1, e]`: protected mode only.
+unsafe fn push_metatable(l: *mut ffi::lua_State, cache_key: CacheKey) {
+    let registry_key = registry_key(cache_key);
     unsafe {
         // [.., mt | nil]
         if raw_get_p(l, ffi::LUA_REGISTRYINDEX, registry_key) != ffi::LUA_TNIL {
             return;
         }
+        // [.., builder | nil]
         ffi::lua_pop(l, 1);
-        build_metatable(l, key);
+        if raw_get_p(l, ffi::LUA_REGISTRYINDEX, key(&KEYS[METATABLE_BUILDER_KEY]))
+            != ffi::LUA_TFUNCTION
+        {
+            raise_str(
+                l,
+                c"this Lua state has no BMS metatables, call `bevy_mod_scripting_lua_core::install` on it",
+            );
+        }
+        // builder(is_type, cached) -> [.., mt]
+        ffi::lua_pushboolean(l, matches!(cache_key, CacheKey::Type { .. }) as c_int);
+        ffi::lua_pushboolean(l, (cache_key != CacheKey::Uncached) as c_int);
+        ffi::lua_call(l, 2, 1);
         // [.., mt, mt] -> the copy goes to the registry -> [.., mt]
         ffi::lua_pushvalue(l, -1);
         raw_set_p(l, ffi::LUA_REGISTRYINDEX, registry_key);
-    }
-}
-
-/// Makes the metatable of `key`. `[-0, +1, m]`: protected mode only. Every step leaves `[.., mt]`.
-unsafe fn build_metatable(l: *mut ffi::lua_State, key: CacheKey) {
-    let (marker, name, index): (_, _, ffi::lua_CFunction) = match key {
-        CacheKey::Type(_) => (TYPE_MARKER, c"BMS type", type_index),
-        _ => (REFERENCE_MARKER, c"BMS reference", reference_index),
-    };
-    unsafe {
-        ffi::lua_createtable(l, 0, 20);
-        // scripts can't get or change it
-        ffi::lua_pushboolean(l, 0);
-        ffi::lua_setfield(l, -2, c"__metatable".as_ptr());
-        ffi::lua_pushstring(l, name.as_ptr());
-        ffi::lua_setfield(l, -2, c"__name".as_ptr());
-        ffi::lua_pushboolean(l, 1);
-        raw_set_p(l, -2, super::native::key(&KEYS[marker]));
-
-        // [.., mt, factory | nil]
-        let cached = key != CacheKey::Uncached
-            && raw_get_p(
-                l,
-                ffi::LUA_REGISTRYINDEX,
-                super::native::key(&KEYS[INDEX_FACTORY]),
-            ) == ffi::LUA_TFUNCTION;
-        if cached {
-            // [.., mt, factory, cache, cache] -> closure of `index` over a copy -> [.., mt, factory, cache, slow]
-            ffi::lua_createtable(l, 0, 8);
-            ffi::lua_pushvalue(l, -1);
-            ffi::lua_pushcclosure(l, index, 1);
-            // factory(cache, slow) -> [.., mt, __index]
-            ffi::lua_call(l, 2, 1);
-        } else {
-            if key != CacheKey::Uncached {
-                // [.., mt, nil] -> [.., mt]
-                ffi::lua_pop(l, 1);
-            }
-            ffi::lua_pushcfunction(l, index);
-        }
-        ffi::lua_setfield(l, -2, c"__index".as_ptr());
-
-        if matches!(key, CacheKey::Type(_)) {
-            return;
-        }
-        #[cfg(not(feature = "luau"))]
-        {
-            ffi::lua_pushcfunction(l, reference_gc);
-            ffi::lua_setfield(l, -2, c"__gc".as_ptr());
-        }
-        ffi::lua_pushcfunction(l, reference_newindex);
-        ffi::lua_setfield(l, -2, c"__newindex".as_ptr());
-        ffi::lua_pushcfunction(l, reference_tostring);
-        ffi::lua_setfield(l, -2, c"__tostring".as_ptr());
-        #[cfg(any(
-            feature = "lua54",
-            feature = "lua53",
-            feature = "lua52",
-            feature = "luajit52",
-        ))]
-        {
-            ffi::lua_pushcfunction(l, reference_pairs);
-            ffi::lua_setfield(l, -2, c"__pairs".as_ptr());
-        }
-        // operators call the operator's function with the operands as they are on the stack, see
-        // `super::native::reference_operator`. Lua calls them with the operands in their original order, so for `2 * v`
-        // the value is on the right; `#v` goes through `len` which types can override
-        for (metamethod, operator) in [
-            (c"__add", ScriptOperatorNames::Addition),
-            (c"__sub", ScriptOperatorNames::Subtraction),
-            (c"__mul", ScriptOperatorNames::Multiplication),
-            (c"__div", ScriptOperatorNames::Division),
-            (c"__mod", ScriptOperatorNames::Remainder),
-            (c"__pow", ScriptOperatorNames::Exponentiation),
-            (c"__unm", ScriptOperatorNames::Negation),
-            (c"__len", ScriptOperatorNames::Length),
-        ] {
-            ffi::lua_pushcfunction(l, reference_operator_function(operator));
-            ffi::lua_setfield(l, -2, metamethod.as_ptr());
-        }
-        // one function per comparison and state: Lua 5.1, LuaJIT and Luau only compare operands sharing it, and references
-        // of different types have different metatables
-        for (metamethod, comparison) in [(c"__eq", EQ), (c"__lt", LT), (c"__le", LE)] {
-            push_comparison(l, comparison);
-            ffi::lua_setfield(l, -2, metamethod.as_ptr());
-        }
     }
 }
 
@@ -502,32 +523,35 @@ unsafe fn name_at<'a>(l: *mut ffi::lua_State, idx: c_int) -> Option<&'a str> {
     }
 }
 
-/// The result of an `__index` call. A function found by type (`cache_as` is its name) is cached in upvalue 1 of the
-/// running `__index`, when that's a cache.
+/// The result of an `__index` call: a function found by type (`cacheable`) comes with `true`, so a cached `__index` keeps
+/// it (see `METATABLE_BUILDER`), anything else alone.
 unsafe fn member_ready(
     l: *mut ffi::lua_State,
     member: ScriptValue,
-    cache_as: Option<&str>,
+    cacheable: bool,
 ) -> Result<Ready, InteropError> {
-    let (ScriptValue::Function(function), Some(name)) = (&member, cache_as) else {
-        let mut ret = LuaReturn::new();
-        ret.script_value(member)?;
+    match member {
         // Safety: `l` is the state of the call
-        return unsafe { ret.prepare(l) };
-    };
-    // Safety: `l` is the state of the call, upvalue 1 is the cache if it's a table
-    unsafe {
-        let cached = ffi::lua_type(l, ffi::lua_upvalueindex(1)) == ffi::LUA_TTABLE;
-        with_raw(l, |lua, raw| {
-            let lua_function = registered_function_into_lua(lua, function.clone())?;
-            if cached {
-                at_index::<mlua::Table>(raw, l, ffi::lua_upvalueindex(1))?
-                    .raw_set(name, lua_function.clone())?;
-            }
-            Ok::<_, mlua::Error>(Ready::Value(lua_function))
-        })
+        ScriptValue::Function(function) if cacheable => unsafe {
+            with_raw(l, |lua, _| {
+                let lua_function = native_function(lua, function)?;
+                let member_and_cacheable: MultiValue = [
+                    mlua::Value::Function(lua_function),
+                    mlua::Value::Boolean(true),
+                ]
+                .into_iter()
+                .collect();
+                Ok::<_, mlua::Error>(Ready::Values(member_and_cacheable))
+            })
+        }
+        .map_err(IntoInteropError::to_bms_error),
+        member => {
+            let mut ret = LuaReturn::new();
+            ret.script_value(member)?;
+            // Safety: `l` is the state of the call
+            unsafe { ret.prepare(l) }
+        }
     }
-    .map_err(IntoInteropError::to_bms_error)
 }
 
 /// `__index` behind the cache of references, `v.name` / `v[key]`: the member, through [`dispatch`]. Called with
@@ -550,11 +574,13 @@ unsafe extern "C-unwind" fn reference_index(l: *mut ffi::lua_State) -> c_int {
                     dispatch::index(world, reference.clone(), key, LUA_CALLER_CONTEXT)?
                 }
             };
-            let cache_as = match member {
-                dispatch::Member::Method(_) | dispatch::Member::Function(_) => name,
-                dispatch::Member::Static(_) => None,
-            };
-            member_ready(l, member.into(), cache_as)
+            // functions found by type, under a name: keys of other types are never cached
+            let cacheable = name.is_some()
+                && matches!(
+                    member,
+                    dispatch::Member::Method(_) | dispatch::Member::Function(_)
+                );
+            member_ready(l, member.into(), cacheable)
         })
     }
 }
@@ -570,7 +596,7 @@ unsafe extern "C-unwind" fn type_index(l: *mut ffi::lua_State) -> c_int {
             let key = script_value_at(l, 2)?;
             let member = dispatch::static_index(world, type_id, key, LUA_CALLER_CONTEXT)?;
             // static members which are functions are registered for the type
-            member_ready(l, member, name_at(l, 2))
+            member_ready(l, member, name_at(l, 2).is_some())
         })
     }
 }
@@ -644,7 +670,7 @@ mod test {
 
     use bevy_ecs::{reflect::AppTypeRegistry, world::World};
     use bevy_mod_scripting_bindings::{
-        CurrentScriptAttachment, R, ScriptTypeRegistration, WorldExtensions,
+        CurrentScriptAttachment, EnumVariantRef, R, ScriptTypeRegistration, WorldExtensions,
         function::namespace::NamespaceBuilder,
     };
     use bevy_mod_scripting_world::WorldAccessGuard;
@@ -787,10 +813,10 @@ mod test {
         });
     }
 
-    /// Type registrations (`P` from `import_namespace`) share their type, their statics are cached per type they stand for.
-    /// The members of enum variants depend on the variant, they aren't cached.
+    /// Type registrations (`P` from `import_namespace`) and enum variants share their type, their functions are cached per
+    /// type they stand for.
     #[test]
-    fn statics_are_cached_per_represented_type_and_variant_refs_are_not_cached() {
+    fn functions_are_cached_per_represented_type() {
         let mut world = World::default();
         register(&mut world, 1.0);
         let registrations = (
@@ -824,8 +850,8 @@ mod test {
                 "a metatable per represented type"
             );
             assert!(
-                same_metatable(&lua, "vp", "vq"),
-                "variants share the uncached metatable"
+                !same_metatable(&lua, "vp", "vq"),
+                "a metatable per variant's enum"
             );
         });
     }

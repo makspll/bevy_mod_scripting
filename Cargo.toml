@@ -153,7 +153,7 @@ bevy_system_reflection = { path = "crates/bevy_system_reflection", version = "0.
 ladfile = { path = "crates/ladfile", version = "0.24.0" }
 ladfile_builder = { path = "crates/ladfile_builder", version = "0.24.0" }
 bevy_mod_scripting_lua = { path = "crates/languages/bevy_mod_scripting_lua", version = "0.24.0", default-features = false }
-bevy_mod_scripting_lua_runtime = { path = "crates/languages/bevy_mod_scripting_lua_runtime", version = "0.24.0", default-features = false }
+bevy_mod_scripting_lua_core = { path = "crates/languages/bevy_mod_scripting_lua_core", version = "0.24.0", default-features = false }
 bevy_mod_scripting_rune = { path = "crates/languages/bevy_mod_scripting_rune", version = "0.24.0", default-features = false }
 bevy_mod_scripting_asset = { path = "crates/bevy_mod_scripting_asset", version = "0.24.0", default-features = false }
 bevy_mod_scripting_bindings = { path = "crates/bevy_mod_scripting_bindings", version = "0.24.0", default-features = false }
@@ -299,7 +299,7 @@ serde_json = { workspace = true, features = ["std"] }
 members = [
     "crates/bevy_mod_scripting_core",
     "crates/languages/bevy_mod_scripting_lua",
-    "crates/languages/bevy_mod_scripting_lua_runtime",
+    "crates/languages/bevy_mod_scripting_lua_core",
     "crates/languages/bevy_mod_scripting_rune",
     "crates/bevy_mod_scripting_functions",
     "crates/testing_crates/test_utils",

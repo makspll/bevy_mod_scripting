@@ -27,8 +27,8 @@ pub enum Member {
     Method(DynamicScriptFunction),
     /// A function found by the value's type which isn't a method, i.e. `Vec3.new` on the type registration of `Vec3`.
     ///
-    /// Like [`Member::Method`], it's the same for every value of the type (and the type it stands for, see
-    /// [`crate::world_extensions::represented_type_id`]), but for [`crate::EnumVariantRef`]s: languages may cache both.
+    /// Like [`Member::Method`], it's the same for every value of the type and the type it stands for (see
+    /// [`crate::world_extensions::represented_type_id`]): languages may cache both by these two types.
     Function(DynamicScriptFunction),
     /// Anything else, i.e. a field, or a static value reached through a type registration.
     Static(ScriptValue),

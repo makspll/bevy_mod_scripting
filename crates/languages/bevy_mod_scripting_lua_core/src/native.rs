@@ -126,7 +126,7 @@ unsafe fn value_at(
 /// l:     [.., v, ..]  -> pushvalue -> [.., v, .., v]  -> xmove -> [.., v, ..]
 /// state: [..]                                         -> xmove -> [.., v]  -> converted, popped -> [..]
 /// ```
-pub(crate) unsafe fn at_index<T: FromLua>(
+unsafe fn at_index<T: FromLua>(
     raw: &RawLua,
     l: *mut ffi::lua_State,
     idx: c_int,
@@ -687,7 +687,7 @@ unsafe fn raise(l: *mut ffi::lua_State, mut error: InteropError) -> ! {
 }
 
 /// Raises `message` as a Lua error. `[-0, +1, e]`, never returns: `[..] -> [.., message]`, raised.
-unsafe fn raise_str(l: *mut ffi::lua_State, message: &'static std::ffi::CStr) -> ! {
+pub(crate) unsafe fn raise_str(l: *mut ffi::lua_State, message: &'static std::ffi::CStr) -> ! {
     unsafe {
         ffi::lua_pushstring(l, message.as_ptr());
         ffi::lua_error(l)
@@ -882,6 +882,7 @@ mod test {
         let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
         WorldAccessGuard::with_static_guard(&mut world, cache, |_| {
             let lua = Lua::new();
+            crate::install(&lua).unwrap();
             let function =
                 (|| -> bool { std::panic::panic_any("boom") }).into_dynamic_script_function();
             let function = native_function(&lua, function).unwrap();
@@ -916,6 +917,7 @@ mod test {
         let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
         WorldAccessGuard::with_static_guard(&mut world, cache, |_| {
             let lua = Lua::new();
+            crate::install(&lua).unwrap();
             let globals = [
                 (
                     "reference",

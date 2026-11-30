@@ -22,13 +22,13 @@ enable-features = ["lua54"]
 # script can make one native value pass for another: memory unsafe, only for trusted scripts
 unsafe_lua_modules = []
 
-lua51 = ["mlua/lua51", "bevy_mod_scripting_lua_runtime/lua51"]
-lua52 = ["mlua/lua52", "bevy_mod_scripting_lua_runtime/lua52"]
-lua53 = ["mlua/lua53", "bevy_mod_scripting_lua_runtime/lua53"]
-lua54 = ["mlua/lua54", "bevy_mod_scripting_lua_runtime/lua54"]
-luajit = ["mlua/luajit", "bevy_mod_scripting_lua_runtime/luajit"]
-luajit52 = ["mlua/luajit52", "bevy_mod_scripting_lua_runtime/luajit52"]
-luau = ["mlua/luau", "bevy_mod_scripting_lua_runtime/luau"]
+lua51 = ["mlua/lua51", "bevy_mod_scripting_lua_core/lua51"]
+lua52 = ["mlua/lua52", "bevy_mod_scripting_lua_core/lua52"]
+lua53 = ["mlua/lua53", "bevy_mod_scripting_lua_core/lua53"]
+lua54 = ["mlua/lua54", "bevy_mod_scripting_lua_core/lua54"]
+luajit = ["mlua/luajit", "bevy_mod_scripting_lua_core/luajit"]
+luajit52 = ["mlua/luajit52", "bevy_mod_scripting_lua_core/luajit52"]
+luau = ["mlua/luau", "bevy_mod_scripting_lua_core/luau"]
 mlua_serialize = ["mlua/serialize"]
 mlua_macros = ["mlua/macros"]
 mlua_async = ["mlua/async"]
@@ -50,7 +50,7 @@ bevy_mod_scripting_bindings_domain = { workspace = true }
 bevy_mod_scripting_asset = { workspace = true }
 bevy_mod_scripting_script = { workspace = true }
 bevy_mod_scripting_world = { workspace = true }
-bevy_mod_scripting_lua_runtime = { workspace = true }
+bevy_mod_scripting_lua_core = { workspace = true }
 mlua ={ workspace = true, features = ["vendored", "send", "macros"] }
 profiling = { workspace = true }
 

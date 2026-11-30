@@ -507,33 +507,6 @@ pub(crate) fn add_call_location(
     }
 }
 
-/// The Lua functions created for registered functions, so `v:method()` doesn't create one on every access.
-///
-/// Keeps the function alive with its Lua function, so its [`DynamicScriptFunction::identity`] can't be reused.
-#[derive(Default)]
-pub(crate) struct LuaFunctionCache(HashMap<usize, (DynamicScriptFunction, mlua::Function)>);
-
-/// Converts a registered function to a Lua function, reusing the one created the last time.
-///
-/// Only for functions which live in the registry, others would fill the cache.
-pub(crate) fn registered_function_into_lua(
-    lua: &mlua::Lua,
-    function: DynamicScriptFunction,
-) -> mlua::Result<Value> {
-    let key = function.identity();
-    if let Some(cache) = lua.app_data_ref::<LuaFunctionCache>()
-        && let Some((_, lua_function)) = cache.0.get(&key)
-    {
-        return Ok(Value::Function(lua_function.clone()));
-    }
-    // functions read their arguments off the stack, see `super::native`
-    let lua_function = super::native::native_function(lua, function.clone())?;
-    // the cache is created with the context, inserting app data here could panic if any is borrowed
-    if let Some(mut cache) = lua.app_data_mut::<LuaFunctionCache>() {
-        cache.0.insert(key, (function, lua_function.clone()));
-    }
-    Ok(Value::Function(lua_function))
-}
 #[profiling::all_functions]
 impl IntoLua for LuaScriptValue {
     fn into_lua(self, lua: &mlua::Lua) -> mlua::Result<mlua::Value> {
