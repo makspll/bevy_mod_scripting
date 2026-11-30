@@ -39,7 +39,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-a20b0724.js";
+            window.path_to_searchindex_js = "searchindex-82eeba3e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-055e214a.js"></script>
@@ -4987,6 +4987,31 @@ This component will NOT be retrieved.</p>
 <li><code>query</code>: The query to add the component to</li>
 </ul>
 <p><strong>Returns</strong>: The query with the component added</p>
+<h2 id="operators-1"><a class="header" href="#operators-1">Operators</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Name</th><th>Summary</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="#iter"><code>iter</code></a></td><td>Builds the query and iterates its results without making a list or a table for them: each call of the returned function…</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="iter" class="lad-function"><a class="header" href="#iter"><code>iter</code></a></h3>
+<div class="lad-signature">
+<p><strong>iter</strong>(query: <a href="#scriptquerybuilder">ScriptQueryBuilder</a>) -&gt; fn() -&gt; Optional&lt;(<a href="#entity">Entity</a>, …Optional&lt;<a href="#reflectreference">ReflectReference</a>&gt;)&gt;</p>
+</div>
+
+<p>Builds the query and iterates its results without making a list or a table for them: each call of the returned
+function returns the entity and the components of the next result, in the order they were added to the query
+(absent optional components are nil), and nothing once there are none.</p>
+<p>In Lua: <code>for entity, a, b in world.query():component(A):component(B):iter() do ... end</code>.</p>
+<p><strong>Arguments</strong></p>
+<ul>
+<li><code>query</code>: The query to build.</li>
+</ul>
+<p><strong>Returns</strong>: The function returning the next result.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="scriptqueryresult"><a class="header" href="#scriptqueryresult"><code>ScriptQueryResult</code></a></h1>
 <div class="lad-page"></div>
@@ -6215,18 +6240,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>A copy of these render layers without the given layer.</p>
-<h2 id="operators-1"><a class="header" href="#operators-1">Operators</a></h2>
+<h2 id="operators-2"><a class="header" href="#operators-2">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#iter"><code>iter</code></a></td><td>The numbers of all layers in these render layers.</td></tr>
+<tr><td><a href="#iter-1"><code>iter</code></a></td><td>The numbers of all layers in these render layers.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="iter" class="lad-function"><a class="header" href="#iter"><code>iter</code></a></h3>
+<h3 id="iter-1" class="lad-function"><a class="header" href="#iter-1"><code>iter</code></a></h3>
 <div class="lad-signature">
 <p><strong>iter</strong>(self: <a href="#renderlayers">RenderLayers</a>) -&gt; Vec&lt;<a href="#usize">usize</a>&gt;</p>
 </div>
@@ -7092,7 +7117,7 @@ assert!(red.to_srgba().red == 1.0);
 </div>
 
 <p>A copy of the color with its alpha set to <code>alpha</code>.</p>
-<h2 id="operators-2"><a class="header" href="#operators-2">Operators</a></h2>
+<h2 id="operators-3"><a class="header" href="#operators-3">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -7552,7 +7577,7 @@ assert!(c.red == 1.0);
 </div>
 
 <p>The color as a <a href="#color-1"><code>Color</code></a>.</p>
-<h2 id="operators-3"><a class="header" href="#operators-3">Operators</a></h2>
+<h2 id="operators-4"><a class="header" href="#operators-4">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -7926,7 +7951,7 @@ assert!(c.alpha == 0.5);
 </div>
 
 <p>A copy of the color with its alpha set to <code>alpha</code>.</p>
-<h2 id="operators-4"><a class="header" href="#operators-4">Operators</a></h2>
+<h2 id="operators-5"><a class="header" href="#operators-5">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -8542,7 +8567,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 
 <p>The entity as a single number, which can be turned back into the entity with <code>from_bits</code>.</p>
 <p>Only meaningful while the app is running, don’t save it.</p>
-<h2 id="operators-5"><a class="header" href="#operators-5">Operators</a></h2>
+<h2 id="operators-6"><a class="header" href="#operators-6">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -8712,7 +8737,7 @@ assert!(name.as_str() == "player");
 </div>
 
 <p>Changes the name.</p>
-<h2 id="operators-6"><a class="header" href="#operators-6">Operators</a></h2>
+<h2 id="operators-7"><a class="header" href="#operators-7">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -12231,7 +12256,7 @@ required to be the same.</p>
 </div>
 
 <p>Spherically interpolates between this direction and <code>other</code> by <code>t</code>, from 0 to 1.</p>
-<h2 id="operators-7"><a class="header" href="#operators-7">Operators</a></h2>
+<h2 id="operators-8"><a class="header" href="#operators-8">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -12361,7 +12386,7 @@ required to be the same.</p>
 </div>
 
 <p>Spherically interpolates between this direction and <code>other</code> by <code>t</code>, from 0 to 1.</p>
-<h2 id="operators-8"><a class="header" href="#operators-8">Operators</a></h2>
+<h2 id="operators-9"><a class="header" href="#operators-9">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -13216,7 +13241,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>The components as a list.</p>
-<h2 id="operators-9"><a class="header" href="#operators-9">Operators</a></h2>
+<h2 id="operators-10"><a class="header" href="#operators-10">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -13431,7 +13456,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>The components as a list.</p>
-<h2 id="operators-10"><a class="header" href="#operators-10">Operators</a></h2>
+<h2 id="operators-11"><a class="header" href="#operators-11">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -13764,7 +13789,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>The matrix with rows and columns swapped.</p>
-<h2 id="operators-11"><a class="header" href="#operators-11">Operators</a></h2>
+<h2 id="operators-12"><a class="header" href="#operators-12">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -14007,7 +14032,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>The matrix with rows and columns swapped.</p>
-<h2 id="operators-12"><a class="header" href="#operators-12">Operators</a></h2>
+<h2 id="operators-13"><a class="header" href="#operators-13">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -14292,7 +14317,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>The vector part of the quaternion, i.e. the x, y and z components.</p>
-<h2 id="operators-13"><a class="header" href="#operators-13">Operators</a></h2>
+<h2 id="operators-14"><a class="header" href="#operators-14">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -14580,7 +14605,7 @@ the minimum and maximum corners.</p>
 </div>
 
 <p>The width of the rectangle.</p>
-<h2 id="operators-14"><a class="header" href="#operators-14">Operators</a></h2>
+<h2 id="operators-15"><a class="header" href="#operators-15">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -14803,7 +14828,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>Spherically interpolates between this rotation and <code>other</code> by <code>t</code>, from 0 to 1.</p>
-<h2 id="operators-15"><a class="header" href="#operators-15">Operators</a></h2>
+<h2 id="operators-16"><a class="header" href="#operators-16">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -15123,7 +15148,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>The components as a list.</p>
-<h2 id="operators-16"><a class="header" href="#operators-16">Operators</a></h2>
+<h2 id="operators-17"><a class="header" href="#operators-17">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -15324,7 +15349,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>The components as a list.</p>
-<h2 id="operators-17"><a class="header" href="#operators-17">Operators</a></h2>
+<h2 id="operators-18"><a class="header" href="#operators-18">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -15735,7 +15760,7 @@ assert!(v.length() == 5.0);
 </div>
 
 <p>The vector scaled to a length of <code>1</code>, or nil if that’s not possible.</p>
-<h2 id="operators-18"><a class="header" href="#operators-18">Operators</a></h2>
+<h2 id="operators-19"><a class="header" href="#operators-19">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -16154,7 +16179,7 @@ assert!(v + v == Vec3.new(2.0, 4.0, 6.0));
 </div>
 
 <p>The vector scaled to a length of <code>1</code>, or nil if that’s not possible.</p>
-<h2 id="operators-19"><a class="header" href="#operators-19">Operators</a></h2>
+<h2 id="operators-20"><a class="header" href="#operators-20">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -16540,7 +16565,7 @@ assert!(v + v == Vec3.new(2.0, 4.0, 6.0));
 </div>
 
 <p>The vector scaled to a length of <code>1</code>, or nil if that’s not possible.</p>
-<h2 id="operators-20"><a class="header" href="#operators-20">Operators</a></h2>
+<h2 id="operators-21"><a class="header" href="#operators-21">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -19226,7 +19251,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
-<h2 id="operators-21"><a class="header" href="#operators-21">Operators</a></h2>
+<h2 id="operators-22"><a class="header" href="#operators-22">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -20900,7 +20925,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>Whether the duration is zero.</p>
-<h2 id="operators-22"><a class="header" href="#operators-22">Operators</a></h2>
+<h2 id="operators-23"><a class="header" href="#operators-23">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -22077,7 +22102,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>The local up direction, <code>+y</code>.</p>
-<h2 id="operators-23"><a class="header" href="#operators-23">Operators</a></h2>
+<h2 id="operators-24"><a class="header" href="#operators-24">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -22444,7 +22469,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>A copy of this transform with a new position.</p>
-<h2 id="operators-24"><a class="header" href="#operators-24">Operators</a></h2>
+<h2 id="operators-25"><a class="header" href="#operators-25">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -27306,13 +27331,6 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A callable dynamic function</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<div style="break-before: page; page-break-before: always;"></div>
-<h1 id="dynamicfunctionmut"><a class="header" href="#dynamicfunctionmut"><code>DynamicFunctionMut</code></a></h1>
-<div class="lad-page"></div>
-
-<p>A stateful and callable dynamic function</p>
-<p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
-
 <h2 id="functions-267"><a class="header" href="#functions-267">Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -27325,6 +27343,37 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </table>
 </div>
 <h3 id="new-266" class="lad-function"><a class="header" href="#new-266"><code>new</code></a></h3>
+<div class="lad-signature">
+<p><strong>new</strong>(payload: Fields&lt;<a href="#dynamicfunction">DynamicFunction</a>&gt;) -&gt; <a href="#dynamicfunction">DynamicFunction</a></p>
+</div>
+
+<p>Constructs a new instance of the type from a table of its fields.
+Missing fields are filled in from the type’s default, then from the defaults of the fields’ types.
+For enums use the <code>variant</code> key, or construct from a variant directly.</p>
+<p><strong>Arguments</strong></p>
+<ul>
+<li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
+</ul>
+<p><strong>Returns</strong>: The constructed value.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="dynamicfunctionmut"><a class="header" href="#dynamicfunctionmut"><code>DynamicFunctionMut</code></a></h1>
+<div class="lad-page"></div>
+
+<p>A stateful and callable dynamic function</p>
+<p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
+
+<h2 id="functions-268"><a class="header" href="#functions-268">Functions</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Name</th><th>Summary</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="#new-267"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="new-267" class="lad-function"><a class="header" href="#new-267"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#dynamicfunctionmut">DynamicFunctionMut</a>&gt;) -&gt; <a href="#dynamicfunctionmut">DynamicFunctionMut</a></p>
 </div>
@@ -27343,18 +27392,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-268"><a class="header" href="#functions-268">Functions</a></h2>
+<h2 id="functions-269"><a class="header" href="#functions-269">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-267"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-268"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-267" class="lad-function"><a class="header" href="#new-267"><code>new</code></a></h3>
+<h3 id="new-268" class="lad-function"><a class="header" href="#new-268"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#f32">f32</a>&gt;) -&gt; <a href="#f32">f32</a></p>
 </div>
@@ -27374,18 +27423,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A 64-bit floating point number</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-269"><a class="header" href="#functions-269">Functions</a></h2>
+<h2 id="functions-270"><a class="header" href="#functions-270">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-268"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-269"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-268" class="lad-function"><a class="header" href="#new-268"><code>new</code></a></h3>
+<h3 id="new-269" class="lad-function"><a class="header" href="#new-269"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#f64">f64</a>&gt;) -&gt; <a href="#f64">f64</a></p>
 </div>
@@ -27405,18 +27454,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>Function call context, if accepted by a function, means the function can access the world in arbitrary ways.</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-270"><a class="header" href="#functions-270">Functions</a></h2>
+<h2 id="functions-271"><a class="header" href="#functions-271">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-269"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-270"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-269" class="lad-function"><a class="header" href="#new-269"><code>new</code></a></h3>
+<h3 id="new-270" class="lad-function"><a class="header" href="#new-270"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#functioncallcontext">FunctionCallContext</a>&gt;) -&gt; <a href="#functioncallcontext">FunctionCallContext</a></p>
 </div>
@@ -27436,18 +27485,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A signed 128-bit integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-271"><a class="header" href="#functions-271">Functions</a></h2>
+<h2 id="functions-272"><a class="header" href="#functions-272">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-270"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-271"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-270" class="lad-function"><a class="header" href="#new-270"><code>new</code></a></h3>
+<h3 id="new-271" class="lad-function"><a class="header" href="#new-271"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#i128">i128</a>&gt;) -&gt; <a href="#i128">i128</a></p>
 </div>
@@ -27467,18 +27516,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A signed 16-bit integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-272"><a class="header" href="#functions-272">Functions</a></h2>
+<h2 id="functions-273"><a class="header" href="#functions-273">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-271"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-272"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-271" class="lad-function"><a class="header" href="#new-271"><code>new</code></a></h3>
+<h3 id="new-272" class="lad-function"><a class="header" href="#new-272"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#i16">i16</a>&gt;) -&gt; <a href="#i16">i16</a></p>
 </div>
@@ -27498,18 +27547,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A signed 32-bit integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-273"><a class="header" href="#functions-273">Functions</a></h2>
+<h2 id="functions-274"><a class="header" href="#functions-274">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-272"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-273"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-272" class="lad-function"><a class="header" href="#new-272"><code>new</code></a></h3>
+<h3 id="new-273" class="lad-function"><a class="header" href="#new-273"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#i32">i32</a>&gt;) -&gt; <a href="#i32">i32</a></p>
 </div>
@@ -27529,18 +27578,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A signed 64-bit integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-274"><a class="header" href="#functions-274">Functions</a></h2>
+<h2 id="functions-275"><a class="header" href="#functions-275">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-273"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-274"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-273" class="lad-function"><a class="header" href="#new-273"><code>new</code></a></h3>
+<h3 id="new-274" class="lad-function"><a class="header" href="#new-274"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#i64">i64</a>&gt;) -&gt; <a href="#i64">i64</a></p>
 </div>
@@ -27560,18 +27609,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A signed 8-bit integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-275"><a class="header" href="#functions-275">Functions</a></h2>
+<h2 id="functions-276"><a class="header" href="#functions-276">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-274"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-275"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-274" class="lad-function"><a class="header" href="#new-274"><code>new</code></a></h3>
+<h3 id="new-275" class="lad-function"><a class="header" href="#new-275"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#i8">i8</a>&gt;) -&gt; <a href="#i8">i8</a></p>
 </div>
@@ -27591,18 +27640,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A signed pointer-sized integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-276"><a class="header" href="#functions-276">Functions</a></h2>
+<h2 id="functions-277"><a class="header" href="#functions-277">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-275"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-276"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-275" class="lad-function"><a class="header" href="#new-275"><code>new</code></a></h3>
+<h3 id="new-276" class="lad-function"><a class="header" href="#new-276"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#isize">isize</a>&gt;) -&gt; <a href="#isize">isize</a></p>
 </div>
@@ -27636,7 +27685,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A reference to a reflectable type</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-277"><a class="header" href="#functions-278">Functions</a></h2>
+<h2 id="functions-278"><a class="header" href="#functions-279">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -27645,10 +27694,10 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tbody>
 <tr><td><a href="#clear-1"><code>clear</code></a></td><td>Clears the container, if the reference is an appropriate container type.</td></tr>
 <tr><td><a href="#clone"><code>clone</code></a></td><td>Creates an independent copy of the value, so that changing one doesn’t change the other.</td></tr>
-<tr><td><a href="#functions-278"><code>functions</code></a></td><td>Lists the functions available on the reference.</td></tr>
+<tr><td><a href="#functions-279"><code>functions</code></a></td><td>Lists the functions available on the reference.</td></tr>
 <tr><td><a href="#insert"><code>insert</code></a></td><td>Inserts the value into the reference at the specified index, if the reference is an appropriate container type.</td></tr>
 <tr><td><a href="#map_get"><code>map_get</code></a></td><td>Gets and clones the value under the specified key if the underlying type is a map type.</td></tr>
-<tr><td><a href="#new-276"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-277"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 <tr><td><a href="#pop"><code>pop</code></a></td><td>Pops the value from the reference, if the reference is an appropriate container type.</td></tr>
 <tr><td><a href="#push"><code>push</code></a></td><td>Pushes the value into the reference, if the reference is an appropriate container type.</td></tr>
 <tr><td><a href="#remove-1"><code>remove</code></a></td><td>Removes the value at the specified key from the reference, if the reference is an appropriate container type.</td></tr>
@@ -27679,7 +27728,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>reference</code>: The value to copy.</li>
 </ul>
 <p><strong>Returns</strong>: The copy.</p>
-<h3 id="functions-278" class="lad-function"><a class="header" href="#functions-278"><code>functions</code></a></h3>
+<h3 id="functions-279" class="lad-function"><a class="header" href="#functions-279"><code>functions</code></a></h3>
 <div class="lad-signature">
 <p><strong>functions</strong>(reference: <a href="#reflectreference">ReflectReference</a>) -&gt; Vec&lt;<a href="#functioninfo">FunctionInfo</a>&gt;</p>
 </div>
@@ -27715,7 +27764,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>key</code>: The key to index with.</li>
 </ul>
 <p><strong>Returns</strong>: The value at the key, if the reference is a map.</p>
-<h3 id="new-276" class="lad-function"><a class="header" href="#new-276"><code>new</code></a></h3>
+<h3 id="new-277" class="lad-function"><a class="header" href="#new-277"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#reflectreference">ReflectReference</a>&gt;) -&gt; <a href="#reflectreference">ReflectReference</a></p>
 </div>
@@ -27786,7 +27835,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>reference</code>: The reference to get the variant name of.</li>
 </ul>
 <p><strong>Returns</strong>: The name of the variant, if the reference is an enum.</p>
-<h2 id="operators-25"><a class="header" href="#operators-25">Operators</a></h2>
+<h2 id="operators-26"><a class="header" href="#operators-26">Operators</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -27796,7 +27845,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><td><a href="#debug"><code>debug</code></a></td><td>Displays a debug representation of this reference.</td></tr>
 <tr><td><a href="#display-1"><code>display</code></a></td><td>Displays this reference and its contents if possible.</td></tr>
 <tr><td><a href="#eq-23"><code>eq</code></a></td><td>Whether two values are equal, compared through reflection.</td></tr>
-<tr><td><a href="#iter-1"><code>iter</code></a></td><td>Iterates over the reference, if the reference is an appropriate container type.</td></tr>
+<tr><td><a href="#iter-2"><code>iter</code></a></td><td>Iterates over the reference, if the reference is an appropriate container type.</td></tr>
 <tr><td><a href="#len-1"><code>len</code></a></td><td>Retrieves the length of the reference, if the reference is an appropriate container type.</td></tr>
 </tbody>
 </table>
@@ -27840,7 +27889,7 @@ An enum value is equal to an enum variant, i.e. <code>MyEnum.Variant</code>, if 
 <li><code>other</code>: The value to compare with.</li>
 </ul>
 <p><strong>Returns</strong>: Whether the values are equal.</p>
-<h3 id="iter-1" class="lad-function"><a class="header" href="#iter-1"><code>iter</code></a></h3>
+<h3 id="iter-2" class="lad-function"><a class="header" href="#iter-2"><code>iter</code></a></h3>
 <div class="lad-signature">
 <p><strong>iter</strong>(reference: <a href="#reflectreference">ReflectReference</a>) -&gt; <a href="#dynamicfunctionmut">DynamicFunctionMut</a></p>
 </div>
@@ -27871,18 +27920,18 @@ An enum value is equal to an enum variant, i.e. <code>MyEnum.Variant</code>, if 
 <p>A value representing the union of all representable values</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-279"><a class="header" href="#functions-279">Functions</a></h2>
+<h2 id="functions-280"><a class="header" href="#functions-280">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-277"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-278"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-277" class="lad-function"><a class="header" href="#new-277"><code>new</code></a></h3>
+<h3 id="new-278" class="lad-function"><a class="header" href="#new-278"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#scriptvalue">ScriptValue</a>&gt;) -&gt; <a href="#scriptvalue">ScriptValue</a></p>
 </div>
@@ -27902,7 +27951,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A type itself, used to reach its static members, i.e. <code>Vec3</code> in <code>Vec3.new{}</code>. Functions on it are shared by all types</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-280"><a class="header" href="#functions-280">Functions</a></h2>
+<h2 id="functions-281"><a class="header" href="#functions-281">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -27912,7 +27961,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><td><a href="#add_asset-8"><code>add_asset</code></a></td><td>Adds a value of this type as a new asset, returning a strong handle to it.</td></tr>
 <tr><td><a href="#get_asset-8"><code>get_asset</code></a></td><td>The asset a handle points to, or nil if it isn’t loaded or added yet.</td></tr>
 <tr><td><a href="#load-8"><code>load</code></a></td><td>Starts loading an asset of this type from a path, returning a handle to it right away.</td></tr>
-<tr><td><a href="#new-278"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-279"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
@@ -27959,7 +28008,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>path</code>: The asset path, relative to the assets folder.</li>
 </ul>
 <p><strong>Returns</strong>: A handle to the asset, which is loaded in the background.</p>
-<h3 id="new-278" class="lad-function"><a class="header" href="#new-278"><code>new</code></a></h3>
+<h3 id="new-279" class="lad-function"><a class="header" href="#new-279"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(type: <a href="#statictyperef">StaticTypeRef</a>, payload: HashMap&lt;<a href="#string">String</a>, <a href="#scriptvalue">ScriptValue</a>&gt;) -&gt; <a href="#reflectreference">ReflectReference</a></p>
 </div>
@@ -27987,18 +28036,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>A heap allocated string</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-281"><a class="header" href="#functions-281">Functions</a></h2>
+<h2 id="functions-282"><a class="header" href="#functions-282">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-279"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-280"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-279" class="lad-function"><a class="header" href="#new-279"><code>new</code></a></h3>
+<h3 id="new-280" class="lad-function"><a class="header" href="#new-280"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#string">String</a>&gt;) -&gt; <a href="#string">String</a></p>
 </div>
@@ -28018,18 +28067,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>An unsigned 128-bit integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-282"><a class="header" href="#functions-282">Functions</a></h2>
+<h2 id="functions-283"><a class="header" href="#functions-283">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-280"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-281"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-280" class="lad-function"><a class="header" href="#new-280"><code>new</code></a></h3>
+<h3 id="new-281" class="lad-function"><a class="header" href="#new-281"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#u128">u128</a>&gt;) -&gt; <a href="#u128">u128</a></p>
 </div>
@@ -28049,18 +28098,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>An unsigned 16-bit integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-283"><a class="header" href="#functions-283">Functions</a></h2>
+<h2 id="functions-284"><a class="header" href="#functions-284">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-281"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-282"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-281" class="lad-function"><a class="header" href="#new-281"><code>new</code></a></h3>
+<h3 id="new-282" class="lad-function"><a class="header" href="#new-282"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#u16">u16</a>&gt;) -&gt; <a href="#u16">u16</a></p>
 </div>
@@ -28080,18 +28129,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>An unsigned 32-bit integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-284"><a class="header" href="#functions-284">Functions</a></h2>
+<h2 id="functions-285"><a class="header" href="#functions-285">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-282"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-283"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-282" class="lad-function"><a class="header" href="#new-282"><code>new</code></a></h3>
+<h3 id="new-283" class="lad-function"><a class="header" href="#new-283"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#u32">u32</a>&gt;) -&gt; <a href="#u32">u32</a></p>
 </div>
@@ -28111,18 +28160,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>An unsigned 64-bit integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-285"><a class="header" href="#functions-285">Functions</a></h2>
+<h2 id="functions-286"><a class="header" href="#functions-286">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-283"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-284"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-283" class="lad-function"><a class="header" href="#new-283"><code>new</code></a></h3>
+<h3 id="new-284" class="lad-function"><a class="header" href="#new-284"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#u64">u64</a>&gt;) -&gt; <a href="#u64">u64</a></p>
 </div>
@@ -28142,18 +28191,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>An unsigned 8-bit integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-286"><a class="header" href="#functions-286">Functions</a></h2>
+<h2 id="functions-287"><a class="header" href="#functions-287">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-284"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-285"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-284" class="lad-function"><a class="header" href="#new-284"><code>new</code></a></h3>
+<h3 id="new-285" class="lad-function"><a class="header" href="#new-285"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#u8">u8</a>&gt;) -&gt; <a href="#u8">u8</a></p>
 </div>
@@ -28173,18 +28222,18 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>An unsigned pointer-sized integer</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-287"><a class="header" href="#functions-287">Functions</a></h2>
+<h2 id="functions-288"><a class="header" href="#functions-288">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="#new-285"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#new-286"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="new-285" class="lad-function"><a class="header" href="#new-285"><code>new</code></a></h3>
+<h3 id="new-286" class="lad-function"><a class="header" href="#new-286"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="#usize">usize</a>&gt;) -&gt; <a href="#usize">usize</a></p>
 </div>
@@ -28204,7 +28253,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p>The ECS world containing all Components, Resources and Systems. Main point of interaction with a Bevy App.</p>
 <p class="lad-note">Opaque: scripts can't access its fields, only its functions.</p>
 
-<h2 id="functions-288"><a class="header" href="#functions-288">Functions</a></h2>
+<h2 id="functions-289"><a class="header" href="#functions-289">Functions</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -29691,7 +29740,7 @@ impl NamespaceMembers {
 + let reference = ReflectReference::new_allocated(value);
 </code></pre>
 <p><code>new_allocated_boxed</code> and <code>new_allocated_boxed_partial_reflect</code> (renamed from <code>new_allocated_boxed_parial_reflect</code>) change the same way.</p>
-<h3 id="functions-289"><a class="header" href="#functions-289">Functions</a></h3>
+<h3 id="functions-290"><a class="header" href="#functions-290">Functions</a></h3>
 <ul>
 <li>Registering a function name twice replaces it, there are no overloads (<code>overwrite*</code>, <code>iter_overloads</code>, <code>remove_all_overloads</code> are removed). Take a <code>Union</code> or <code>ScriptValue</code> for arguments of different types.</li>
 <li><code>ScriptFunctionRegistry</code> is keyed by <code>TypeId</code> instead of a namespace: <code>register(type_id, ..)</code>, <code>get_function(type_id, name)</code>, <code>iter_namespace</code> → <code>iter_type</code>.</li>
@@ -29966,7 +30015,7 @@ builder:run_if(c.any_with_component(game.Enemy))
 <li><code>LadFile::types</code> holds <code>LadType</code>s: <code>LadType::Reference(Box&lt;LadTypeDefinition&gt;)</code> for the types so far (serialized as before), and <code>LadType::Data(LadDataType)</code> for <code>ScriptData</code> types, whose <code>LadDataShape</code> is <code>fields</code> or a <code>union</code> of kinds. Use <code>get_reference_type</code> / <code>reference_types</code> where a <code>LadTypeDefinition</code> was expected.</li>
 <li>New <code>LadTypeKind::Function { params, returns }</code> and <code>LadTypeKind::Literal</code>: implementations of <code>ArgumentVisitor</code> add <code>visit_function</code> and <code>visit_literal</code>.</li>
 </ul>
-<h3 id="functions-290"><a class="header" href="#functions-290">Functions</a></h3>
+<h3 id="functions-291"><a class="header" href="#functions-291">Functions</a></h3>
 <ul>
 <li>Conversions moved from <code>function</code> to <code>conversions</code>: <code>function::{from, into, from_ref, into_ref}</code> are <code>conversions::{from, into, from_ref, into_ref}</code> (<code>FromScript</code>, <code>IntoScript</code>, <code>V</code>, <code>R</code>, <code>M</code>, <code>Union</code>, <code>FromScriptErased</code>, <code>IntoScriptErased</code>). The crate root re-exports are unchanged, i.e. <code>bevy_mod_scripting_bindings::V</code>.</li>
 <li><code>ValueOf&lt;M&gt;</code> is <code>ValueOf&lt;M, R = ReflectReference&gt;</code>: <code>ValueOf&lt;A&gt;</code> is unchanged, <code>new</code> and <code>into_inner</code> take and give the <code>R</code>.</li>

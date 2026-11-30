@@ -3747,6 +3747,7 @@
         "bevy_mod_scripting_bindings::query::ScriptQueryBuilder::optional_read",
         "bevy_mod_scripting_bindings::query::ScriptQueryBuilder::with",
         "bevy_mod_scripting_bindings::query::ScriptQueryBuilder::without",
+        "bevy_mod_scripting_bindings::query::ScriptQueryBuilder::iter",
         "bevy_mod_scripting_bindings::query::ScriptQueryBuilder::component_read",
         "bevy_mod_scripting_bindings::query::ScriptQueryBuilder::optional",
         "bevy_mod_scripting_bindings::query::ScriptQueryBuilder::added",
@@ -7512,6 +7513,23 @@
         "is_resource": false,
         "is_reflect": false,
         "mapped_to_primitive_kind": "char"
+      }
+    },
+    "DynamicFunction": {
+      "identifier": "DynamicFunction",
+      "path": "DynamicFunction",
+      "documentation": "A callable dynamic function",
+      "associated_functions": [
+        "DynamicFunction::new"
+      ],
+      "layout": null,
+      "generated": false,
+      "insignificance": 1000,
+      "metadata": {
+        "is_component": false,
+        "is_resource": false,
+        "is_reflect": false,
+        "mapped_to_primitive_kind": "dynamicFunction"
       }
     },
     "DynamicFunctionMut": {
@@ -15603,20 +15621,6 @@
         "registration": "bevy_mod_scripting_bindings::query::ScriptTypeRegistration"
       }
     },
-    "DynamicFunction": {
-      "identifier": "DynamicFunction",
-      "path": "DynamicFunction",
-      "documentation": "A callable dynamic function",
-      "layout": null,
-      "generated": false,
-      "insignificance": 1000,
-      "metadata": {
-        "is_component": false,
-        "is_resource": false,
-        "is_reflect": false,
-        "mapped_to_primitive_kind": "dynamicFunction"
-      }
-    },
     "OsString": {
       "identifier": "OsString",
       "path": "OsString",
@@ -17114,6 +17118,33 @@
         "kind": {
           "interopResult": {
             "val": "Char"
+          }
+        },
+        "documentation": "The constructed value.",
+        "name": "reference"
+      },
+      "documentation": "Constructs a new instance of the type from a table of its fields.\nMissing fields are filled in from the type's default, then from the defaults of the fields' types.\nFor enums use the `variant` key, or construct from a variant directly.\n",
+      "metadata": {}
+    },
+    "DynamicFunction::new": {
+      "namespace": "DynamicFunction",
+      "identifier": "new",
+      "overload_index": null,
+      "arguments": [
+        {
+          "kind": {
+            "fields": {
+              "type": "DynamicFunction"
+            }
+          },
+          "documentation": "The fields of the type, keyed by name or index, or a list of the fields in order.",
+          "name": "payload"
+        }
+      ],
+      "return_type": {
+        "kind": {
+          "interopResult": {
+            "val": "DynamicFunction"
           }
         },
         "documentation": "The constructed value.",
@@ -46654,6 +46685,51 @@
       "metadata": {},
       "receiver": true
     },
+    "bevy_mod_scripting_bindings::query::ScriptQueryBuilder::iter": {
+      "namespace": "bevy_mod_scripting_bindings::query::ScriptQueryBuilder",
+      "identifier": "iter",
+      "overload_index": null,
+      "arguments": [
+        {
+          "kind": {
+            "val": "bevy_mod_scripting_bindings::query::ScriptQueryBuilder"
+          },
+          "documentation": "The query to build.",
+          "name": "query"
+        }
+      ],
+      "return_type": {
+        "kind": {
+          "interopResult": {
+            "function": {
+              "returns": {
+                "option": {
+                  "tupleWithRest": {
+                    "head": [
+                      {
+                        "val": "bevy_ecs::entity::Entity"
+                      }
+                    ],
+                    "rest": {
+                      "option": {
+                        "primitive": "reflectReference"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "documentation": "The function returning the next result.",
+        "name": "next"
+      },
+      "documentation": "Builds the query and iterates its results without making a list or a table for them: each call of the returned\nfunction returns the entity and the components of the next result, in the order they were added to the query\n(absent optional components are nil), and nothing once there are none.\n\nIn Lua: `for entity, a, b in world.query():component(A):component(B):iter() do ... end`.\n",
+      "metadata": {
+        "operator": "iteration"
+      },
+      "receiver": true
+    },
     "bevy_mod_scripting_bindings::query::ScriptQueryBuilder::new": {
       "namespace": "bevy_mod_scripting_bindings::query::ScriptQueryBuilder",
       "identifier": "new",
@@ -68448,6 +68524,101 @@
       "documentation": "Constructs a new instance of the type from a table of its fields.\nMissing fields are filled in from the type's default, then from the defaults of the fields' types.\nFor enums use the `variant` key, or construct from a variant directly.\n",
       "metadata": {}
     },
+    "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>::None::new": {
+      "namespace": {
+        "type": "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>",
+        "variant": "None"
+      },
+      "identifier": "new",
+      "overload_index": null,
+      "arguments": [
+        {
+          "kind": {
+            "val": "bevy_mod_scripting_bindings::enum_variant::EnumVariantRef"
+          },
+          "name": "variant"
+        },
+        {
+          "kind": {
+            "fields": {
+              "type": "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>",
+              "variant": "None"
+            }
+          },
+          "name": "payload"
+        }
+      ],
+      "return_type": {
+        "kind": {
+          "interopResult": {
+            "val": "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>"
+          }
+        }
+      },
+      "metadata": {},
+      "receiver": true
+    },
+    "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>::Some::new": {
+      "namespace": {
+        "type": "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>",
+        "variant": "Some"
+      },
+      "identifier": "new",
+      "overload_index": null,
+      "arguments": [
+        {
+          "kind": {
+            "val": "bevy_mod_scripting_bindings::enum_variant::EnumVariantRef"
+          },
+          "name": "variant"
+        },
+        {
+          "kind": {
+            "fields": {
+              "type": "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>",
+              "variant": "Some"
+            }
+          },
+          "name": "payload"
+        }
+      ],
+      "return_type": {
+        "kind": {
+          "interopResult": {
+            "val": "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>"
+          }
+        }
+      },
+      "metadata": {},
+      "receiver": true
+    },
+    "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>::new": {
+      "namespace": "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>",
+      "identifier": "new",
+      "overload_index": null,
+      "arguments": [
+        {
+          "kind": {
+            "fields": {
+              "type": "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>"
+            }
+          },
+          "documentation": "The fields of the type, keyed by name or index, or a list of the fields in order.",
+          "name": "payload"
+        }
+      ],
+      "return_type": {
+        "kind": {
+          "interopResult": {
+            "val": "core::option::Option<bevy_mod_scripting_bindings::query::ScriptQueryResult>"
+          }
+        },
+        "documentation": "The constructed value.",
+        "name": "reference"
+      },
+      "documentation": "Constructs a new instance of the type from a table of its fields.\nMissing fields are filled in from the type's default, then from the defaults of the fields' types.\nFor enums use the `variant` key, or construct from a variant directly.\n",
+      "metadata": {}
+    },
     "core::option::Option<bevy_mod_scripting_bindings::reference::ReflectReference>::None::new": {
       "namespace": {
         "type": "core::option::Option<bevy_mod_scripting_bindings::reference::ReflectReference>",
@@ -72145,6 +72316,101 @@
         "kind": {
           "interopResult": {
             "val": "core::result::Result<bevy_mesh::mesh::Mesh, bevy_mod_scripting_bindings::error::InteropError>"
+          }
+        },
+        "documentation": "The constructed value.",
+        "name": "reference"
+      },
+      "documentation": "Constructs a new instance of the type from a table of its fields.\nMissing fields are filled in from the type's default, then from the defaults of the fields' types.\nFor enums use the `variant` key, or construct from a variant directly.\n",
+      "metadata": {}
+    },
+    "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>::Err::new": {
+      "namespace": {
+        "type": "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>",
+        "variant": "Err"
+      },
+      "identifier": "new",
+      "overload_index": null,
+      "arguments": [
+        {
+          "kind": {
+            "val": "bevy_mod_scripting_bindings::enum_variant::EnumVariantRef"
+          },
+          "name": "variant"
+        },
+        {
+          "kind": {
+            "fields": {
+              "type": "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>",
+              "variant": "Err"
+            }
+          },
+          "name": "payload"
+        }
+      ],
+      "return_type": {
+        "kind": {
+          "interopResult": {
+            "val": "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>"
+          }
+        }
+      },
+      "metadata": {},
+      "receiver": true
+    },
+    "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>::Ok::new": {
+      "namespace": {
+        "type": "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>",
+        "variant": "Ok"
+      },
+      "identifier": "new",
+      "overload_index": null,
+      "arguments": [
+        {
+          "kind": {
+            "val": "bevy_mod_scripting_bindings::enum_variant::EnumVariantRef"
+          },
+          "name": "variant"
+        },
+        {
+          "kind": {
+            "fields": {
+              "type": "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>",
+              "variant": "Ok"
+            }
+          },
+          "name": "payload"
+        }
+      ],
+      "return_type": {
+        "kind": {
+          "interopResult": {
+            "val": "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>"
+          }
+        }
+      },
+      "metadata": {},
+      "receiver": true
+    },
+    "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>::new": {
+      "namespace": "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>",
+      "identifier": "new",
+      "overload_index": null,
+      "arguments": [
+        {
+          "kind": {
+            "fields": {
+              "type": "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>"
+            }
+          },
+          "documentation": "The fields of the type, keyed by name or index, or a list of the fields in order.",
+          "name": "payload"
+        }
+      ],
+      "return_type": {
+        "kind": {
+          "interopResult": {
+            "val": "core::result::Result<bevy_mod_scripting_bindings::function::script_function::DynamicScriptFunction, bevy_mod_scripting_bindings::error::InteropError>"
           }
         },
         "documentation": "The constructed value.",
