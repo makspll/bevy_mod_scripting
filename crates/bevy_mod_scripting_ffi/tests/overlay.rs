@@ -5,8 +5,17 @@ mod foreign;
 
 use core::num::{NonZeroU8, NonZeroU32};
 
+use bevy_color::{Color, Hsla};
 use bevy_ecs::entity::Entity;
+use bevy_math::{Dir3, Isometry3d, Rect};
 use bevy_mod_scripting_ffi::{CDecl, CNameConflict, FfiField, cdef, unsafe_c_overlay};
+use bevy_shape::{BoundingSphere, Ray3d};
+use bevy_transform::components::{GlobalTransform, Transform};
+
+type ColorC = <Color as FfiField>::Overlay;
+type TransformC = <Transform as FfiField>::Overlay;
+type Ray3dC = <Ray3d as FfiField>::Overlay;
+type BoundingSphereC = <BoundingSphere as FfiField>::Overlay;
 
 unsafe_c_overlay! {
     #[probe(foreign::Vec3::new(1.1, 2.2, 3.3))]
@@ -352,7 +361,32 @@ fn overlays_mirror_real_values() {
         )));
         assert_eq!((g.A._0.a, g.A._0.b.get()), (7, 9));
         assert_eq!(view(&foreign::GapNiche::B).tag.value, GapNicheC::TAG_B);
+
+        // shipped bevy overlays
+        let c: ColorC = view(&Color::Hsla(Hsla::new(10.0, 0.5, 0.25, 1.0)));
+        assert_eq!(
+            (c.tag, c.Hsla._0.hue, c.Hsla._0.lightness),
+            (ColorC::TAG_Hsla, 10.0, 0.25)
+        );
     }
+
+    let t = Transform::from_xyz(1.0, 2.0, 3.0).with_scale(glam::Vec3::splat(4.0));
+    let c: TransformC = view(&t);
+    assert_eq!((c.translation.y, c.scale.z, c.rotation.w), (2.0, 4.0, 1.0));
+    assert_eq!(round_trip::<Transform>(c), t);
+    let g = GlobalTransform::from(t);
+    assert_eq!(view(&g)._0.translation.z, 3.0);
+    let r = Ray3d::new(glam::Vec3::X, Dir3::Y);
+    let c: Ray3dC = view(&r);
+    assert_eq!((c.origin.x, c.direction._0.y), (1.0, 1.0));
+    let i = Isometry3d::from_xyz(1.0, 2.0, 3.0);
+    assert_eq!(view(&i).translation.y, 2.0);
+    let b: BoundingSphereC = view(&BoundingSphere::new(glam::Vec3::Z, 2.5));
+    assert_eq!((b.center.z, b.sphere.radius), (1.0, 2.5));
+    assert_eq!(
+        view(&Rect::new(1.0, 2.0, 3.0, 4.0)).max.y,
+        Rect::new(1.0, 2.0, 3.0, 4.0).max.y
+    );
 }
 
 #[test]
@@ -453,6 +487,17 @@ fn generated_metadata() {
             &[[true; 4], [false; 4]].concat()[..]
         );
     }
+    // `#[read_only]` (types with invariants): every C field is `const`, and so is a field of such a type
+    assert_eq!(
+        <Dir3 as FfiField>::C_DECL.cdef,
+        "typedef struct __attribute__((aligned(4))) Dir3C { const Vec3C _0; } Dir3C;\n"
+    );
+    assert_eq!(
+        <Ray3d as FfiField>::C_DECL.cdef,
+        "typedef struct __attribute__((aligned(4))) Ray3dC { Vec3C origin; const Dir3C direction; } Ray3dC;\n"
+    );
+    const { assert!(<Dir3 as FfiField>::C_READ_ONLY && !<Ray3d as FfiField>::C_READ_ONLY) };
+
     // a tag after pads sits in an anonymous struct, so it is still `tag`
     let gap_niche = <foreign::GapNiche as FfiField>::C_DECL;
     assert_eq!(

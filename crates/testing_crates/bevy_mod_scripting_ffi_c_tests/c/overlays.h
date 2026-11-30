@@ -571,3 +571,233 @@ typedef union BMS_ALIGN(8) OptionEntityC { const uint32_t tag; struct { EntityC 
 _Static_assert(sizeof(OptionEntityC) == 8, "OptionEntityC size");
 _Static_assert(_Alignof(OptionEntityC) == 8, "OptionEntityC align");
 _Static_assert(offsetof(OptionEntityC, Some._0) == 0, "OptionEntityC.Some._0 offset");
+
+typedef struct BMS_ALIGN(4) RectC { Vec2C min; Vec2C max; } RectC;
+_Static_assert(sizeof(RectC) == 16, "RectC size");
+_Static_assert(_Alignof(RectC) == 4, "RectC align");
+_Static_assert(offsetof(RectC, min) == 0, "RectC.min offset");
+_Static_assert(offsetof(RectC, max) == 8, "RectC.max offset");
+
+typedef struct BMS_ALIGN(4) IRectC { IVec2C min; IVec2C max; } IRectC;
+_Static_assert(sizeof(IRectC) == 16, "IRectC size");
+_Static_assert(_Alignof(IRectC) == 4, "IRectC align");
+_Static_assert(offsetof(IRectC, min) == 0, "IRectC.min offset");
+_Static_assert(offsetof(IRectC, max) == 8, "IRectC.max offset");
+
+typedef struct BMS_ALIGN(4) URectC { UVec2C min; UVec2C max; } URectC;
+_Static_assert(sizeof(URectC) == 16, "URectC size");
+_Static_assert(_Alignof(URectC) == 4, "URectC align");
+_Static_assert(offsetof(URectC, min) == 0, "URectC.min offset");
+_Static_assert(offsetof(URectC, max) == 8, "URectC.max offset");
+
+typedef struct BMS_ALIGN(4) Dir2C { const Vec2C _0; } Dir2C;
+_Static_assert(sizeof(Dir2C) == 8, "Dir2C size");
+_Static_assert(_Alignof(Dir2C) == 4, "Dir2C align");
+_Static_assert(offsetof(Dir2C, _0) == 0, "Dir2C._0 offset");
+
+typedef struct BMS_ALIGN(4) Dir3C { const Vec3C _0; } Dir3C;
+_Static_assert(sizeof(Dir3C) == 12, "Dir3C size");
+_Static_assert(_Alignof(Dir3C) == 4, "Dir3C align");
+_Static_assert(offsetof(Dir3C, _0) == 0, "Dir3C._0 offset");
+
+typedef struct BMS_ALIGN(16) Dir3AC { const Vec3AC _0; } Dir3AC;
+_Static_assert(sizeof(Dir3AC) == 16, "Dir3AC size");
+_Static_assert(_Alignof(Dir3AC) == 16, "Dir3AC align");
+_Static_assert(offsetof(Dir3AC, _0) == 0, "Dir3AC._0 offset");
+
+typedef struct BMS_ALIGN(4) Rot2C { const float cos; const float sin; } Rot2C;
+_Static_assert(sizeof(Rot2C) == 8, "Rot2C size");
+_Static_assert(_Alignof(Rot2C) == 4, "Rot2C align");
+_Static_assert(offsetof(Rot2C, cos) == 0, "Rot2C.cos offset");
+_Static_assert(offsetof(Rot2C, sin) == 4, "Rot2C.sin offset");
+
+typedef struct BMS_ALIGN(4) Isometry2dC { const Rot2C rotation; Vec2C translation; } Isometry2dC;
+_Static_assert(sizeof(Isometry2dC) == 16, "Isometry2dC size");
+_Static_assert(_Alignof(Isometry2dC) == 4, "Isometry2dC align");
+_Static_assert(offsetof(Isometry2dC, rotation) == 0, "Isometry2dC.rotation offset");
+_Static_assert(offsetof(Isometry2dC, translation) == 8, "Isometry2dC.translation offset");
+
+typedef struct BMS_ALIGN(16) Isometry3dC { QuatC rotation; Vec3AC translation; } Isometry3dC;
+_Static_assert(sizeof(Isometry3dC) == 32, "Isometry3dC size");
+_Static_assert(_Alignof(Isometry3dC) == 16, "Isometry3dC align");
+_Static_assert(offsetof(Isometry3dC, rotation) == 0, "Isometry3dC.rotation offset");
+_Static_assert(offsetof(Isometry3dC, translation) == 16, "Isometry3dC.translation offset");
+
+typedef struct BMS_ALIGN(4) CircleC { float radius; } CircleC;
+_Static_assert(sizeof(CircleC) == 4, "CircleC size");
+_Static_assert(_Alignof(CircleC) == 4, "CircleC align");
+_Static_assert(offsetof(CircleC, radius) == 0, "CircleC.radius offset");
+
+typedef struct BMS_ALIGN(4) SphereC { float radius; } SphereC;
+_Static_assert(sizeof(SphereC) == 4, "SphereC size");
+_Static_assert(_Alignof(SphereC) == 4, "SphereC align");
+_Static_assert(offsetof(SphereC, radius) == 0, "SphereC.radius offset");
+
+typedef struct BMS_ALIGN(4) Ray2dC { Vec2C origin; const Dir2C direction; } Ray2dC;
+_Static_assert(sizeof(Ray2dC) == 16, "Ray2dC size");
+_Static_assert(_Alignof(Ray2dC) == 4, "Ray2dC align");
+_Static_assert(offsetof(Ray2dC, origin) == 0, "Ray2dC.origin offset");
+_Static_assert(offsetof(Ray2dC, direction) == 8, "Ray2dC.direction offset");
+
+typedef struct BMS_ALIGN(4) Ray3dC { Vec3C origin; const Dir3C direction; } Ray3dC;
+_Static_assert(sizeof(Ray3dC) == 24, "Ray3dC size");
+_Static_assert(_Alignof(Ray3dC) == 4, "Ray3dC align");
+_Static_assert(offsetof(Ray3dC, origin) == 0, "Ray3dC.origin offset");
+_Static_assert(offsetof(Ray3dC, direction) == 12, "Ray3dC.direction offset");
+
+typedef struct BMS_ALIGN(4) Aabb2dC { Vec2C min; Vec2C max; } Aabb2dC;
+_Static_assert(sizeof(Aabb2dC) == 16, "Aabb2dC size");
+_Static_assert(_Alignof(Aabb2dC) == 4, "Aabb2dC align");
+_Static_assert(offsetof(Aabb2dC, min) == 0, "Aabb2dC.min offset");
+_Static_assert(offsetof(Aabb2dC, max) == 8, "Aabb2dC.max offset");
+
+typedef struct BMS_ALIGN(16) Aabb3dC { Vec3AC min; Vec3AC max; } Aabb3dC;
+_Static_assert(sizeof(Aabb3dC) == 32, "Aabb3dC size");
+_Static_assert(_Alignof(Aabb3dC) == 16, "Aabb3dC align");
+_Static_assert(offsetof(Aabb3dC, min) == 0, "Aabb3dC.min offset");
+_Static_assert(offsetof(Aabb3dC, max) == 16, "Aabb3dC.max offset");
+
+typedef struct BMS_ALIGN(4) BoundingCircleC { Vec2C center; CircleC circle; } BoundingCircleC;
+_Static_assert(sizeof(BoundingCircleC) == 12, "BoundingCircleC size");
+_Static_assert(_Alignof(BoundingCircleC) == 4, "BoundingCircleC align");
+_Static_assert(offsetof(BoundingCircleC, center) == 0, "BoundingCircleC.center offset");
+_Static_assert(offsetof(BoundingCircleC, circle) == 8, "BoundingCircleC.circle offset");
+
+typedef struct BMS_ALIGN(16) BoundingSphereC { Vec3AC center; SphereC sphere; const uint8_t _p0_0, _p0_1, _p0_2, _p0_3, _p0_4, _p0_5, _p0_6, _p0_7, _p0_8, _p0_9, _p0_10, _p0_11; } BoundingSphereC;
+_Static_assert(sizeof(BoundingSphereC) == 32, "BoundingSphereC size");
+_Static_assert(_Alignof(BoundingSphereC) == 16, "BoundingSphereC align");
+_Static_assert(offsetof(BoundingSphereC, center) == 0, "BoundingSphereC.center offset");
+_Static_assert(offsetof(BoundingSphereC, sphere) == 16, "BoundingSphereC.sphere offset");
+
+typedef struct BMS_ALIGN(16) TransformC { QuatC rotation; Vec3C translation; Vec3C scale; const uint8_t _p0_0, _p0_1, _p0_2, _p0_3, _p0_4, _p0_5, _p0_6, _p0_7; } TransformC;
+_Static_assert(sizeof(TransformC) == 48, "TransformC size");
+_Static_assert(_Alignof(TransformC) == 16, "TransformC align");
+_Static_assert(offsetof(TransformC, rotation) == 0, "TransformC.rotation offset");
+_Static_assert(offsetof(TransformC, translation) == 16, "TransformC.translation offset");
+_Static_assert(offsetof(TransformC, scale) == 28, "TransformC.scale offset");
+
+typedef struct BMS_ALIGN(16) GlobalTransformC { Affine3AC _0; } GlobalTransformC;
+_Static_assert(sizeof(GlobalTransformC) == 64, "GlobalTransformC size");
+_Static_assert(_Alignof(GlobalTransformC) == 16, "GlobalTransformC align");
+_Static_assert(offsetof(GlobalTransformC, _0) == 0, "GlobalTransformC._0 offset");
+
+typedef struct BMS_ALIGN(4) SrgbaC { float red; float green; float blue; float alpha; } SrgbaC;
+_Static_assert(sizeof(SrgbaC) == 16, "SrgbaC size");
+_Static_assert(_Alignof(SrgbaC) == 4, "SrgbaC align");
+_Static_assert(offsetof(SrgbaC, red) == 0, "SrgbaC.red offset");
+_Static_assert(offsetof(SrgbaC, green) == 4, "SrgbaC.green offset");
+_Static_assert(offsetof(SrgbaC, blue) == 8, "SrgbaC.blue offset");
+_Static_assert(offsetof(SrgbaC, alpha) == 12, "SrgbaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) LinearRgbaC { float red; float green; float blue; float alpha; } LinearRgbaC;
+_Static_assert(sizeof(LinearRgbaC) == 16, "LinearRgbaC size");
+_Static_assert(_Alignof(LinearRgbaC) == 4, "LinearRgbaC align");
+_Static_assert(offsetof(LinearRgbaC, red) == 0, "LinearRgbaC.red offset");
+_Static_assert(offsetof(LinearRgbaC, green) == 4, "LinearRgbaC.green offset");
+_Static_assert(offsetof(LinearRgbaC, blue) == 8, "LinearRgbaC.blue offset");
+_Static_assert(offsetof(LinearRgbaC, alpha) == 12, "LinearRgbaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) HslaC { float hue; float saturation; float lightness; float alpha; } HslaC;
+_Static_assert(sizeof(HslaC) == 16, "HslaC size");
+_Static_assert(_Alignof(HslaC) == 4, "HslaC align");
+_Static_assert(offsetof(HslaC, hue) == 0, "HslaC.hue offset");
+_Static_assert(offsetof(HslaC, saturation) == 4, "HslaC.saturation offset");
+_Static_assert(offsetof(HslaC, lightness) == 8, "HslaC.lightness offset");
+_Static_assert(offsetof(HslaC, alpha) == 12, "HslaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) HsvaC { float hue; float saturation; float value; float alpha; } HsvaC;
+_Static_assert(sizeof(HsvaC) == 16, "HsvaC size");
+_Static_assert(_Alignof(HsvaC) == 4, "HsvaC align");
+_Static_assert(offsetof(HsvaC, hue) == 0, "HsvaC.hue offset");
+_Static_assert(offsetof(HsvaC, saturation) == 4, "HsvaC.saturation offset");
+_Static_assert(offsetof(HsvaC, value) == 8, "HsvaC.value offset");
+_Static_assert(offsetof(HsvaC, alpha) == 12, "HsvaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) HwbaC { float hue; float whiteness; float blackness; float alpha; } HwbaC;
+_Static_assert(sizeof(HwbaC) == 16, "HwbaC size");
+_Static_assert(_Alignof(HwbaC) == 4, "HwbaC align");
+_Static_assert(offsetof(HwbaC, hue) == 0, "HwbaC.hue offset");
+_Static_assert(offsetof(HwbaC, whiteness) == 4, "HwbaC.whiteness offset");
+_Static_assert(offsetof(HwbaC, blackness) == 8, "HwbaC.blackness offset");
+_Static_assert(offsetof(HwbaC, alpha) == 12, "HwbaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) LabaC { float lightness; float a; float b; float alpha; } LabaC;
+_Static_assert(sizeof(LabaC) == 16, "LabaC size");
+_Static_assert(_Alignof(LabaC) == 4, "LabaC align");
+_Static_assert(offsetof(LabaC, lightness) == 0, "LabaC.lightness offset");
+_Static_assert(offsetof(LabaC, a) == 4, "LabaC.a offset");
+_Static_assert(offsetof(LabaC, b) == 8, "LabaC.b offset");
+_Static_assert(offsetof(LabaC, alpha) == 12, "LabaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) LchaC { float lightness; float chroma; float hue; float alpha; } LchaC;
+_Static_assert(sizeof(LchaC) == 16, "LchaC size");
+_Static_assert(_Alignof(LchaC) == 4, "LchaC align");
+_Static_assert(offsetof(LchaC, lightness) == 0, "LchaC.lightness offset");
+_Static_assert(offsetof(LchaC, chroma) == 4, "LchaC.chroma offset");
+_Static_assert(offsetof(LchaC, hue) == 8, "LchaC.hue offset");
+_Static_assert(offsetof(LchaC, alpha) == 12, "LchaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) OklabaC { float lightness; float a; float b; float alpha; } OklabaC;
+_Static_assert(sizeof(OklabaC) == 16, "OklabaC size");
+_Static_assert(_Alignof(OklabaC) == 4, "OklabaC align");
+_Static_assert(offsetof(OklabaC, lightness) == 0, "OklabaC.lightness offset");
+_Static_assert(offsetof(OklabaC, a) == 4, "OklabaC.a offset");
+_Static_assert(offsetof(OklabaC, b) == 8, "OklabaC.b offset");
+_Static_assert(offsetof(OklabaC, alpha) == 12, "OklabaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) OklchaC { float lightness; float chroma; float hue; float alpha; } OklchaC;
+_Static_assert(sizeof(OklchaC) == 16, "OklchaC size");
+_Static_assert(_Alignof(OklchaC) == 4, "OklchaC align");
+_Static_assert(offsetof(OklchaC, lightness) == 0, "OklchaC.lightness offset");
+_Static_assert(offsetof(OklchaC, chroma) == 4, "OklchaC.chroma offset");
+_Static_assert(offsetof(OklchaC, hue) == 8, "OklchaC.hue offset");
+_Static_assert(offsetof(OklchaC, alpha) == 12, "OklchaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) XyzaC { float x; float y; float z; float alpha; } XyzaC;
+_Static_assert(sizeof(XyzaC) == 16, "XyzaC size");
+_Static_assert(_Alignof(XyzaC) == 4, "XyzaC align");
+_Static_assert(offsetof(XyzaC, x) == 0, "XyzaC.x offset");
+_Static_assert(offsetof(XyzaC, y) == 4, "XyzaC.y offset");
+_Static_assert(offsetof(XyzaC, z) == 8, "XyzaC.z offset");
+_Static_assert(offsetof(XyzaC, alpha) == 12, "XyzaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) OkhslaC { float hue; float saturation; float lightness; float alpha; } OkhslaC;
+_Static_assert(sizeof(OkhslaC) == 16, "OkhslaC size");
+_Static_assert(_Alignof(OkhslaC) == 4, "OkhslaC align");
+_Static_assert(offsetof(OkhslaC, hue) == 0, "OkhslaC.hue offset");
+_Static_assert(offsetof(OkhslaC, saturation) == 4, "OkhslaC.saturation offset");
+_Static_assert(offsetof(OkhslaC, lightness) == 8, "OkhslaC.lightness offset");
+_Static_assert(offsetof(OkhslaC, alpha) == 12, "OkhslaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) OkhsvaC { float hue; float saturation; float value; float alpha; } OkhsvaC;
+_Static_assert(sizeof(OkhsvaC) == 16, "OkhsvaC size");
+_Static_assert(_Alignof(OkhsvaC) == 4, "OkhsvaC align");
+_Static_assert(offsetof(OkhsvaC, hue) == 0, "OkhsvaC.hue offset");
+_Static_assert(offsetof(OkhsvaC, saturation) == 4, "OkhsvaC.saturation offset");
+_Static_assert(offsetof(OkhsvaC, value) == 8, "OkhsvaC.value offset");
+_Static_assert(offsetof(OkhsvaC, alpha) == 12, "OkhsvaC.alpha offset");
+
+typedef struct BMS_ALIGN(4) OkhwbaC { float hue; float whiteness; float blackness; float alpha; } OkhwbaC;
+_Static_assert(sizeof(OkhwbaC) == 16, "OkhwbaC size");
+_Static_assert(_Alignof(OkhwbaC) == 4, "OkhwbaC align");
+_Static_assert(offsetof(OkhwbaC, hue) == 0, "OkhwbaC.hue offset");
+_Static_assert(offsetof(OkhwbaC, whiteness) == 4, "OkhwbaC.whiteness offset");
+_Static_assert(offsetof(OkhwbaC, blackness) == 8, "OkhwbaC.blackness offset");
+_Static_assert(offsetof(OkhwbaC, alpha) == 12, "OkhwbaC.alpha offset");
+
+typedef union BMS_ALIGN(4) ColorC { const uint32_t tag; struct { const uint32_t _tag; SrgbaC _0; } Srgba; struct { const uint32_t _tag; LinearRgbaC _0; } LinearRgba; struct { const uint32_t _tag; HslaC _0; } Hsla; struct { const uint32_t _tag; HsvaC _0; } Hsva; struct { const uint32_t _tag; HwbaC _0; } Hwba; struct { const uint32_t _tag; LabaC _0; } Laba; struct { const uint32_t _tag; LchaC _0; } Lcha; struct { const uint32_t _tag; OklabaC _0; } Oklaba; struct { const uint32_t _tag; OklchaC _0; } Oklcha; struct { const uint32_t _tag; XyzaC _0; } Xyza; struct { const uint32_t _tag; OkhslaC _0; } Okhsla; struct { const uint32_t _tag; OkhsvaC _0; } Okhsva; struct { const uint32_t _tag; OkhwbaC _0; } Okhwba; } ColorC;
+_Static_assert(sizeof(ColorC) == 20, "ColorC size");
+_Static_assert(_Alignof(ColorC) == 4, "ColorC align");
+_Static_assert(offsetof(ColorC, Srgba._0) == 4, "ColorC.Srgba._0 offset");
+_Static_assert(offsetof(ColorC, LinearRgba._0) == 4, "ColorC.LinearRgba._0 offset");
+_Static_assert(offsetof(ColorC, Hsla._0) == 4, "ColorC.Hsla._0 offset");
+_Static_assert(offsetof(ColorC, Hsva._0) == 4, "ColorC.Hsva._0 offset");
+_Static_assert(offsetof(ColorC, Hwba._0) == 4, "ColorC.Hwba._0 offset");
+_Static_assert(offsetof(ColorC, Laba._0) == 4, "ColorC.Laba._0 offset");
+_Static_assert(offsetof(ColorC, Lcha._0) == 4, "ColorC.Lcha._0 offset");
+_Static_assert(offsetof(ColorC, Oklaba._0) == 4, "ColorC.Oklaba._0 offset");
+_Static_assert(offsetof(ColorC, Oklcha._0) == 4, "ColorC.Oklcha._0 offset");
+_Static_assert(offsetof(ColorC, Xyza._0) == 4, "ColorC.Xyza._0 offset");
+_Static_assert(offsetof(ColorC, Okhsla._0) == 4, "ColorC.Okhsla._0 offset");
+_Static_assert(offsetof(ColorC, Okhsva._0) == 4, "ColorC.Okhsva._0 offset");
+_Static_assert(offsetof(ColorC, Okhwba._0) == 4, "ColorC.Okhwba._0 offset");

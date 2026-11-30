@@ -77,6 +77,10 @@
 //! `#[pad] _p0: [u8; size_of::<glam::Affine2>() - size_of::<glam::Mat2>() - size_of::<glam::Vec2>()]`.
 //! In C, pads are `const uint8_t` scalars (`_p0_0, _p0_1, ..`), since LuaJIT doesn't bounds-check arrays.
 //!
+//! `#[read_only]` next to `#[probe(..)]` makes every C field `const`, for types whose fields accept any value but
+//! keep an invariant (`Dir3` is unit length, `Rot2` has `cos² + sin² = 1`). Fields of such a type are `const` too
+//! (`Ray3d.direction`), see [`FfiField::C_READ_ONLY`].
+//!
 //! # Enums
 //!
 //! An enum overlay declares the tag, then every variant's payload after it, in the same builder format. Data variants
@@ -350,7 +354,8 @@ pub unsafe trait FfiField {
     /// For enum overlays, every variant's tag and initialized bytes, so an enum field of another overlay is probed by
     /// its probed variant. Empty otherwise.
     const VARIANTS: &'static [layout::VariantBytes] = &[];
-    /// A C write through the field's type can make an invalid value (a zero `NonZeroU32`), so its C fields are `const`.
+    /// A C write through the field's type can make an invalid value (a zero `NonZeroU32`) or break the type's
+    /// invariants (a `#[read_only]` overlay, e.g. `Dir3` must stay unit length), so its C fields are `const`.
     const C_READ_ONLY: bool = false;
 }
 

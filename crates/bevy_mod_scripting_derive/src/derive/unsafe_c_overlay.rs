@@ -24,6 +24,8 @@ struct Overlay {
     probes: Vec<Expr>,
     /// The C type name, `#[c_name = ".."]` or the overlay's ident
     c_name: LitStr,
+    /// `#[read_only]`: every C field is `const` (the type has invariants a C write could break)
+    read_only: bool,
     target: Type,
     name: Ident,
     fields: Vec<Field>,
@@ -70,7 +72,7 @@ enum Kind {
 
 impl Parse for Overlay {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let (mut probes, mut c_name) = (Vec::new(), None);
+        let (mut probes, mut c_name, mut read_only) = (Vec::new(), None, false);
         for attr in input.call(Attribute::parse_outer)? {
             match &attr.meta {
                 Meta::List(_) if attr.path().is_ident("probe") => {
@@ -79,10 +81,12 @@ impl Parse for Overlay {
                 Meta::NameValue(nv) if nv.path.is_ident("c_name") && c_name.is_none() => {
                     c_name = Some(parse_c_name(&nv.value)?);
                 }
+                Meta::Path(path) if path.is_ident("read_only") && !read_only => read_only = true,
                 _ => {
                     return Err(syn::Error::new_spanned(
                         attr,
-                        "expected `#[probe(<const constructor>)]` (one or more) and optionally `#[c_name = \"Name\"]`",
+                        "expected `#[probe(<const constructor>)]` (one or more), and optionally `#[c_name = \"Name\"]` \
+                         and `#[read_only]`",
                     ));
                 }
             }
@@ -109,6 +113,7 @@ impl Parse for Overlay {
         Ok(Self {
             probes,
             c_name,
+            read_only,
             target,
             name,
             fields,
@@ -475,7 +480,13 @@ fn parse_c_name(value: &Expr) -> syn::Result<LitStr> {
     Ok(lit)
 }
 
-fn c_fields(fields: &[Field], p: &TokenStream, ffi: &TokenStream) -> Vec<TokenStream> {
+/// The C members of `fields`, all `const` if `read_only` (a `#[read_only]` overlay).
+fn c_fields(
+    fields: &[Field],
+    read_only: bool,
+    p: &TokenStream,
+    ffi: &TokenStream,
+) -> Vec<TokenStream> {
     sized(fields)
         .flat_map(|Field { ident, kind }| {
             let field = lit(ident.to_string());
@@ -489,7 +500,7 @@ fn c_fields(fields: &[Field], p: &TokenStream, ffi: &TokenStream) -> Vec<TokenSt
                     unsafe { ::core::str::from_utf8_unchecked(&BYTES) }
                 }}],
                 Kind::Data { ty, .. } => vec![
-                    quote!(#p::c_qualifier(<#ty as #ffi::FfiField>::C_READ_ONLY)),
+                    quote!(#p::c_qualifier(#read_only || <#ty as #ffi::FfiField>::C_READ_ONLY)),
                     quote!(<#ty as #ffi::FfiField>::C_DECL.name),
                     quote!(" "),
                     quote!(#field),
@@ -609,6 +620,7 @@ impl Overlay {
             target,
             name,
             fields,
+            read_only,
             ..
         } = self;
         let target_str = pretty(target);
@@ -656,7 +668,7 @@ impl Overlay {
         // C declarations, concatenated at compile time from the field types' C names and the Rust layout
         let c_name = &self.c_name;
         let c_name_str = c_name.value();
-        let body = c_fields(fields, &p, &ffi);
+        let body = c_fields(fields, *read_only, &p, &ffi);
         let offset_asserts: Vec<TokenStream> = fields
             .iter()
             .filter(|f| matches!(f.kind, Kind::Data { .. }))
@@ -707,6 +719,7 @@ impl Overlay {
                 const ALWAYS_INITIALIZED_MASK: &'static [bool] =
                     &#name::__LAYOUT.always_initialized_mask::<{ #p::size_of::<#target>() }>();
                 const NICHE_FREE: bool = true #(#niche_free)*;
+                const C_READ_ONLY: bool = #read_only;
                 const C_DECL: #ffi::CDecl = #ffi::CDecl {
                     name: #c_name,
                     cdef: #p::concatcp!(
@@ -1035,11 +1048,11 @@ impl EnumOverlay {
 
         // C: a union of the tag and one struct per data variant
         let c_variants = data.iter().flat_map(|v| {
-            let body = c_fields(&v.fields, &p, &ffi);
+            let body = c_fields(&v.fields, false, &p, &ffi);
             let vname = lit(v.ident.to_string());
             let mut parts = vec![quote!(" struct {")];
             if !v.untagged {
-                parts.extend(c_fields(&variant_tag_pads, &p, &ffi));
+                parts.extend(c_fields(&variant_tag_pads, false, &p, &ffi));
                 parts.extend([quote!(" const "), quote!(#tag_c), quote!(" _tag;")]);
             }
             parts.extend(body);
@@ -1090,7 +1103,7 @@ impl EnumOverlay {
             vec![quote!(" { const "), quote!(#tag_c), quote!(" tag;")]
         } else {
             let mut parts = vec![quote!(" { struct {")];
-            parts.extend(c_fields(tag_pads, &p, &ffi));
+            parts.extend(c_fields(tag_pads, false, &p, &ffi));
             parts.extend([quote!(" const "), quote!(#tag_c), quote!(" tag; };")]);
             parts
         };
