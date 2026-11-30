@@ -63,6 +63,12 @@ struct ViewHeader {
 /// Its address keys the Lua function turning a view into a reference in the registry, see [`view_reference_at`].
 static VIEW_REFERENCE: u8 = 0;
 
+thread_local! {
+    /// Types found to have no overlay, so most references skip the Lua state and the world. Overlays belong to Rust
+    /// types (not to an app), so a type registered with `ReflectFfiField` after a script ran only misses its views.
+    static NO_OVERLAY: RefCell<bevy_platform::collections::HashSet<TypeId>> = RefCell::default();
+}
+
 /// Builds metatables for views and turns views back into references. Loaded once per state by [`install`].
 const VIEWS: &str = include_str!("view.lua");
 
@@ -147,6 +153,21 @@ pub(crate) fn enter(lua: &Lua) -> Option<impl Drop> {
     Some(Restore(cell, previous))
 }
 
+/// What a view of `reference` would point to, if it may be one: a component or resource root of a type not known to
+/// have no overlay. Cheap, without the Lua state or the world.
+pub(crate) fn view_base(reference: &ReflectReference) -> Option<ViewBase> {
+    if !reference.reflect_path.is_empty() {
+        return None;
+    }
+    let base = match reference.base.base_id() {
+        ReflectBase::Component(entity, id) => ViewBase::Component(*entity, *id),
+        ReflectBase::Resource(id) => ViewBase::Resource(*id),
+        _ => return None,
+    };
+    let type_id = reference.base.type_id();
+    (!NO_OVERLAY.with_borrow(|types| types.contains(&type_id))).then_some(base)
+}
+
 /// A view of `reference` if it's a component or resource root with an overlay, see the [module docs](self). `None`
 /// pushes it as a reference: other references, types without overlays, components which don't exist (the reference
 /// gives the error when used).
@@ -154,25 +175,24 @@ pub(crate) fn try_view(
     lua: &Lua,
     reference: &ReflectReference,
 ) -> Result<Option<mlua::Value>, InteropError> {
-    if !reference.reflect_path.is_empty() {
-        return Ok(None);
-    }
-    let base = match reference.base.base_id() {
-        ReflectBase::Component(entity, id) => ViewBase::Component(*entity, *id),
-        ReflectBase::Resource(id) => ViewBase::Resource(*id),
-        _ => return Ok(None),
-    };
-    let Ok(context) = ThreadWorldContainer::try_get_context() else {
+    let Some(base) = view_base(reference) else {
         return Ok(None);
     };
-    let world = context.world;
+    let type_id = reference.base.type_id();
     // functions are cloned out of the app data: Lua code may run while they're called
-    let (c_name, context_epoch, new_view) = {
+    let (c_name, context_epoch, new_view, world) = {
         let Some(runtime) = lua.app_data_ref::<ViewRuntime>() else {
             return Ok(None);
         };
-        let type_id = reference.base.type_id();
         let cached = runtime.c_names.borrow().get(&type_id).copied();
+        // most types have no overlay: known without the world
+        if cached == Some(None) {
+            return Ok(None);
+        }
+        let Ok(context) = ThreadWorldContainer::try_get_context() else {
+            return Ok(None);
+        };
+        let world = context.world;
         let c_name = match cached {
             Some(c_name) => c_name,
             None => {
@@ -186,7 +206,10 @@ pub(crate) fn try_view(
                         define(lua, &runtime.define, info)?;
                         Some(info.c_decl.name)
                     }
-                    None => None,
+                    None => {
+                        NO_OVERLAY.with_borrow_mut(|types| types.insert(type_id));
+                        None
+                    }
                 };
                 runtime.c_names.borrow_mut().insert(type_id, c_name);
                 c_name
@@ -199,6 +222,7 @@ pub(crate) fn try_view(
             c_name,
             runtime.context_epoch.get(),
             runtime.new_view.clone(),
+            world,
         )
     };
     // Safety: the address goes to a view, used as `view_target` requires: epochs are checked on every access (and

@@ -139,37 +139,6 @@ assert(Transform.from_xyz(0, 0, 0):eq(Transform.identity()), "eq")
 assert(not xyz:eq(Transform.identity()), "eq is false for different transforms")
 assert(Transform.identity():is_finite(), "is_finite")
 
--- a Transform component (a view on LuaJIT) is read and written in place
-local transform_type = world.get_type_by_name("bevy_transform::components::transform::Transform")
-local entity = world.spawn()
-world.insert_component(entity, transform_type, Transform.from_xyz(1, 2, 3))
-local component = world.get_component(entity, transform_type)
-local function fresh() return world.get_component(entity, transform_type) end
-assert(type(component) == (jit and "cdata" or "userdata"), "components with an overlay are views on LuaJIT")
-assert(approx_vec3(component.translation, Vec3.new(1, 2, 3)), "component field")
-component.translation.x = 5
-assert(fresh().translation.x == 5, "nested field written in place")
-component.translation = Vec3.new(7, 8, 9)
-assert(approx_vec3(fresh().translation, Vec3.new(7, 8, 9)), "struct field written from a value")
-if jit then
-    -- views copy fields of the same type directly (references claim the whole component type, so they can't)
-    local other = world.spawn()
-    world.insert_component(other, transform_type, Transform.from_xyz(4, 4, 4))
-    component.scale = world.get_component(other, transform_type).translation
-    assert(approx_vec3(fresh().scale, Vec3.new(4, 4, 4)), "struct field written from another component's field")
-end
-component:rotate_y(math.pi / 2)
-assert(approx_vec3(fresh():forward(), Vec3.new(-1, 0, 0)), "methods change the component")
-assert(component == fresh(), "the same component compares equal")
-assert(tostring(component) == tostring(fresh()), "components print as their reference")
--- moving the entity to another archetype moves its components: kept components find theirs again
-local translation = component.translation
-world.insert_component(entity, world.get_type_by_name("bevy_transform::components::global_transform::GlobalTransform"),
-    GlobalTransform.identity())
-translation.y = 11
-assert(fresh().translation.y == 11 and component.translation.y == 11, "kept components follow structural changes")
-world.despawn(entity)
-assert(not pcall(function() return component.translation.x end), "a despawned component can't be read")
 assert(not Transform.from_xyz(0 / 0, 0, 0):is_finite(), "NaN is not finite")
 
 -- components referenced from the world: changes made through a reference persist
@@ -178,6 +147,9 @@ local entity = world.spawn()
 world.insert_component(entity, transform_type, Transform.from_xyz(1, 2, 3))
 
 local reference = assert(world.get_component(entity, transform_type))
+-- on LuaJIT components with an overlay are views: cdata reading and writing the component in place
+local is_luajit = rawget(_G, "jit") ~= nil
+assert(type(reference) == (is_luajit and "cdata" or "userdata"), "components with an overlay are views on LuaJIT")
 reference:rotate_y(1.0)
 reference.translation.x = 5
 
@@ -185,7 +157,21 @@ local fetched = assert(world.get_component(entity, transform_type))
 assert(approx(fetched.translation.x, 5), "a field change persists")
 assert(approx(fetched.translation.y, 2), "other fields are unchanged")
 assert(approx_vec3(fetched:forward(), Vec3.new(-math.sin(1.0), 0, -math.cos(1.0))), "a rotation persists")
+assert(reference == fetched and tostring(reference) == tostring(fetched), "the same component, compared and printed")
 fetched.translation = Vec3.new(7, 8, 9)
 assert(fetched.translation:dot(Vec3.unit_x()) == 7 and fetched.translation == Vec3.new(7, 8, 9), "whole fields are written")
+if is_luajit then
+    -- views copy a field from another view (references claim the whole component type, so they can't)
+    local other = world.spawn()
+    world.insert_component(other, transform_type, Transform.from_xyz(4, 4, 4))
+    fetched.scale = assert(world.get_component(other, transform_type)).translation
+    assert(approx_vec3(reference.scale, Vec3.new(4, 4, 4)), "a field copied from another component")
+end
+-- moving the entity to another archetype moves its components: kept components and fields find them again
+local translation = reference.translation
+world.insert_component(entity, world.get_type_by_name("bevy_transform::components::global_transform::GlobalTransform"),
+    GlobalTransform.identity())
+translation.y = 11
+assert(approx(fetched.translation.y, 11), "kept components follow structural changes")
 world.despawn(entity)
 assert(not pcall(function() return fetched.translation.x end), "a handle to a despawned entity errors")

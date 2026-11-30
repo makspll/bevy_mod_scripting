@@ -410,7 +410,9 @@ pub(crate) unsafe fn prepare_userdata(
     value: Userdata,
 ) -> Result<Ready, InteropError> {
     #[cfg(any(feature = "luajit", feature = "luajit52"))]
-    if let Userdata::Reference(reference) = &value {
+    if let Userdata::Reference(reference) = &value
+        && super::view::view_base(reference).is_some()
+    {
         // Safety: `l` is the state of the call
         let view = match lua {
             Some(lua) => super::view::try_view(lua, reference),

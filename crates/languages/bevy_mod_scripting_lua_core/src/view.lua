@@ -23,8 +23,13 @@ if sizeof("bms_view_header") ~= header_size or sizeof("bms_view_target") ~= targ
     error("the layouts of BMS views differ between Rust and LuaJIT")
 end
 
-local HEADER = typeof("bms_view_header")
 local HEADER_PTR = typeof("bms_view_header *")
+-- every view type: `bms_view_header`'s fields, `const` (scripts can't forge a view), so views are made from scalars
+-- (the JIT compiles those, not copies of structs)
+local VIEW_STRUCT = [[struct {
+    const uint64_t structural; const uint64_t context; const uintptr_t address; const uintptr_t changed_tick;
+    const uint64_t entity; const uint32_t component; const uint32_t this_run; const uint32_t offset; const uint32_t path;
+}]]
 local BYTES = typeof("uint8_t *")
 local resolve = cast("bms_view_resolve_fn", resolve_address)
 local mark_changed = cast("bms_view_mark_fn", mark_address)
@@ -77,10 +82,9 @@ local IS_VIEW = {}
 
 -- the reference a view stands for
 local function reference_of(view)
-    local header = view.h
-    local entity = header.entity
+    local entity = view.entity
     return view_to_reference(tonumber(entity % 4294967296ULL), tonumber(entity / 4294967296ULL),
-        header.component, unpack(PATH_NAMES[header.path]))
+        view.component, unpack(PATH_NAMES[view.path]))
 end
 
 local function unview(value)
@@ -90,15 +94,16 @@ local function unview(value)
     return value
 end
 
--- a view of a field of `header`'s value: `offset` from it, at the path `name` (then `payload_name`, for options)
-local function sub_view(VIEW, header, offset, name, payload_name)
-    local child = HEADER(header)
-    child.offset = header.offset + offset
-    child.path = child_path(header.path, name)
+-- a view of a field of `view`'s value: `offset` from it, at the path `name` (then `payload_name`, for options)
+local function sub_view(VIEW, view, offset, name, payload_name)
+    local path = child_path(view.path, name)
     if payload_name then
-        child.path = child_path(child.path, payload_name)
+        path = child_path(path, payload_name)
     end
-    return VIEW(child)
+    -- not a tail call (here and in the metamethods): the JIT can't return from one through a metamethod's frame
+    local child = VIEW(view.structural, view.context, view.address, view.changed_tick, view.entity, view.component,
+        view.this_run, view.offset + offset, path)
+    return child
 end
 
 local VIEWS, DECLARED = {}, {}
@@ -109,7 +114,7 @@ local function view_type(description)
     if VIEWS[name] then
         return VIEWS[name]
     end
-    local VIEW = typeof("struct { const bms_view_header h; }")
+    local VIEW = typeof(VIEW_STRUCT)
     VIEWS[name] = VIEW
     IS_VIEW[tonumber(VIEW)] = true
     local P = typeof(name .. " *")
@@ -130,13 +135,16 @@ local function view_type(description)
             local SUB = view_type(field.type)
             local VALUE = typeof(field.type.name)
             local offset, size = offsetof(name, key), sizeof(field.type.name)
-            getters[key] = function(view) return sub_view(SUB, view.h, offset, key) end
+            getters[key] = function(view)
+                local child = sub_view(SUB, view, offset, key)
+                return child
+            end
             if not field.read_only then
                 -- copies another view of the same type, or a value of it; anything else writes through references
                 setters[key] = function(address, value)
                     local from
                     if istype(SUB, value) then
-                        from = cast(BYTES, (target(value.h, false)))
+                        from = cast(BYTES, (target(value, false)))
                     elseif istype(VALUE, value) then
                         from = value
                     else
@@ -161,7 +169,8 @@ local function view_type(description)
                 local offset = tonumber(cast("uintptr_t", cast(BYTES, cast(P, nil)[key].Some._0)))
                 getters[key] = function(view, address)
                     if cast(P, address)[key].tag == NONE then return nil end
-                    return sub_view(SUB, view.h, offset, key, "_0")
+                    local child = sub_view(SUB, view, offset, key, "_0")
+                    return child
                 end
             end
         end
@@ -171,14 +180,15 @@ local function view_type(description)
     metatable.__index = function(view, key)
         local get = getters[key]
         if get ~= nil then
-            return get(view, (target(view.h, false)))
+            local value = get(view, (target(view, false)))
+            return value
         end
         return reference_of(view)[key]
     end
     metatable.__newindex = function(view, key, value)
         local set = setters[key]
         if set ~= nil then
-            local address, changed_tick, this_run = target(view.h, true)
+            local address, changed_tick, this_run = target(view, true)
             if changed_tick ~= 0 and set(address, value) ~= false then
                 mark_changed(changed_tick, this_run)
                 return
@@ -219,7 +229,9 @@ end
 
 -- a view of the overlay `name` from the header at `header_address`
 local function new_view(name, header_address)
-    return VIEWS[name](cast(HEADER_PTR, header_address)[0])
+    local header = cast(HEADER_PTR, header_address)
+    return VIEWS[name](header.structural, header.context, header.address, header.changed_tick, header.entity,
+        header.component, header.this_run, header.offset, header.path)
 end
 
 -- the reference a view stands for, or nil
