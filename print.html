@@ -39,7 +39,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-515a28c3.js";
+            window.path_to_searchindex_js = "searchindex-a20b0724.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-055e214a.js"></script>
@@ -28858,14 +28858,6 @@ They live in <code>crates/bindings/bevy_mod_scripting_bevy_&lt;category&gt;_bind
 <li>There is one function per name: registering a name again replaces the function. For mixed operands accept a <code>Union</code>, i.e. <code>rhs: Union&lt;R&lt;Vec3&gt;, f32&gt;</code>.</li>
 <li>Mutate in place by taking <code>M&lt;Self&gt;</code>; pure functions return new values.</li>
 </ul>
-<h3 id="native-types"><a class="header" href="#native-types">Native types</a></h3>
-<p>Hot value types, i.e. <code>Vec3</code>, can be stored by the languages themselves instead of being referenced through the world. Functions read them without converting to <code>ScriptValue</code>s:</p>
-<pre><code class="language-rust ignore">// fields are read and written with typed accessors
-script_native!(world, Vec3 { x: f32, y: f32, z: f32 });
-// components (and resources) of native types are native handles: `get_component` returns one, `t.translation` is a
-// handle to the field, `t.translation.x = 5` writes the component
-script_native!(world, Transform { translation: Vec3, rotation: Quat, scale: Vec3 });</code></pre>
-<p>Values of types with fields of native types (<code>Transform.from_xyz(..)</code>) stay references, so writes to their fields aren’t lost on a copy. Handles claim access to their component for each call, and error once the entity or component is gone. Arguments which aren’t native, i.e. references, are converted as usual.</p>
 <h2 id="documentation"><a class="header" href="#documentation">Documentation</a></h2>
 <p>Doc comments end up in the generated docs and in editor declaration files, and are read by script writers rather than Rust developers:</p>
 <ul>
@@ -28959,14 +28951,13 @@ Languages with no support for dynamic functions are not compatible with BMS.</p>
     context.globals().set(name, LuaScriptValue::from(ScriptValue::Function(function)))?;
 }</code></pre>
 <p>Script handlers, loaders etc. must be implemented such that the <code>ThreadWorldContainer</code> is set for every interaction with script contexts, or anywhere else it might be needed.</p>
-<h2 id="typed-calls-and-native-values"><a class="header" href="#typed-calls-and-native-values">Typed calls and native values</a></h2>
+<h2 id="typed-calls"><a class="header" href="#typed-calls">Typed calls</a></h2>
 <p>A language calls every function with <code>DynamicScriptFunction::call_with</code> (see <code>bevy_mod_scripting_bindings::native</code>), passing:</p>
 <ul>
-<li>an <code>ArgSource</code> over its own values: numbers, booleans, native values, and any argument converted to a <code>ScriptValue</code> (the slow path)</li>
-<li>a <code>ReturnSink</code>, which receives numbers, booleans, new native values or <code>ScriptValue</code>s</li>
+<li>an <code>ArgSource</code> over its own values: numbers and booleans as they are, and any argument converted to a <code>ScriptValue</code> (the slow path)</li>
+<li>a <code>ReturnSink</code>, which receives numbers, booleans or <code>ScriptValue</code>s</li>
 </ul>
 <p><code>DynamicScriptFunctionMut</code> converts into a <code>DynamicScriptFunction</code> (<code>.into()</code>), so both are called the same way.</p>
-<p>Native values are stored by the language as <code>NativeStorage</code> (<code>[NativeHeader][value]</code>): in memory it owns which never moves (a Lua userdata), or in a <code>NativeBox</code>. The language reaches their fields through the <code>NativeType</code>’s accessors and their methods through the functions registered on the type; anything else goes through <code>NativeStorage::to_script_value</code>, a reference to a copy. A language can decline native values (<code>ReturnSink::native</code> returning false), which then come back as references.</p>
 <h2 id="dispatching-to-rust"><a class="header" href="#dispatching-to-rust">Dispatching to Rust</a></h2>
 <p>All lookup rules live in <code>bevy_mod_scripting_bindings::dispatch</code>; a language maps its operators and metamethods onto it, and converts the values:</p>
 <div class="table-wrapper">
@@ -30020,8 +30011,8 @@ game.spawn({ name = "goblin", sped = 2 })         -- no field `sped`
 <li><code>ValueOf&lt;A, R&gt;</code> takes the conversion: <code>ValueOf&lt;A, ScriptValue&gt;</code> is any value, typed as whatever was passed, i.e. <code>fn boxed(v: ValueOf&lt;A, ScriptValue&gt;) -&gt; V&lt;MyBox&lt;A&gt;&gt;</code> gives a <code>MyBox&lt;integer&gt;</code> for <code>boxed(5)</code>.</li>
 </ul>
 <p>See <a href="#typed-arguments">Typed arguments</a>.</p>
-<h2 id="native-types-1"><a class="header" href="#native-types-1">Native types</a></h2>
-<p>Vectors (<code>Vec2</code>, <code>Vec3</code>, <code>Vec4</code>, <code>Vec3A</code>, <code>DVec2</code>, <code>DVec3</code>, <code>IVec2</code>, <code>IVec3</code>, <code>UVec2</code>, <code>UVec3</code>) and <code>Quat</code> values made by functions are stored by Lua and Rune themselves, and functions read their arguments without converting them to <code>ScriptValue</code>s. <code>Transform</code> components are native handles: <code>world.get_component(e, Transform)</code> reads and writes the component directly (<code>t.translation.x = 5</code> included). Other types opt in with <code>script_native!</code>, see <a href="#native-types">Writing Bindings</a>. Scripts behave the same: native values are copies like the values functions return, and work wherever references to vectors do.</p>
+<h2 id="typed-calls-1"><a class="header" href="#typed-calls-1">Typed calls</a></h2>
+<p>Functions read number and boolean arguments straight from the language’s values, and return them the same way, without converting them to <code>ScriptValue</code>s.</p>
 <h2 id="other-changes-3"><a class="header" href="#other-changes-3">Other changes</a></h2>
 <ul>
 <li>Unions only try the types which could convert a value (<code>FromScript::could_convert</code>), instead of building an error for each type which can’t.</li>
