@@ -35,7 +35,7 @@ use bevy_mod_scripting_bindings::{
 use bevy_mod_scripting_bindings_domain::ScriptOperatorNames;
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use bevy_platform::collections::HashMap;
-use mlua::{FromLua, IntoLua, Lua, MultiValue, ffi};
+use mlua::{FromLua, IntoLua, Lua, ffi};
 
 use super::native::{
     EQ, LE, LT, LuaReturn, Ready, key, native_function, push_comparison, raise_str, raw_get_p,
@@ -415,11 +415,11 @@ pub(crate) unsafe fn prepare_userdata(
     {
         // Safety: `l` is the state of the call
         let view = match lua {
-            Some(lua) => super::view::try_view(lua, reference),
-            None => unsafe { with_raw(l, |lua, _| super::view::try_view(lua, reference)) },
+            Some(lua) => super::view::prepare_view(lua, reference),
+            None => unsafe { with_raw(l, |lua, _| super::view::prepare_view(lua, reference)) },
         }?;
         if let Some(view) = view {
-            return Ok(Ready::Value(view));
+            return Ok(Ready::View(view));
         }
     }
     // Safety: as above
@@ -576,13 +576,10 @@ unsafe fn member_ready(
         ScriptValue::Function(function) if cacheable => unsafe {
             with_raw(l, |lua, _| {
                 let lua_function = native_function(lua, function)?;
-                let member_and_cacheable: MultiValue = [
-                    mlua::Value::Function(lua_function),
-                    mlua::Value::Boolean(true),
-                ]
-                .into_iter()
-                .collect();
-                Ok::<_, mlua::Error>(Ready::Values(member_and_cacheable))
+                Ok::<_, mlua::Error>(Ready::Many(vec![
+                    Ready::Value(mlua::Value::Function(lua_function)),
+                    Ready::Boolean(true),
+                ]))
             })
         }
         .map_err(IntoInteropError::to_bms_error),

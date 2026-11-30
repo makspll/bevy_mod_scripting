@@ -66,6 +66,10 @@ struct ViewHeader {
 /// Its address keys the Lua function turning a view into a reference in the registry, see [`view_reference_at`].
 static VIEW_REFERENCE: u8 = 0;
 
+/// The registry name of `new_view` of view.lua, see [`push_view`].
+const NEW_VIEW: &str = "bms_new_view";
+const NEW_VIEW_C: &std::ffi::CStr = c"bms_new_view";
+
 thread_local! {
     /// Types found to have no overlay, so most references skip the Lua state and the world. Overlays belong to Rust
     /// types (not to an app), so a type registered with `ReflectFfiField` after a script ran only misses its views.
@@ -81,8 +85,6 @@ struct ViewRuntime {
     context_epoch: Box<Cell<u64>>,
     /// `define(declarations, description)`, see `view.lua`
     define: Function,
-    /// `new_view(c_name, header)`, see `view.lua`
-    new_view: Function,
     /// The C name of each type looked up so far, `None` without an overlay
     c_names: RefCell<HashMap<TypeId, Option<&'static str>>>,
 }
@@ -130,10 +132,11 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             raw_set_p(l, ffi::LUA_REGISTRYINDEX, key(&VIEW_REFERENCE))
         })?;
     }
+    // `new_view(c_name, header)` is also called through the Lua C API, see `push_view`
+    lua.set_named_registry_value(NEW_VIEW, exports.get::<Function>("new_view")?)?;
     lua.set_app_data(ViewRuntime {
         context_epoch,
         define: exports.get("define")?,
-        new_view: exports.get("new_view")?,
         c_names: Default::default(),
     });
     Ok(())
@@ -170,19 +173,24 @@ pub(crate) fn view_base(reference: &ReflectReference) -> Option<ViewBase> {
     (!NO_OVERLAY.with_borrow(|types| types.contains(&type_id))).then_some(base)
 }
 
-/// A view of `reference` if it's a component or resource root with an overlay, see the [module docs](self). `None`
+/// A view, ready to be made by Lua: [`push_view`] (Lua C API) or [`try_view`] (mlua).
+pub(crate) struct PreparedView {
+    header: ViewHeader,
+    c_name: &'static str,
+}
+
+/// The view of `reference` if it's a component or resource root with an overlay, see the [module docs](self). `None`
 /// pushes it as a reference: other references, types without overlays, components which don't exist (the reference
-/// gives the error when used).
-pub(crate) fn try_view(
+/// gives the error when used). Doesn't run Lua, but the first time a state sees an overlay (to declare it).
+pub(crate) fn prepare_view(
     lua: &Lua,
     reference: &ReflectReference,
-) -> Result<Option<mlua::Value>, InteropError> {
+) -> Result<Option<PreparedView>, InteropError> {
     let Some(base) = view_base(reference) else {
         return Ok(None);
     };
     let type_id = reference.base.type_id();
-    // functions are cloned out of the app data: Lua code may run while they're called
-    let (c_name, context_epoch, new_view, world) = {
+    let (c_name, context_epoch, world) = {
         let Some(runtime) = lua.app_data_ref::<ViewRuntime>() else {
             return Ok(None);
         };
@@ -205,6 +213,7 @@ pub(crate) fn try_view(
                     .map(|data| (data.info)());
                 let c_name = match info {
                     Some(info) => {
+                        // declared while the app data is borrowed: `define` only runs `ffi.cdef` and builds tables
                         define(lua, &runtime.define, info)?;
                         Some(info.c_decl.name)
                     }
@@ -220,12 +229,7 @@ pub(crate) fn try_view(
         let Some(c_name) = c_name else {
             return Ok(None);
         };
-        (
-            c_name,
-            runtime.context_epoch.get(),
-            runtime.new_view.clone(),
-            world,
-        )
+        (c_name, runtime.context_epoch.get(), world)
     };
     // Safety: the address goes to a view, used as `view_target` requires: epochs are checked on every access (and
     // `enter_script` renews this state's), writes go through the generated setters of the overlay's fields, which set
@@ -238,24 +242,52 @@ pub(crate) fn try_view(
         ViewBase::Component(entity, id) => (entity.to_bits(), id),
         ViewBase::Resource(id) => (0, id),
     };
-    let header = ViewHeader {
-        structural: structural_epoch().load(std::sync::atomic::Ordering::Relaxed),
-        context: context_epoch,
-        address: target.address as usize,
-        changed_tick: target.changed_tick as usize,
-        entity,
-        component: component.index() as u32,
-        this_run: target.this_run,
-        offset: 0,
-        path: 0,
+    Ok(Some(PreparedView {
+        header: ViewHeader {
+            structural: structural_epoch().load(std::sync::atomic::Ordering::Relaxed),
+            context: context_epoch,
+            address: target.address as usize,
+            changed_tick: target.changed_tick as usize,
+            entity,
+            component: component.index() as u32,
+            this_run: target.this_run,
+            offset: 0,
+            path: 0,
+        },
+        c_name,
+    }))
+}
+
+/// [`prepare_view`] made through mlua, for values pushed by mlua.
+pub(crate) fn try_view(
+    lua: &Lua,
+    reference: &ReflectReference,
+) -> Result<Option<mlua::Value>, InteropError> {
+    let Some(view) = prepare_view(lua, reference)? else {
+        return Ok(None);
     };
-    let view = new_view
-        .call::<mlua::Value>((
-            c_name,
-            LightUserData(&header as *const ViewHeader as *mut c_void),
-        ))
+    let new_view: Function = lua
+        .named_registry_value(NEW_VIEW)
         .map_err(IntoInteropError::to_bms_error)?;
-    Ok(Some(view))
+    new_view
+        .call::<mlua::Value>((
+            view.c_name,
+            LightUserData(&view.header as *const ViewHeader as *mut c_void),
+        ))
+        .map(Some)
+        .map_err(IntoInteropError::to_bms_error)
+}
+
+/// Makes and pushes a prepared view, `new_view` of view.lua called through the Lua C API. `[-0, +1, e]`: raises only
+/// on memory errors (the view's type is declared), needs 3 free slots.
+pub(crate) unsafe fn push_view(l: *mut ffi::lua_State, view: &PreparedView) {
+    unsafe {
+        // [.., new_view, c_name, header] -> [.., view]
+        ffi::lua_getfield(l, ffi::LUA_REGISTRYINDEX, NEW_VIEW_C.as_ptr());
+        ffi::lua_pushlstring(l, view.c_name.as_ptr() as *const _, view.c_name.len());
+        ffi::lua_pushlightuserdata(l, &view.header as *const ViewHeader as *mut c_void);
+        ffi::lua_call(l, 2, 1);
+    }
 }
 
 /// Declares an overlay in Lua and builds its views, see `define` in `view.lua`.

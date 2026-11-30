@@ -481,20 +481,6 @@ unsafe fn entry_from_stack(builder: &mut TableBuilder, lua: &RawLua) -> mlua::Re
 /// The context for calling a function from Lua
 pub const LUA_CALLER_CONTEXT: FunctionCallContext = FunctionCallContext::new(Language::Lua);
 
-/// The value returned by a function called from Lua, a tuple is returned as multiple values.
-pub(crate) struct LuaFunctionReturn(pub(crate) ScriptValue);
-
-impl IntoLuaMulti for LuaFunctionReturn {
-    fn into_lua_multi(self, lua: &mlua::Lua) -> mlua::Result<MultiValue> {
-        match self.0 {
-            ScriptValue::Tuple(VariadicTuple(tuple)) => {
-                MultiLuaScriptValue(tuple).into_lua_multi(lua)
-            }
-            value => LuaScriptValue(value).into_lua_multi(lua),
-        }
-    }
-}
-
 /// Fills in where in the script a function call failed, from the `line` of the call; it's only looked up for errors.
 pub(crate) fn add_call_location(
     lua: &mlua::Lua,
