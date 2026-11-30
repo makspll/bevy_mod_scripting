@@ -1,10 +1,11 @@
 -- LuaJIT views of components, see view.rs. Loaded once per Lua state with the private FFI library; returns `define`,
 -- `new_view` and `view_reference`.
 --
--- Hot paths (field reads and writes of views whose epochs hold) are FFI loads, stores and calls only: no C function,
--- so loops over views compile. Everything else goes through the view's reference.
-local ffi, resolve_address, mark_address, structural_address, context_address, header_size, target_size,
-    view_to_reference, paranoid = ...
+-- Hot paths (field reads and writes of views whose epochs hold) are FFI loads and stores only: no C function, no FFI
+-- call (the JIT assumes those write any memory, so it can't keep the epochs out of loops), so loops over views compile
+-- to plain loads and stores. Everything else goes through the view's reference.
+local ffi, resolve_address, structural_address, context_address, header_size, target_size, view_to_reference,
+    paranoid = ...
 
 local cast, istype, offsetof, sizeof, copy, typeof = ffi.cast, ffi.istype, ffi.offsetof, ffi.sizeof, ffi.copy,
     ffi.typeof
@@ -17,7 +18,6 @@ typedef struct bms_view_header {
 } bms_view_header;
 typedef struct bms_view_target { uintptr_t address; uintptr_t changed_tick; uint32_t this_run; } bms_view_target;
 typedef int32_t (*bms_view_resolve_fn)(uint64_t entity, uint32_t component, bool write, bms_view_target *out);
-typedef void (*bms_view_mark_fn)(uintptr_t changed_tick, uint32_t this_run);
 ]]
 if sizeof("bms_view_header") ~= header_size or sizeof("bms_view_target") ~= target_size then
     error("the layouts of BMS views differ between Rust and LuaJIT")
@@ -31,8 +31,9 @@ local VIEW_STRUCT = [[struct {
     const uint64_t entity; const uint32_t component; const uint32_t this_run; const uint32_t offset; const uint32_t path;
 }]]
 local BYTES = typeof("uint8_t *")
+-- a changed tick: a `Tick` is a `u32` (`TICK_IS_U32` in bevy_mod_scripting_world)
+local TICK = typeof("uint32_t *")
 local resolve = cast("bms_view_resolve_fn", resolve_address)
-local mark_changed = cast("bms_view_mark_fn", mark_address)
 -- read through non-const pointers: they change between accesses
 local STRUCTURAL = cast("uint64_t *", structural_address)
 local CONTEXT = cast("uint64_t *", context_address)
@@ -94,11 +95,21 @@ local function unview(value)
     return value
 end
 
--- a view of a field of `view`'s value: `offset` from it, at the path `name` (then `payload_name`, for options)
-local function sub_view(VIEW, view, offset, name, payload_name)
-    local path = child_path(view.path, name)
+-- the path of the field `name` (then `payload_name`, for options) of a value at `parent`
+local function field_path(parent, name, payload_name)
+    local path = child_path(parent, name)
     if payload_name then
         path = child_path(path, payload_name)
+    end
+    return path
+end
+
+-- a view of a field of `view`'s value: `offset` from it, at `path`, `root_path` if the view is a component (most are:
+-- known when the getter is made, no table lookup)
+local function sub_view(VIEW, view, offset, root_path, name, payload_name)
+    local path = root_path
+    if view.path ~= 0 then
+        path = field_path(view.path, name, payload_name)
     end
     -- not a tail call (here and in the metamethods): the JIT can't return from one through a metamethod's frame
     local child = VIEW(view.structural, view.context, view.address, view.changed_tick, view.entity, view.component,
@@ -135,8 +146,9 @@ local function view_type(description)
             local SUB = view_type(field.type)
             local VALUE = typeof(field.type.name)
             local offset, size = offsetof(name, key), sizeof(field.type.name)
+            local root_path = field_path(0, key)
             getters[key] = function(view)
-                local child = sub_view(SUB, view, offset, key)
+                local child = sub_view(SUB, view, offset, root_path, key)
                 return child
             end
             if not field.read_only then
@@ -167,9 +179,10 @@ local function view_type(description)
                 local SUB = view_type(payload.type)
                 -- the payload's offset in the struct: its address from a null struct pointer (nothing is read)
                 local offset = tonumber(cast("uintptr_t", cast(BYTES, cast(P, nil)[key].Some._0)))
+                local root_path = field_path(0, key, "_0")
                 getters[key] = function(view, address)
                     if cast(P, address)[key].tag == NONE then return nil end
-                    local child = sub_view(SUB, view, offset, key, "_0")
+                    local child = sub_view(SUB, view, offset, root_path, key, "_0")
                     return child
                 end
             end
@@ -190,7 +203,7 @@ local function view_type(description)
         if set ~= nil then
             local address, changed_tick, this_run = target(view, true)
             if changed_tick ~= 0 and set(address, value) ~= false then
-                mark_changed(changed_tick, this_run)
+                cast(TICK, changed_tick)[0] = this_run
                 return
             end
         end

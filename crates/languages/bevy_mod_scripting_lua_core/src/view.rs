@@ -33,13 +33,16 @@ use bevy_mod_scripting_bindings::{
 use bevy_mod_scripting_ffi::{OverlayInfo, ReflectFfiField, declarations};
 use bevy_mod_scripting_world::{
     ThreadWorldContainer,
-    view::{ViewBase, ViewTarget, fresh_epoch, mark_changed, structural_epoch},
+    view::{TICK_IS_U32, ViewBase, ViewTarget, fresh_epoch, structural_epoch},
 };
 use bevy_platform::collections::HashMap;
 use mlua::{Function, LightUserData, Lua, Table, ffi};
 
 use super::native::{key, raw_get_p, raw_set_p, run};
 use crate::IntoInteropError;
+
+/// view.lua sets changed ticks with 4-byte stores
+const _: () = TICK_IS_U32;
 
 /// The header of every view, `bms_view_header` in Lua. Immutable once made.
 #[repr(C)]
@@ -113,7 +116,6 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let exports: Table = lua.load(VIEWS).set_name("=bms_views").call((
         ffi_library,
         LightUserData(view_resolve as *mut c_void),
-        LightUserData(view_mark_changed as *mut c_void),
         LightUserData(structural_epoch().as_ptr() as *mut c_void),
         LightUserData(context_epoch.as_ptr() as *mut c_void),
         size_of::<ViewHeader>(),
@@ -404,13 +406,6 @@ unsafe extern "C" fn view_resolve(
         }
     }))
     .unwrap_or(3)
-}
-
-/// Marks a view's component changed after a write. Called through FFI with the tick of a writable view whose epochs
-/// are current (or of the target just looked up).
-unsafe extern "C" fn view_mark_changed(changed_tick: usize, this_run: u32) {
-    // Safety: see above
-    unsafe { mark_changed(changed_tick as *const _, this_run) }
 }
 
 /// The reference a view stands for: `[entity low bits, entity high bits, component, path names..]`, only called by

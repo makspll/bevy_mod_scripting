@@ -67,11 +67,19 @@ impl ViewBase {
 pub struct ViewTarget {
     /// The component.
     pub address: *mut u8,
-    /// Its changed tick, to be set to `this_run` by [`mark_changed`] after each write. Null for read-only targets.
+    /// Its changed tick, to be set to `this_run` by [`mark_changed`] after each write, or stored as a `u32` (see
+    /// [`TICK_IS_U32`]). Null for read-only targets.
     pub changed_tick: *const UnsafeCell<Tick>,
     /// The tick of the running code.
     pub this_run: u32,
 }
+
+/// A [`Tick`] is a `u32` holding its value (`Tick::new(n)` stores `n`), so scripts may set a changed tick with a plain
+/// 4-byte store. Checked at compile time: a type of 4 bytes, aligned to 4, has its only non-zero-sized field, the
+/// `u32` `Tick::new` takes, at offset 0; and by a test that the bits are the value.
+pub const TICK_IS_U32: () = assert!(
+    size_of::<Tick>() == 4 && align_of::<Tick>() == 4 && size_of::<UnsafeCell<Tick>>() == 4
+);
 
 /// Sets a changed tick of a [`ViewTarget`].
 ///
@@ -243,6 +251,14 @@ mod test {
             ticks.changed,
             Tick::new(target.this_run + 1),
             "marked changed"
+        );
+
+        // `TICK_IS_U32`: the bits of a tick are its value
+        let tick = Tick::new(0x1234_5678);
+        // Safety: a `Tick` is 4 bytes (`TICK_IS_U32`), every byte initialized
+        assert_eq!(
+            unsafe { *(&tick as *const Tick as *const u32) },
+            0x1234_5678
         );
     }
 }
