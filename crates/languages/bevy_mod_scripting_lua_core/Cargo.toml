@@ -22,22 +22,24 @@ lua51 = ["mlua/lua51"]
 lua52 = ["mlua/lua52"]
 lua53 = ["mlua/lua53"]
 lua54 = ["mlua/lua54"]
-luajit = ["mlua/luajit"]
-luajit52 = ["mlua/luajit52"]
+# views of components over their C overlays, see `view.rs`
+luajit = ["mlua/luajit", "dep:bevy_mod_scripting_ffi"]
+luajit52 = ["mlua/luajit52", "dep:bevy_mod_scripting_ffi"]
 luau = ["mlua/luau"]
 
 [dependencies]
 bevy_asset = { workspace = true, default-features = false, features = [] }
+bevy_ecs = { workspace = true, default-features = false, features = [] }
 bevy_platform = { workspace = true, default-features = false, features = [] }
 bevy_mod_scripting_asset = { workspace = true }
 bevy_mod_scripting_bindings = { workspace = true }
 bevy_mod_scripting_bindings_domain = { workspace = true }
+bevy_mod_scripting_ffi = { workspace = true, optional = true }
 bevy_mod_scripting_world = { workspace = true }
 mlua = { workspace = true, features = ["vendored", "send", "macros"] }
 profiling = { workspace = true }
 
 [dev-dependencies]
-bevy_ecs = { workspace = true, default-features = false, features = [] }
 bevy_reflect = { workspace = true, default-features = false, features = [] }
 
 [lints]

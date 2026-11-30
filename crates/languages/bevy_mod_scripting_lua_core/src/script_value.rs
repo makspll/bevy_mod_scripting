@@ -206,6 +206,11 @@ impl FromLua for LuaScriptValue {
                 {
                     Ok(LuaScriptValue(value))
                 }
+                // views stand for references
+                #[cfg(any(feature = "luajit", feature = "luajit52"))]
+                ffi::LUA_TCDATA if let Some(value) = super::view::view_reference_at(state, idx) => {
+                    Ok(LuaScriptValue(value))
+                }
                 _ => non_table_value(Value::from_stack(idx, lua)?).map(LuaScriptValue),
             }
         }
@@ -228,7 +233,12 @@ fn non_table_value(value: Value) -> mlua::Result<ScriptValue> {
             ScriptValue::Function(
                 DynamicScriptFunction::from(
                     move |_context: FunctionCallContext, args: VecDeque<ScriptValue>| {
-                        match called.call::<MultiLuaScriptValue>(MultiLuaScriptValue(args)) {
+                        let call = || called.call::<MultiLuaScriptValue>(MultiLuaScriptValue(args));
+                        let result = match called.weak_lua().try_upgrade() {
+                            Some(lua) => crate::enter_script(&lua, call),
+                            None => call(),
+                        };
+                        match result {
                             Ok(v) => v.into_script_value(),
                             Err(e) => ScriptValue::Error(InteropError::external(Box::new(e))),
                         }

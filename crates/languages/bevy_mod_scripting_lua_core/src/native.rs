@@ -256,6 +256,11 @@ pub(crate) unsafe fn script_value_at(
         {
             return Ok(value);
         }
+        // views stand for references
+        #[cfg(any(feature = "luajit", feature = "luajit52"))]
+        if let Some(value) = super::view::view_reference_at(l, idx) {
+            return Ok(value);
+        }
         with_raw(l, |_, raw| value_at(raw, l, idx))
     }
 }

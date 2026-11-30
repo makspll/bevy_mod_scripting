@@ -118,9 +118,11 @@ fn register_plugin_globals(lua: &mut Lua) -> Result<(), mlua::Error> {
                                     .map(LuaScriptValue)
                                     .collect::<Variadic<_>>();
 
-                                func.call::<LuaScriptValue>(args)
-                                    .map_err(IntoInteropError::to_bms_error)
-                                    .map(ScriptValue::from)
+                                bevy_mod_scripting_lua_core::enter_script(lua, || {
+                                    func.call::<LuaScriptValue>(args)
+                                        .map_err(IntoInteropError::to_bms_error)
+                                        .map(ScriptValue::from)
+                                })
                             },
                         ),
                     )
@@ -163,6 +165,14 @@ impl Default for LuaScriptingPlugin {
 impl Plugin for LuaScriptingPlugin {
     fn build(&self, app: &mut App) {
         self.scripting_plugin.build(app);
+        // components with a built-in overlay are views on LuaJIT
+        #[cfg(any(feature = "luajit", feature = "luajit52"))]
+        bevy_mod_scripting_lua_core::register_overlay_type_data(
+            &mut app
+                .world_mut()
+                .get_resource_or_init::<bevy_ecs::reflect::AppTypeRegistry>()
+                .write(),
+        );
     }
 
     fn finish(&self, app: &mut App) {
@@ -187,9 +197,7 @@ fn load_lua_content_into_context(
         .iter()
         .try_for_each(|init| init(context_key, context))?;
 
-    context
-        .load(content)
-        .exec()
+    bevy_mod_scripting_lua_core::enter_script(context, || context.load(content).exec())
         .map_err(IntoInteropError::to_bms_error)?;
 
     Ok(())
@@ -266,16 +274,16 @@ pub fn lua_handler(
         }
     };
 
-    let input = MultiValue::from_vec(
-        args.into_iter()
-            .map(|arg| LuaScriptValue::from(arg).into_lua(context))
-            .collect::<Result<_, _>>()
-            .map_err(IntoInteropError::to_bms_error)?,
-    );
-
-    let out = handler
-        .call::<LuaScriptValue>(input)
-        .map_err(IntoInteropError::to_bms_error)?;
+    // the arguments are made inside the script code, so their views are current in it
+    let out = bevy_mod_scripting_lua_core::enter_script(context, || {
+        let input = MultiValue::from_vec(
+            args.into_iter()
+                .map(|arg| LuaScriptValue::from(arg).into_lua(context))
+                .collect::<Result<_, _>>()?,
+        );
+        handler.call::<LuaScriptValue>(input)
+    })
+    .map_err(IntoInteropError::to_bms_error)?;
 
     Ok(out.into())
 }

@@ -548,6 +548,26 @@ fn expected_values(fields: &[Field], i: usize, p: &TokenStream) -> Vec<TokenStre
         .collect()
 }
 
+/// The `OverlayField`s of the fields scripts can name: data fields which aren't `#[opaque]`.
+fn script_fields<'a>(
+    fields: &'a [Field],
+    ffi: &'a TokenStream,
+) -> impl Iterator<Item = TokenStream> + 'a {
+    fields
+        .iter()
+        .filter_map(move |Field { ident, kind }| match kind {
+            Kind::Data {
+                ty, opaque: false, ..
+            } => {
+                let name = lit(ident.to_string());
+                Some(quote! {
+                    #ffi::OverlayField { name: #name, info: #ffi::overlay_info::<#ty> }
+                })
+            }
+            _ => None,
+        })
+}
+
 fn struct_fields<'a>(
     fields: &'a [Field],
     owner: &'a str,
@@ -694,6 +714,7 @@ impl Overlay {
             }
             Kind::Pad { .. } | Kind::Zst { .. } => None,
         });
+        let script_fields = script_fields(fields, &ffi);
 
         quote! {
             #[doc = #overlay_doc]
@@ -720,6 +741,7 @@ impl Overlay {
                     &#name::__LAYOUT.always_initialized_mask::<{ #p::size_of::<#target>() }>();
                 const NICHE_FREE: bool = true #(#niche_free)*;
                 const C_READ_ONLY: bool = #read_only;
+                const FIELDS: &'static [#ffi::OverlayField] = &[#(#script_fields),*];
                 const C_DECL: #ffi::CDecl = #ffi::CDecl {
                     name: #c_name,
                     cdef: #p::concatcp!(
@@ -950,6 +972,24 @@ impl EnumOverlay {
                 }
             }
         });
+        let overlay_variants = variants.iter().map(|v| {
+            let konst = format_ident!("TAG_{}", v.ident);
+            let vname = lit(v.ident.to_string());
+            let tag = if v.untagged {
+                quote!(&[])
+            } else {
+                quote!(&<#tag_int>::to_ne_bytes(#name::#konst))
+            };
+            let fields = script_fields(&v.fields, &ffi);
+            quote! {
+                #ffi::OverlayVariant {
+                    name: #vname,
+                    tag: #tag,
+                    tag_offset: #tag_offset,
+                    fields: &[#(#fields),*],
+                }
+            }
+        });
         let untagged = match untagged_idx {
             Some(i) => quote!(::core::option::Option::Some(#i)),
             None => quote!(::core::option::Option::None),
@@ -1160,6 +1200,7 @@ impl EnumOverlay {
                 const ALWAYS_INITIALIZED_MASK: &'static [bool] = &#name::__LAYOUT.always_initialized_mask::<{ #size }>();
                 const NICHE_FREE: bool = false;
                 const VARIANTS: &'static [#ffi::layout::VariantBytes] = &[#(#variant_bytes),*];
+                const OVERLAY_VARIANTS: &'static [#ffi::OverlayVariant] = &[#(#overlay_variants),*];
                 const C_DECL: #ffi::CDecl = #ffi::CDecl {
                     name: #c_name,
                     cdef: #p::concatcp!(

@@ -1,0 +1,233 @@
+-- LuaJIT views of components, see view.rs. Loaded once per Lua state with the private FFI library; returns `define`,
+-- `new_view` and `view_reference`.
+--
+-- Hot paths (field reads and writes of views whose epochs hold) are FFI loads, stores and calls only: no C function,
+-- so loops over views compile. Everything else goes through the view's reference.
+local ffi, resolve_address, mark_address, structural_address, context_address, header_size, target_size,
+    view_to_reference, paranoid = ...
+
+local cast, istype, offsetof, sizeof, copy, typeof = ffi.cast, ffi.istype, ffi.offsetof, ffi.sizeof, ffi.copy,
+    ffi.typeof
+local error, type, tostring, tonumber, ipairs, unpack = error, type, tostring, tonumber, ipairs, unpack
+
+ffi.cdef [[
+typedef struct bms_view_header {
+    uint64_t structural; uint64_t context; uintptr_t address; uintptr_t changed_tick; uint64_t entity;
+    uint32_t component; uint32_t this_run; uint32_t offset; uint32_t path;
+} bms_view_header;
+typedef struct bms_view_target { uintptr_t address; uintptr_t changed_tick; uint32_t this_run; } bms_view_target;
+typedef int32_t (*bms_view_resolve_fn)(uint64_t entity, uint32_t component, bool write, bms_view_target *out);
+typedef void (*bms_view_mark_fn)(uintptr_t changed_tick, uint32_t this_run);
+]]
+if sizeof("bms_view_header") ~= header_size or sizeof("bms_view_target") ~= target_size then
+    error("the layouts of BMS views differ between Rust and LuaJIT")
+end
+
+local HEADER = typeof("bms_view_header")
+local HEADER_PTR = typeof("bms_view_header *")
+local BYTES = typeof("uint8_t *")
+local resolve = cast("bms_view_resolve_fn", resolve_address)
+local mark_changed = cast("bms_view_mark_fn", mark_address)
+-- read through non-const pointers: they change between accesses
+local STRUCTURAL = cast("uint64_t *", structural_address)
+local CONTEXT = cast("uint64_t *", context_address)
+local TARGET = ffi.new("bms_view_target")
+local FAILURES = {
+    "the component of this view no longer exists",
+    "the component of this view can't be accessed here",
+    "looking up the component of this view panicked",
+}
+
+-- the address of the viewed value, its row's changed tick (0: read only) and the running tick
+local function target(header, write)
+    if header.structural == STRUCTURAL[0] and header.context == CONTEXT[0] then
+        if paranoid then
+            -- debug builds look every access up again: a stale cached address means an epoch bump is missing
+            if resolve(header.entity, header.component, false, TARGET) ~= 0
+                or TARGET.address ~= header.address then
+                error("a BMS view's cached address is stale: a structural change didn't bump the epoch")
+            end
+        end
+        return header.address + header.offset, header.changed_tick, header.this_run
+    end
+    local failure = resolve(header.entity, header.component, write, TARGET)
+    if failure ~= 0 then
+        error(FAILURES[failure] or "the component of this view can't be found", 3)
+    end
+    return TARGET.address + header.offset, TARGET.changed_tick, TARGET.this_run
+end
+
+-- field paths from the component, as reflection paths for references: `PATH_NAMES[id]`
+local PATH_NAMES = { [0] = {} }
+local CHILDREN = { [0] = {} }
+local function child_path(parent, name)
+    local children = CHILDREN[parent]
+    local id = children[name]
+    if id == nil then
+        id = #PATH_NAMES + 1
+        local names = { unpack(PATH_NAMES[parent]) }
+        names[#names + 1] = name
+        PATH_NAMES[id], CHILDREN[id] = names, {}
+        children[name] = id
+    end
+    return id
+end
+
+local IS_VIEW = {}
+
+-- the reference a view stands for
+local function reference_of(view)
+    local header = view.h
+    local entity = header.entity
+    return view_to_reference(tonumber(entity % 4294967296ULL), tonumber(entity / 4294967296ULL),
+        header.component, unpack(PATH_NAMES[header.path]))
+end
+
+local function unview(value)
+    if type(value) == "cdata" and IS_VIEW[tonumber(typeof(value))] then
+        return reference_of(value)
+    end
+    return value
+end
+
+-- a view of a field of `header`'s value: `offset` from it, at the path `name` (then `payload_name`, for options)
+local function sub_view(VIEW, header, offset, name, payload_name)
+    local child = HEADER(header)
+    child.offset = header.offset + offset
+    child.path = child_path(header.path, name)
+    if payload_name then
+        child.path = child_path(child.path, payload_name)
+    end
+    return VIEW(child)
+end
+
+local VIEWS, DECLARED = {}, {}
+
+-- the view type of a struct overlay, see `describe` in view.rs
+local function view_type(description)
+    local name = description.name
+    if VIEWS[name] then
+        return VIEWS[name]
+    end
+    local VIEW = typeof("struct { const bms_view_header h; }")
+    VIEWS[name] = VIEW
+    IS_VIEW[tonumber(VIEW)] = true
+    local P = typeof(name .. " *")
+    local getters, setters = {}, {}
+
+    for _, field in ipairs(description.fields) do
+        local key = field.name
+        if field.kind == "scalar" then
+            if field.wide then
+                getters[key] = function(_, address) return tonumber(cast(P, address)[key]) end
+            else
+                getters[key] = function(_, address) return cast(P, address)[key] end
+            end
+            if not field.read_only then
+                setters[key] = function(address, value) cast(P, address)[key] = value end
+            end
+        elseif field.kind == "struct" then
+            local SUB = view_type(field.type)
+            local VALUE = typeof(field.type.name)
+            local offset, size = offsetof(name, key), sizeof(field.type.name)
+            getters[key] = function(view) return sub_view(SUB, view.h, offset, key) end
+            if not field.read_only then
+                -- copies another view of the same type, or a value of it; anything else writes through references
+                setters[key] = function(address, value)
+                    local from
+                    if istype(SUB, value) then
+                        from = cast(BYTES, (target(value.h, false)))
+                    elseif istype(VALUE, value) then
+                        from = value
+                    else
+                        return false
+                    end
+                    copy(cast(BYTES, address) + offset, from, size)
+                end
+            end
+        elseif field.kind == "option" then
+            local NONE, payload = field.none_tag, field.payload
+            if payload.kind == "scalar" then
+                local wide = payload.wide
+                getters[key] = function(_, address)
+                    local option = cast(P, address)[key]
+                    if option.tag == NONE then return nil end
+                    if wide then return tonumber(option.Some._0) end
+                    return option.Some._0
+                end
+            elseif payload.kind == "struct" then
+                local SUB = view_type(payload.type)
+                -- the payload's offset in the struct: its address from a null struct pointer (nothing is read)
+                local offset = tonumber(cast("uintptr_t", cast(BYTES, cast(P, nil)[key].Some._0)))
+                getters[key] = function(view, address)
+                    if cast(P, address)[key].tag == NONE then return nil end
+                    return sub_view(SUB, view.h, offset, key, "_0")
+                end
+            end
+        end
+    end
+
+    local metatable = {}
+    metatable.__index = function(view, key)
+        local get = getters[key]
+        if get ~= nil then
+            return get(view, (target(view.h, false)))
+        end
+        return reference_of(view)[key]
+    end
+    metatable.__newindex = function(view, key, value)
+        local set = setters[key]
+        if set ~= nil then
+            local address, changed_tick, this_run = target(view.h, true)
+            if changed_tick ~= 0 and set(address, value) ~= false then
+                mark_changed(changed_tick, this_run)
+                return
+            end
+        end
+        reference_of(view)[key] = unview(value)
+    end
+    metatable.__tostring = function(view) return tostring(reference_of(view)) end
+    metatable.__eq = function(a, b) return unview(a) == unview(b) end
+    metatable.__lt = function(a, b) return unview(a) < unview(b) end
+    metatable.__le = function(a, b) return unview(a) <= unview(b) end
+    metatable.__add = function(a, b) return unview(a) + unview(b) end
+    metatable.__sub = function(a, b) return unview(a) - unview(b) end
+    metatable.__mul = function(a, b) return unview(a) * unview(b) end
+    metatable.__div = function(a, b) return unview(a) / unview(b) end
+    metatable.__mod = function(a, b) return unview(a) % unview(b) end
+    metatable.__pow = function(a, b) return unview(a) ^ unview(b) end
+    metatable.__unm = function(a) return -reference_of(a) end
+    metatable.__len = function(a) return #reference_of(a) end
+    ffi.metatype(VIEW, metatable)
+    return VIEW
+end
+
+-- declares the C types of an overlay (each once) and builds its view type
+local function define(declarations, description)
+    for _, declaration in ipairs(declarations) do
+        local name, cdef = declaration[1], declaration[2]
+        local declared = DECLARED[name]
+        if declared == nil then
+            ffi.cdef(cdef)
+            DECLARED[name] = cdef
+        elseif declared ~= cdef then
+            error("two different overlays are named `" .. name .. "` in C, rename one with `#[c_name = \"..\"]`")
+        end
+    end
+    view_type(description)
+end
+
+-- a view of the overlay `name` from the header at `header_address`
+local function new_view(name, header_address)
+    return VIEWS[name](cast(HEADER_PTR, header_address)[0])
+end
+
+-- the reference a view stands for, or nil
+local function view_reference(value)
+    if type(value) == "cdata" and IS_VIEW[tonumber(typeof(value))] then
+        return reference_of(value)
+    end
+    return nil
+end
+
+return { define = define, new_view = new_view, view_reference = view_reference }
