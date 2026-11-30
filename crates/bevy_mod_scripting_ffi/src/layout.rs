@@ -153,8 +153,11 @@ impl Layout<'_> {
                     while probe_idx < probes.len() {
                         if let Some(expected) = &probes[probe_idx].expected[field_idx] {
                             field_probed = true;
-                            let (expected_mask, tag_len) = expected_mask(&field.kind, expected);
-                            if field_byte >= tag_len && expected_mask[field_byte] {
+                            let (expected_mask, tag_offset, tag_len) =
+                                expected_mask(&field.kind, expected);
+                            let in_tag =
+                                field_byte >= tag_offset && field_byte < tag_offset + tag_len;
+                            if !in_tag && expected_mask[field_byte] {
                                 probed_somewhere = true;
                                 // SAFETY: `expected_mask` marks the bytes the value initializes
                                 nonzero_somewhere |=
@@ -377,10 +380,13 @@ impl Layout<'_> {
     }
 }
 
-/// An enum overlay as declared: a tag at offset 0, and per variant a payload that starts after it.
+/// An enum overlay as declared: a tag at offset 0, and per variant a payload that starts after it. A niche enum has
+/// one `#[untagged]` variant instead, whose fields hold the tag bytes (possibly after pads): the other variants are
+/// invalid values of them.
 ///
 /// The C type is a union of the tag and one struct per data variant, each starting with the tag:
-/// `union { const uint8_t tag; struct { const uint8_t _tag; float _0; } Some; }`.
+/// `union { const uint8_t tag; struct { const uint8_t _tag; float _0; } Some; }`, or for a niche enum
+/// `union { const uint32_t tag; struct { const uint32_t _0; } Some; }` (`Option<NonZeroU32>`, `TAG_None` = 0).
 pub struct EnumLayout<'a> {
     /// The overlay's Rust name, for errors
     pub overlay: &'static str,
@@ -396,6 +402,10 @@ pub struct EnumLayout<'a> {
     pub align_of_overlay: usize,
     /// The `#[tag]` width in bytes
     pub tag_len: usize,
+    /// The bytes of the pads before the tag, only with an `#[untagged]` variant
+    pub tag_offset: usize,
+    /// The index of the `#[untagged]` variant of a niche enum
+    pub untagged: Option<usize>,
     /// Every variant, in declaration order
     pub variants: &'a [Variant<'a>],
 }
@@ -425,9 +435,14 @@ impl EnumLayout<'_> {
     /// mask   T  T  T  T   F  F  F  F   F  F  F  F     payload bytes depend on the variant
     /// ```
     pub const fn always_initialized_mask<const N: usize>(&self) -> [bool; N] {
-        let mut out = [false; N];
-        let mut tag_byte = 0;
-        while tag_byte < self.tag_len && tag_byte < N {
+        self.with_tag(&[false; N])
+    }
+
+    /// `mask` with the tag bytes set.
+    const fn with_tag<const N: usize>(&self, mask: &[bool; N]) -> [bool; N] {
+        let mut out = *mask;
+        let mut tag_byte = self.tag_offset;
+        while tag_byte < self.tag_offset + self.tag_len && tag_byte < N {
             out[tag_byte] = true;
             tag_byte += 1;
         }
@@ -443,19 +458,14 @@ impl EnumLayout<'_> {
     /// Empty    T  T  T  T   F  F  F  F   F  F  F  F     tag
     /// ```
     pub const fn variant_mask<const N: usize>(&self, variant_idx: usize) -> [bool; N] {
-        let mut out = self.variants[variant_idx].layout.mask_where::<N>(None);
-        let mut tag_byte = 0;
-        while tag_byte < self.tag_len && tag_byte < N {
-            out[tag_byte] = true;
-            tag_byte += 1;
-        }
-        out
+        self.with_tag(&self.variants[variant_idx].layout.mask_where::<N>(None))
     }
 
     /// Variant `variant_idx` as a writer outside Rust leaves it: the tag and the declared fields from its probe
-    /// `image`, 0xFF in every other byte (pads, undeclared tail, padding inside fields). Reading this back as the real
-    /// type and finding variant `variant_idx` proves the declared tag is the whole tag: an undeclared tag byte would be
-    /// 0xFF here. `N` is the real type's size.
+    /// `image`, `fill` in every other byte (pads, undeclared tail, padding inside fields). Reading this back as the
+    /// real type and finding variant `variant_idx`, with `fill` 0x00 and 0xFF, proves the declared tag is the whole
+    /// tag: an undeclared tag byte reads as two different values, and a variant has one tag. One fill isn't enough
+    /// when the real byte equals it in every variant (0xFF for negative discriminants). `N` is the real type's size.
     ///
     /// ```text
     /// Wide { N, S(u32) }, whose real tag is 4 bytes, declared wrongly as #[tag] tag: [u8; 1]
@@ -465,15 +475,21 @@ impl EnumLayout<'_> {
     /// read back as Wide        tag 0xFFFFFF01 is no variant → "enum value has invalid tag: 0xffffff01"
     ///
     /// declared as #[tag] tag: [u8; 4], poisoned equals the image and reads back as S ✓
+    ///
+    /// NegativeTag (repr(i32): A(u32) = -1, B = -2), declared as #[tag] tag: [u8; 1]
+    /// image of B               FE FF FF FF
+    /// fill 0xFF                FE FF FF FF   reads back as B, the undeclared bytes happen to be right
+    /// fill 0x00                FE 00 00 00   tag 0x000000FE is no variant → "enum value has invalid tag"
     /// ```
     pub const fn poisoned<const N: usize>(
         &self,
         variant_idx: usize,
         image: &[MaybeUninit<u8>],
+        fill: u8,
     ) -> [MaybeUninit<u8>; N] {
-        let mut out = [MaybeUninit::new(0xFF); N];
-        let mut tag_byte = 0;
-        while tag_byte < self.tag_len {
+        let mut out = [MaybeUninit::new(fill); N];
+        let mut tag_byte = self.tag_offset;
+        while tag_byte < self.tag_offset + self.tag_len {
             out[tag_byte] = image[tag_byte];
             tag_byte += 1;
         }
@@ -525,13 +541,13 @@ impl EnumLayout<'_> {
     pub const fn check<const N: usize>(&self, probes: &[VariantProbe]) {
         let (overlay, target) = (self.overlay, self.target);
         // first, as a niche usually also changes the size: the compiler keeps the tag inside the payload instead of in
-        // the declared tag bytes
+        // the declared tag bytes. The `#[untagged]` variant is where a niche enum keeps it, declared.
         let mut variant_idx = 0;
         while variant_idx < self.variants.len() {
             let variant = &self.variants[variant_idx];
             let fields = variant.layout.fields;
             let mut field_idx = 0;
-            while field_idx < fields.len() {
+            while field_idx < fields.len() && !self.is_untagged(variant_idx) {
                 if let FieldKind::Data {
                     niche_free: false, ..
                 } = fields[field_idx].kind
@@ -556,6 +572,21 @@ impl EnumLayout<'_> {
                 "`", display: overlay, "` has a different alignment than `", display: target, "`"
             );
         }
+        // a niche enum's tag is bytes of the `#[untagged]` variant's fields, so C reads them in every variant
+        if let Some(untagged_idx) = self.untagged {
+            let fields_mask = self.variants[untagged_idx].layout.mask_where::<N>(None);
+            let mut tag_byte = self.tag_offset;
+            while tag_byte < self.tag_offset + self.tag_len {
+                if tag_byte >= N || !fields_mask[tag_byte] {
+                    let untagged_name = self.variants[untagged_idx].name;
+                    concat_panic!(
+                        "the tag of `", display: overlay, "` must lie inside the fields of `", display: overlay,
+                        "::", display: untagged_name, "`, the `#[untagged]` variant holding it"
+                    );
+                }
+                tag_byte += 1;
+            }
+        }
         let mut variant_idx = 0;
         while variant_idx < self.variants.len() {
             let (variant, variant_probe) = (&self.variants[variant_idx], &probes[variant_idx]);
@@ -566,8 +597,8 @@ impl EnumLayout<'_> {
                 );
             }
             // every tag byte is read: const eval rejects reading padding, so a tag over padding fails here
-            let (image, mut tag_byte) = (variant_probe.probe.image, 0);
-            while tag_byte < self.tag_len {
+            let (image, mut tag_byte) = (variant_probe.probe.image, self.tag_offset);
+            while tag_byte < self.tag_offset + self.tag_len {
                 // SAFETY: not at runtime, const eval reports an uninitialized byte as an error
                 let _ = unsafe { image[tag_byte].assume_init() };
                 tag_byte += 1;
@@ -585,11 +616,11 @@ impl EnumLayout<'_> {
                 // `TagWidth` keeps tags at 16 bytes or fewer
                 let all_true = [true; 16];
                 let tag_mask = all_true.split_at(self.tag_len).0;
-                let (first_image, second_image) = (
+                let (first_image, second_tag) = (
                     probes[first_idx].probe.image,
-                    probes[second_idx].probe.image,
+                    probes[second_idx].probe.image.split_at(self.tag_offset).1,
                 );
-                if masked_eq(first_image, 0, second_image, tag_mask) {
+                if masked_eq(first_image, self.tag_offset, second_tag, tag_mask) {
                     let (first, second) = (
                         self.variants[first_idx].name,
                         self.variants[second_idx].name,
@@ -604,45 +635,59 @@ impl EnumLayout<'_> {
             first_idx += 1;
         }
     }
+
+    /// Whether `variant_idx` is the `#[untagged]` variant.
+    const fn is_untagged(&self, variant_idx: usize) -> bool {
+        matches!(self.untagged, Some(untagged_idx) if untagged_idx == variant_idx)
+    }
 }
 
 /// One variant of an enum overlay, for probing enum fields of other overlays: see [`FfiField::VARIANTS`].
 pub struct VariantBytes {
-    /// Its tag, as it is in memory
+    /// Its tag, as it is in memory, at `tag_offset`. Empty for the `#[untagged]` variant of a niche enum, which is
+    /// every value whose tag bytes match no other variant's tag
     pub tag: &'static [u8],
+    /// Where the tag starts, after the pads before it
+    pub tag_offset: usize,
     /// The bytes it initializes: the tag and its declared fields
     pub initialized_mask: &'static [bool],
 }
 
-/// The bytes `expected` initializes in a field, and how many of them lead as a tag: for an enum field its variant's
-/// (see [`variant_of`]), else the field type's [`FfiField::ALWAYS_INITIALIZED_MASK`].
+/// The bytes `expected` initializes in a field, and where its compiler-chosen tag is (offset, length): for an enum
+/// field its variant's (see [`variant_of`]), else the field type's [`FfiField::ALWAYS_INITIALIZED_MASK`] and no tag.
 ///
 /// ```text
-/// y: f32 = 2.2                        cd cc 0c 40                            → [T; 4], tag_len 0
+/// y: f32 = 2.2                        cd cc 0c 40                            → [T; 4], no tag
 /// shape: Shape = Rect { w: 1.1, h: 2.2 }
 ///   expected.bytes                    01 00 00 00 | cd cc 8c 3f | cd cc 0c 40
 ///   ALWAYS_INITIALIZED_MASK           T  T  T  T    F  F  F  F    F  F  F  F   tag only: w, h unchecked
-///   Rect's initialized_mask           T  T  T  T    T  T  T  T    T  T  T  T   → this, tag_len 4
+///   Rect's initialized_mask           T  T  T  T    T  T  T  T    T  T  T  T   → this, tag (0, 4)
+/// target: Option<Entity> = Some(..)   the untagged variant: its tag bytes are the probe's index, no tag
 /// ```
 ///
-/// `tag_len` lets the non-zero rule skip the tag, which the compiler chose and may contain zeros.
-const fn expected_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool], usize) {
+/// The tag lets the non-zero rule skip bytes the compiler chose, which may contain zeros.
+const fn expected_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool], usize, usize) {
     let FieldKind::Data {
         always_initialized_mask,
         variants,
         ..
     } = kind
     else {
-        return (&[], 0);
+        return (&[], 0, 0);
     };
     match variant_of(variants, expected.bytes) {
-        Some(variant) => (variant.initialized_mask, variant.tag.len()),
-        None => (always_initialized_mask, 0),
+        Some(variant) => (
+            variant.initialized_mask,
+            variant.tag_offset,
+            variant.tag.len(),
+        ),
+        None => (always_initialized_mask, 0, 0),
     }
 }
 
-/// Which variant a real enum value is, read from its bytes like C would: the one whose tag it starts with. `None` if
-/// `variants` is empty (not an enum). Panics if no tag matches, which a real value of a checked enum can't do.
+/// Which variant a real enum value is, read from its bytes like C would: the one whose tag it has at the tag offset,
+/// else the `#[untagged]` variant of a niche enum. `None` if `variants` is empty (not an enum). Panics if no variant
+/// fits, which a real value of a checked enum can't do.
 ///
 /// Struct overlays only see their fields as bytes and a [`FieldKind`], not the enum type, so they can't `match`. The
 /// tag lookup is sound because the enum's own overlay proved its tags distinct and whole, and `variants` holds the
@@ -652,6 +697,9 @@ const fn expected_mask(kind: &FieldKind, expected: &Expected) -> (&'static [bool
 /// variants      Circle: 00 00 00 00   Rect: 01 00 00 00   Empty: 02 00 00 00
 /// value         01 00 00 00 | cd cc 8c 3f | cd cc 0c 40
 ///               ^^^^^^^^^^^ starts with Rect's tag → Some(Rect)
+///
+/// Option<NonZeroU32>: None: 00 00 00 00, Some: untagged
+/// value         07 00 00 00   no tag matches → Some(Some)
 /// ```
 const fn variant_of(
     variants: &'static [VariantBytes],
@@ -660,19 +708,27 @@ const fn variant_of(
     if variants.is_empty() {
         return None;
     }
-    let mut variant_idx = 0;
+    let (mut variant_idx, mut untagged) = (0, None);
     while variant_idx < variants.len() {
-        let tag = variants[variant_idx].tag;
-        let (mut tag_byte, mut tag_matches) = (0, true);
-        while tag_byte < tag.len() && tag_matches {
-            // SAFETY: every value of an enum initializes its tag
-            tag_matches = unsafe { value[tag_byte].assume_init() } == tag[tag_byte];
-            tag_byte += 1;
-        }
-        if tag_matches {
-            return Some(&variants[variant_idx]);
+        let variant = &variants[variant_idx];
+        if variant.tag.is_empty() {
+            untagged = Some(variant);
+        } else {
+            let (mut tag_byte, mut tag_matches) = (0, true);
+            while tag_byte < variant.tag.len() && tag_matches {
+                // SAFETY: every value of an enum initializes its tag
+                tag_matches = unsafe { value[variant.tag_offset + tag_byte].assume_init() }
+                    == variant.tag[tag_byte];
+                tag_byte += 1;
+            }
+            if tag_matches {
+                return Some(variant);
+            }
         }
         variant_idx += 1;
+    }
+    if let Some(untagged) = untagged {
+        return Some(untagged);
     }
     // `VARIANTS` lists every variant (exhaustive `match`) with the tag of a real value, so a real value matches one;
     // falling back to the tag-only mask instead would silently stop checking the payload

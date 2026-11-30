@@ -12,6 +12,7 @@ categories.workspace = true
 readme.workspace = true
 
 [dependencies]
+bevy_ecs = { workspace = true }
 bevy_mod_scripting_derive = { workspace = true }
 const_format = { workspace = true }
 const_panic = { workspace = true }

@@ -2,15 +2,20 @@
 
 use crate::unsafe_c_overlay;
 
-/// The tag width of `Option<T>` for a niche-free `T`: rustc widens the tag up to the payload's alignment (16 bytes for
-/// glam's SIMD `Vec4`). A wrong guess fails the build: the tag reads padding, the payload probe fails, or the poisoned
-/// round trip isn't a valid `Option`.
+/// The tag width of `Option<T>` for a niche-free `T`: rustc widens the tag to the payload's alignment when an integer
+/// has exactly that size and alignment on the target (`Integer::for_align`), else keeps one byte. glam's SIMD `Vec4`
+/// gets a 16-byte tag on x86_64 (`u128` is 16-aligned there), a 1-byte one on s390x (8-aligned `u128`). A wrong guess
+/// fails the build: the tag reads padding, the payload probe fails, or the poisoned round trip isn't a valid `Option`.
 const fn tag_len<T>() -> usize {
-    if align_of::<T>() < 16 {
-        align_of::<T>()
-    } else {
-        16
-    }
+    let align = align_of::<T>();
+    let widens = match align {
+        2 => align_of::<u16>() == 2,
+        4 => align_of::<u32>() == 4,
+        8 => align_of::<u64>() == 8,
+        16 => align_of::<u128>() == 16,
+        _ => false,
+    };
+    if widens { align } else { 1 }
 }
 
 macro_rules! options {
@@ -56,4 +61,32 @@ options! {
     glam::UVec2 as OptionUVec2C = glam::UVec2::new(0x1122_3344, 0x5566_7788);
     glam::UVec3 as OptionUVec3C = glam::UVec3::new(0x1122_3344, 0x5566_7788, 0x1A2B_3C4D);
     glam::UVec4 as OptionUVec4C = glam::UVec4::new(0x1122_3344, 0x5566_7788, 0x1A2B_3C4D, 0x5E6F_7A1B);
+}
+
+macro_rules! nonzero_options {
+    ($($ty:ident as $name:ident = $probe:expr;)*) => {$(
+        unsafe_c_overlay! {
+            // SAFETY: niche-filled, `None` is the invalid zero of `Some`'s field (checked)
+            enum Option<core::num::$ty> as $name {
+                #[tag] tag: [u8; size_of::<core::num::$ty>()],
+                #[untagged]
+                #[probe(Some(core::num::$ty::new($probe).unwrap()))]
+                Some { #[probe = core::num::$ty::new($probe).unwrap()] _0: core::num::$ty },
+                None {},
+            }
+        }
+    )*};
+}
+
+nonzero_options! {
+    NonZeroU8 as OptionNonZeroU8C = 0x11;
+    NonZeroU16 as OptionNonZeroU16C = 0x1122;
+    NonZeroU32 as OptionNonZeroU32C = 0x1122_3344;
+    NonZeroU64 as OptionNonZeroU64C = 0x1122_3344_5566_7788;
+    NonZeroI8 as OptionNonZeroI8C = 0x11;
+    NonZeroI16 as OptionNonZeroI16C = 0x1122;
+    NonZeroI32 as OptionNonZeroI32C = 0x1122_3344;
+    NonZeroI64 as OptionNonZeroI64C = 0x1122_3344_5566_7788;
+    NonZeroUsize as OptionNonZeroUSizeC = usize::from_ne_bytes([0x11; size_of::<usize>()]);
+    NonZeroIsize as OptionNonZeroISizeC = isize::from_ne_bytes([0x11; size_of::<isize>()]);
 }

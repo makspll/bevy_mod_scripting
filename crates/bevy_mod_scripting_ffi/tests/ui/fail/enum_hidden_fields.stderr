@@ -6,7 +6,7 @@ error[E0063]: missing field `1` in initializer of `NicheFill`
    |
    = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0063]: missing field `1` in initializer of `Single`
+error[E0063]: missing field `1` in initializer of `foreign::Single`
   --> tests/ui/fail/enum_hidden_fields.rs:21:9
    |
 21 |         A { #[pad] _p0: [u8; 3], #[probe = 0x11] _0: u8 },

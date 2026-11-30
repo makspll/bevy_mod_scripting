@@ -220,6 +220,78 @@ impl Holder {
     }
 }
 
+/// Like bevy's `Entity`: a private niche field, before the generation on little-endian and after it on big-endian.
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+pub struct Id {
+    #[cfg(target_endian = "little")]
+    index: core::num::NonZeroU32,
+    generation: u32,
+    #[cfg(target_endian = "big")]
+    index: core::num::NonZeroU32,
+}
+impl Id {
+    /// The index in the low 32 bits, the generation in the high ones.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "a probe constructor, a zero index fails the build"
+    )]
+    pub const fn from_bits(bits: u64) -> Self {
+        Self {
+            index: core::num::NonZeroU32::new(bits as u32).unwrap(),
+            generation: (bits >> 32) as u32,
+        }
+    }
+}
+
+/// A local `Option<Id>`: `None` lives in `index`'s invalid zero.
+#[derive(Clone, Copy)]
+pub enum MaybeId {
+    Some(Id),
+    None,
+}
+
+/// `#[repr(C)]`: `a` at 0, the niche `b` at 2, padding at 3.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Gap {
+    pub a: u16,
+    pub b: core::num::NonZeroU8,
+}
+impl Gap {
+    pub const fn new(a: u16, b: core::num::NonZeroU8) -> Self {
+        Self { a, b }
+    }
+}
+
+/// Niche-filled at byte 2: `B` is `Gap::b == 0`.
+#[derive(Clone, Copy)]
+pub enum GapNiche {
+    A(Gap),
+    B,
+}
+
+/// Negative discriminants: the high bytes of every tag are 0xFF.
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub enum NegativeTag {
+    A(u32) = -1,
+    B = -2,
+}
+
+/// A niche enum inside a struct.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Slot {
+    pub target: Option<bevy_ecs::entity::Entity>,
+    pub x: u32,
+}
+impl Slot {
+    pub const fn new(target: Option<bevy_ecs::entity::Entity>, x: u32) -> Self {
+        Self { target, x }
+    }
+}
+
 #[derive(Clone)]
 pub struct Named {
     pub name: String,

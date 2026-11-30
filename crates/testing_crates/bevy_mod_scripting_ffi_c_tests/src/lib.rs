@@ -92,7 +92,19 @@ pub fn roots() -> Vec<CDecl> {
         Option<IVec4>,
         Option<UVec2>,
         Option<UVec3>,
-        Option<UVec4>,
+        Option<UVec4>, //
+        Option<core::num::NonZeroU8>,
+        Option<core::num::NonZeroU16>,
+        Option<core::num::NonZeroU32>,
+        Option<core::num::NonZeroU64>,
+        Option<core::num::NonZeroI8>,
+        Option<core::num::NonZeroI16>,
+        Option<core::num::NonZeroI32>,
+        Option<core::num::NonZeroI64>,
+        Option<core::num::NonZeroUsize>,
+        Option<core::num::NonZeroIsize>,
+        bevy_ecs::entity::Entity,
+        Option<bevy_ecs::entity::Entity>,
     ]
 }
 
@@ -313,7 +325,11 @@ mod tests {
             fn bms_ffi_OptionVec3C_set_some(o: *mut OptionVec3C, tag: u32, x: f32, y: f32, z: f32);
             fn bms_ffi_EulerRotC_tag(r: *const EulerRotC) -> u8;
             fn bms_ffi_EulerRotC_set(r: *mut EulerRotC, tag: u8);
+            fn bms_ffi_OptionEntityC_tag(o: *const OptionEntityC) -> u32;
+            fn bms_ffi_OptionEntityC_bits(o: *const OptionEntityC) -> u64;
         }
+
+        type OptionEntityC = <Option<bevy_ecs::entity::Entity> as FfiField>::Overlay;
 
         #[test]
         fn c_reads_and_switches_enum_variants() {
@@ -356,6 +372,18 @@ mod tests {
                     assert_eq!(r, rot, "C wrote the tag of {rot:?}");
                     assert_eq!(bms_ffi_EulerRotC_tag(p), tag, "C read the tag of {rot:?}");
                 }
+
+                // a niche enum: `None` is a tag value, `Some` is every other one (read only, the niche is `const`)
+                let e = bevy_ecs::entity::Entity::from_bits(0x0000_0003_0000_0007);
+                let mut o = None;
+                assert_eq!(
+                    bms_ffi_OptionEntityC_tag(&raw const o as *const OptionEntityC),
+                    OptionEntityC::TAG_None
+                );
+                o = Some(e);
+                let p = &raw const o as *const OptionEntityC;
+                assert_ne!(bms_ffi_OptionEntityC_tag(p), OptionEntityC::TAG_None);
+                assert_eq!(bms_ffi_OptionEntityC_bits(p), e.to_bits());
             }
         }
 
