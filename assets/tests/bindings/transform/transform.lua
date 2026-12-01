@@ -150,6 +150,7 @@ local reference = assert(world.get_component(entity, transform_type))
 -- on LuaJIT components with an overlay are views: cdata reading and writing the component in place
 local is_luajit = rawget(_G, "jit") ~= nil
 assert(type(reference) == (is_luajit and "cdata" or "userdata"), "components with an overlay are views on LuaJIT")
+assert(not pcall(function() return reference.entity end), "a view's own fields don't hide the component's")
 reference:rotate_y(1.0)
 reference.translation.x = 5
 

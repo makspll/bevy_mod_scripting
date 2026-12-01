@@ -10,6 +10,8 @@ use crate::{CDecl, FfiField};
 /// The script-visible shape of a [`FfiField`] type, see [`overlay_info`].
 #[derive(Clone, Copy, Debug)]
 pub struct OverlayInfo {
+    /// The Rust type's name, `core::any::type_name`.
+    pub type_name: fn() -> &'static str,
     /// The C declaration, a scalar when its `cdef` is empty.
     pub c_decl: CDecl,
     /// [`FfiField::C_READ_ONLY`]: scripts must not write it.
@@ -58,6 +60,7 @@ pub struct OverlayVariant {
 /// The [`OverlayInfo`] of `T`.
 pub const fn overlay_info<T: FfiField>() -> OverlayInfo {
     OverlayInfo {
+        type_name: core::any::type_name::<T>,
         c_decl: T::C_DECL,
         c_read_only: T::C_READ_ONLY,
         fields: T::FIELDS,

@@ -27,10 +27,12 @@ end
 
 local HEADER_PTR = typeof("bms_view_header *")
 -- every view type: `bms_view_header`'s fields, `const` (scripts can't forge a view), so views are made from scalars
--- (the JIT compiles those, not copies of structs)
+-- (the JIT compiles those, not copies of structs). LuaJIT finds a cdata's fields before its `__index`, so they have
+-- names no component field has
 local VIEW_STRUCT = [[struct {
-    const uint64_t structural; const uint64_t context; const uintptr_t address; const uintptr_t changed_tick;
-    const uint64_t entity; const uint32_t component; const uint32_t this_run; const uint32_t offset; const uint32_t path;
+    const uint64_t _bms_structural; const uint64_t _bms_context; const uintptr_t _bms_address;
+    const uintptr_t _bms_changed_tick; const uint64_t _bms_entity; const uint32_t _bms_component;
+    const uint32_t _bms_this_run; const uint32_t _bms_offset; const uint32_t _bms_path;
 }]]
 local BYTES = typeof("uint8_t *")
 -- a changed tick: a `Tick` is a `u32` (`TICK_IS_U32` in bevy_mod_scripting_world)
@@ -48,21 +50,21 @@ local FAILURES = {
 
 -- the address of the viewed value, its row's changed tick (0: read only) and the running tick
 local function target(header, write)
-    if header.structural == STRUCTURAL[0] and header.context == CONTEXT[0] then
+    if header._bms_structural == STRUCTURAL[0] and header._bms_context == CONTEXT[0] then
         if paranoid then
             -- debug builds look every access up again: a stale cached address means an epoch bump is missing
-            if resolve(header.entity, header.component, false, TARGET) ~= 0
-                or TARGET.address ~= header.address then
+            if resolve(header._bms_entity, header._bms_component, false, TARGET) ~= 0
+                or TARGET.address ~= header._bms_address then
                 error("a BMS view's cached address is stale: a structural change didn't bump the epoch")
             end
         end
-        return header.address + header.offset, header.changed_tick, header.this_run
+        return header._bms_address + header._bms_offset, header._bms_changed_tick, header._bms_this_run
     end
-    local failure = resolve(header.entity, header.component, write, TARGET)
+    local failure = resolve(header._bms_entity, header._bms_component, write, TARGET)
     if failure ~= 0 then
         error(FAILURES[failure] or "the component of this view can't be found", 3)
     end
-    return TARGET.address + header.offset, TARGET.changed_tick, TARGET.this_run
+    return TARGET.address + header._bms_offset, TARGET.changed_tick, TARGET.this_run
 end
 
 -- field paths from the component, as reflection paths for references: `PATH_NAMES[id]`
@@ -85,9 +87,9 @@ local IS_VIEW = {}
 
 -- the reference a view stands for
 local function reference_of(view)
-    local entity = view.entity
+    local entity = view._bms_entity
     return view_to_reference(tonumber(entity % 4294967296ULL), tonumber(entity / 4294967296ULL),
-        view.component, unpack(PATH_NAMES[view.path]))
+        view._bms_component, unpack(PATH_NAMES[view._bms_path]))
 end
 
 -- C declarations of overlays, each once: `{ { name, cdef } }`, dependencies first
@@ -165,12 +167,12 @@ end
 -- known when the getter is made, no table lookup)
 local function sub_view(VIEW, view, offset, root_path, name, payload_name)
     local path = root_path
-    if view.path ~= 0 then
-        path = field_path(view.path, name, payload_name)
+    if view._bms_path ~= 0 then
+        path = field_path(view._bms_path, name, payload_name)
     end
     -- not a tail call (here and in the metamethods): the JIT can't return from one through a metamethod's frame
-    local child = VIEW(view.structural, view.context, view.address, view.changed_tick, view.entity, view.component,
-        view.this_run, view.offset + offset, path)
+    local child = VIEW(view._bms_structural, view._bms_context, view._bms_address, view._bms_changed_tick, view._bms_entity, view._bms_component,
+        view._bms_this_run, view._bms_offset + offset, path)
     return child
 end
 

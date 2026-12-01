@@ -363,8 +363,12 @@ fn describe_field(
     Ok(field)
 }
 
-/// The `None` tag and `Some` payload of an `Option`-shaped enum overlay whose tag fits a Lua number compare.
+/// The `None` tag and `Some` payload of an `Option` overlay whose tag fits a Lua number compare: references read
+/// options as nil or their payload (`into_script_erased`), views the same.
 fn option_shape(info: &OverlayInfo) -> Option<(u64, OverlayInfo)> {
+    if !(info.type_name)().starts_with("core::option::Option<") {
+        return None;
+    }
     let [first, second] = info.variants else {
         return None;
     };
