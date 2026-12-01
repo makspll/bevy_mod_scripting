@@ -251,17 +251,8 @@ pub(crate) fn prepare_view(
         return Ok(None);
     };
     let world = context.world;
-    let Some(overlay) = overlay_of(&world, reference.base.type_id()) else {
+    let Some(kind) = view_kind(lua, &world, reference)? else {
         return Ok(None);
-    };
-    let (c_name, context_epoch) = {
-        let Some(runtime) = lua.app_data_ref::<ViewRuntime>() else {
-            return Ok(None);
-        };
-        (
-            declare(lua, &runtime, overlay)?,
-            runtime.context_epoch.get(),
-        )
     };
     // Safety: the address goes to a view, used as `view_target` requires: epochs are checked on every access (and
     // `enter_script` renews this state's), writes go through the generated setters of the overlay's fields, which set
@@ -270,23 +261,65 @@ pub(crate) fn prepare_view(
         Ok(Some(target)) => target,
         _ => return Ok(None),
     };
-    let (entity, component) = match base {
-        ViewBase::Component(entity, id) => (entity.to_bits(), id),
-        ViewBase::Resource(id) => (0, id),
+    let entity = match base {
+        ViewBase::Component(entity, _) => entity.to_bits(),
+        ViewBase::Resource(_) => 0,
     };
-    Ok(Some(PreparedView {
-        header: ViewHeader {
-            structural: structural_epoch().load(std::sync::atomic::Ordering::Relaxed),
-            context: context_epoch,
-            address: target.address as usize,
-            changed_tick: target.changed_tick as usize,
-            entity,
-            component: component.index() as u32,
-            this_run: target.this_run,
-            offset: 0,
-            path: 0,
-        },
-        c_name,
+    Ok(Some(kind.view(entity, target)))
+}
+
+/// What the views of one component type made now share, see [`view_kind`].
+pub(crate) struct ViewKind {
+    pub(crate) c_name: &'static str,
+    pub(crate) component: ComponentId,
+    structural: u64,
+    context: u64,
+}
+
+impl ViewKind {
+    /// The view of the component at `target`, of the entity with the bits `entity` (0 for resources).
+    pub(crate) fn view(&self, entity: u64, target: ViewTarget) -> PreparedView {
+        PreparedView {
+            header: ViewHeader {
+                structural: self.structural,
+                context: self.context,
+                address: target.address as usize,
+                changed_tick: target.changed_tick as usize,
+                entity,
+                component: self.component.index() as u32,
+                this_run: target.this_run,
+                offset: 0,
+                path: 0,
+            },
+            c_name: self.c_name,
+        }
+    }
+}
+
+/// The part of [`prepare_view`] which only depends on `reference`'s component (its type declared in this state, the
+/// epochs), done once for many views, i.e. a query column. `None` if `reference`'s base has no view.
+pub(crate) fn view_kind(
+    lua: &Lua,
+    world: &WorldGuard,
+    reference: &ReflectReference,
+) -> Result<Option<ViewKind>, InteropError> {
+    let Some(base) = view_base(reference) else {
+        return Ok(None);
+    };
+    let Some(overlay) = overlay_of(world, reference.base.type_id()) else {
+        return Ok(None);
+    };
+    let Some(runtime) = lua.app_data_ref::<ViewRuntime>() else {
+        return Ok(None);
+    };
+    let component = match base {
+        ViewBase::Component(_, id) | ViewBase::Resource(id) => id,
+    };
+    Ok(Some(ViewKind {
+        c_name: declare(lua, &runtime, overlay)?,
+        component,
+        structural: structural_epoch().load(std::sync::atomic::Ordering::Relaxed),
+        context: runtime.context_epoch.get(),
     }))
 }
 

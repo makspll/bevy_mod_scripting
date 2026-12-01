@@ -21,15 +21,13 @@ use std::{
 };
 
 use bevy_ecs::entity::Entity;
-use bevy_mod_scripting_bindings::{
-    InteropError, ReflectReference, ScriptQueryBuilder, WorldExtensions,
-};
+use bevy_mod_scripting_bindings::{InteropError, ReflectReference, ScriptQueryBuilder};
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use bevy_platform::collections::HashMap;
 use mlua::{LightUserData, Lua, ffi};
 
 use super::native::{Ready, run, with_raw};
-use super::view::{overlay_of, prepare_view};
+use super::view::view_kind;
 use crate::IntoInteropError;
 
 /// What a cell of a row holds, `kind` of [`CursorCell`].
@@ -102,55 +100,68 @@ pub(crate) unsafe extern "C-unwind" fn query_cursor(l: *mut ffi::lua_State) -> c
                 .clone();
             let world = ThreadWorldContainer::try_get_context()?.world;
             let builder: ScriptQueryBuilder = query.downcast(world.clone())?;
-            let results = world.query(builder)?;
-            with_raw(l, |lua, _| build_cursor(lua, results))
+            // the matches, and which of their components are present: no references yet, only columns without views
+            // get them, and nothing can claim access while the query borrows the world
+            let width = builder.components.len();
+            let (mut entities, mut present) = (Vec::new(), Vec::new());
+            builder.for_each_match(&world, |entity| {
+                entities.push(entity.id());
+                present.extend((0..width).map(|column| builder.has_component_at(entity, column)));
+            })?;
+            with_raw(l, |lua, _| build_cursor(lua, &builder, entities, &present))
         })
     }
 }
 
+/// A cursor over the `entities` matching `builder`, whose components at `present[row * width + column]` are present.
 fn build_cursor(
     lua: &Lua,
-    results: impl IntoIterator<Item = bevy_mod_scripting_bindings::ScriptQueryResult>,
+    builder: &ScriptQueryBuilder,
+    entities: Vec<Entity>,
+    present: &[bool],
 ) -> Result<Ready, InteropError> {
-    let mut entity_bits = Vec::new();
-    let mut entities = Vec::new();
-    let mut cells = Vec::new();
-    let mut references = Vec::new();
-    let mut names: Vec<Option<&'static str>> = Vec::new();
-    // whether each column's type has an overlay: one type per column, looked up at its first component
-    let mut has_overlay: Vec<Option<bool>> = Vec::new();
+    let width = builder.components.len();
+    let entity_bits = entities
+        .iter()
+        .map(|entity| entity.to_bits())
+        .collect::<Vec<_>>();
+    let mut cells = Vec::with_capacity(present.len());
+    let mut references = Vec::with_capacity(present.len());
     let world = ThreadWorldContainer::try_get_context()?.world;
+    // what each column's views share and its access (`None`: no views), worked out once: the cells only look up their
+    // addresses
+    let mut names: Vec<Option<&'static str>> = vec![None; width];
+    let mut columns = Vec::with_capacity(width);
+    for (column, name) in names.iter_mut().enumerate() {
+        let kind = match entities.first() {
+            Some(entity) => view_kind(lua, &world, &builder.component_reference(*entity, column))?,
+            None => None,
+        };
+        let access = kind.and_then(|kind| {
+            let access = world.view_column(kind.component, true).ok().flatten()?;
+            Some((kind, access))
+        });
+        *name = access.as_ref().map(|(kind, _)| kind.c_name);
+        columns.push(access);
+    }
     let mut epochs = None;
-    let mut width = 0;
-    for (row, result) in results.into_iter().enumerate() {
-        if row == 0 {
-            width = result.components.len();
-            names.resize(width, None);
-            has_overlay.resize(width, None);
-        }
-        if result.components.len() != width {
-            return Err(InteropError::str("query rows have different widths"));
-        }
-        entity_bits.push(result.entity.to_bits());
-        entities.push(result.entity);
-        for (column, component) in result.components.into_iter().enumerate() {
-            let Some(reference) = component else {
+    for (row, entity) in entities.iter().enumerate() {
+        for (column, access) in columns.iter().enumerate() {
+            if !present[row * width + column] {
                 cells.push(CursorCell {
                     kind: ABSENT,
                     ..Default::default()
                 });
                 references.push(None);
                 continue;
-            };
-            let overlay = *has_overlay[column]
-                .get_or_insert_with(|| overlay_of(&world, reference.base.type_id()).is_some());
-            let view = match overlay {
-                true => prepare_view(lua, &reference)?,
-                false => None,
-            };
+            }
+            // Safety: as in `prepare_view`, the access is the column's component's
+            let view = access.as_ref().and_then(|(kind, access)| {
+                let target = unsafe { world.view_target_in(access, *entity) }.ok()??;
+                Some(kind.view(entity.to_bits(), target))
+            });
             match view {
                 Some(view) => {
-                    names[column] = Some(view.c_name);
                     epochs.get_or_insert((
                         view.header.structural,
                         view.header.context,
@@ -169,7 +180,7 @@ fn build_cursor(
                         kind: REFERENCE,
                         ..Default::default()
                     });
-                    references.push(Some(reference));
+                    references.push(Some(builder.component_reference(*entity, column)));
                 }
             }
         }
