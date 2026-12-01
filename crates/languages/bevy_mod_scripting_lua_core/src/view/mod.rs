@@ -17,6 +17,8 @@
 //! reference would), and only a missing component is an error.
 //!
 //! Views are LuaJIT only: other Lua versions push references.
+//!
+//! Modules: `value` (copies of overlay types in Lua), `thunk` (C calls of registered functions).
 #![allow(unsafe_code)]
 
 use std::{
@@ -26,25 +28,28 @@ use std::{
     ffi::c_void,
     os::raw::c_int,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Mutex, PoisonError},
 };
 
 use bevy_ecs::{component::ComponentId, entity::Entity};
 use bevy_mod_scripting_bindings::{
-    DynamicScriptFunction, ReflectBase, ReflectReference, ScriptValue, WorldExtensions,
-    error::InteropError, native::CType, path::ReferencePart,
+    ReflectBase, ReflectReference, ScriptValue, error::InteropError, path::ReferencePart,
 };
-use bevy_mod_scripting_ffi::{FfiField, OverlayInfo, ReflectFfiField, declarations};
+use bevy_mod_scripting_ffi::{OverlayInfo, ReflectFfiField, declarations};
 use bevy_mod_scripting_world::{
     ThreadWorldContainer, WorldGuard,
     view::{TICK_IS_U32, ViewBase, ViewTarget, fresh_epoch, structural_epoch},
 };
 use bevy_platform::collections::HashSet;
-use bevy_reflect::Reflect;
 use mlua::{Function, LightUserData, Lua, Table, ffi};
 
-use super::native::{Ready, key, raw_get_p, raw_set_p, run, with_raw};
+use super::native::{key, raw_get_p, raw_set_p, run};
 use crate::IntoInteropError;
+
+mod thunk;
+mod value;
+
+pub(crate) use thunk::c_function;
+pub(crate) use value::WriteBack;
 
 /// view.lua sets changed ticks with 4-byte stores
 const _: () = TICK_IS_U32;
@@ -74,51 +79,6 @@ static ARGUMENT: u8 = 0;
 const ARGUMENT_VIEW: u32 = 1;
 const ARGUMENT_VALUE: u32 = 2;
 const ARGUMENT_MUTABLE: u32 = 3;
-
-/// A mutable value (see view.lua) given to a call as a reference to a copy: `(address, size, copy)`.
-type Copied = (usize, usize, ReflectReference);
-
-thread_local! {
-    /// The mutable values given to the running calls as copies, written back when their call ends.
-    static COPIED: RefCell<Vec<Copied>> = const { RefCell::new(Vec::new()) };
-    /// The number of running calls.
-    static CALLS: Cell<usize> = const { Cell::new(0) };
-}
-
-/// Writes the mutable values given to a call as copies back once the call ends, see [`WriteBack::begin`].
-pub(crate) struct WriteBack(usize);
-
-impl WriteBack {
-    /// Marks the start of a call: mutable values given to it as arguments are copies, changed by functions taking them
-    /// mutably, written back when the returned value is dropped (while the arguments are still on the stack).
-    pub(crate) fn begin() -> Self {
-        CALLS.set(CALLS.get() + 1);
-        WriteBack(COPIED.with_borrow(Vec::len))
-    }
-}
-
-impl Drop for WriteBack {
-    fn drop(&mut self) {
-        CALLS.set(CALLS.get() - 1);
-        let copied = COPIED.with_borrow_mut(|copied| copied.split_off(self.0.min(copied.len())));
-        let Ok(context) = ThreadWorldContainer::try_get_context() else {
-            return;
-        };
-        for (address, size, copy) in copied {
-            let _ = copy.with_reflect(context.world.clone(), |value| {
-                // Safety: the copy is a `Box` of the value's type (see `read_value`), `size` bytes, written to the mutable
-                // value it was made from, alive on the call's stack
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        value as *const dyn bevy_reflect::PartialReflect as *const u8,
-                        address as *mut u8,
-                        size,
-                    )
-                }
-            });
-        }
-    }
-}
 
 /// Registered functions replaced by Lua implementations on LuaJIT (made in Lua, so loops calling them compile): each
 /// type, and its table in `lua_implementations` of view.lua. Seeded into the method caches of the type's references,
@@ -201,14 +161,14 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         view_to_reference,
         cfg!(debug_assertions),
         // Safety: the functions follow the Lua C API
-        unsafe { lua.create_c_function(value_reference) }?,
-        value_description::<Entity>(lua)?,
+        unsafe { lua.create_c_function(value::value_reference) }?,
+        value::value_description::<Entity>(lua)?,
         unsafe { lua.create_c_function(super::cursor::query_cursor) }?,
         unsafe { lua.create_c_function(super::cursor::cursor_reference) }?,
         unsafe { lua.create_c_function(super::cursor::free_cursor) }?,
         super::cursor::CURSOR_SIZES,
-        unsafe { lua.create_c_function(overlay_function) }?,
-        unsafe { lua.create_c_function(overlay_value_index) }?,
+        unsafe { lua.create_c_function(thunk::overlay_function) }?,
+        unsafe { lua.create_c_function(value::overlay_value_index) }?,
     ))?;
     // the exports Rust reaches through the Lua C API, by registry keys
     for (name, registry_key) in [
@@ -366,22 +326,17 @@ fn declare(
     let c_name = info.c_decl.name;
     if !runtime.declared.borrow().contains(c_name) {
         // declared while the app data is borrowed: `define` only runs `ffi.cdef` and builds tables
-        define(lua, &runtime.define, info)?;
+        define(lua, &runtime.define, info).map_err(IntoInteropError::to_bms_error)?;
         runtime.declared.borrow_mut().insert(c_name);
     }
     Ok(c_name)
 }
 
 /// Declares an overlay in Lua and builds its views and mutable values, see `define` in `view.lua`.
-fn define(lua: &Lua, define: &Function, info: OverlayInfo) -> Result<(), InteropError> {
-    let decls = declarations(&[info.c_decl]).map_err(InteropError::external)?;
-    let decl_list = lua
-        .create_sequence_from(decls.iter().map(|decl| [decl.name, decl.cdef]))
-        .map_err(IntoInteropError::to_bms_error)?;
-    let description = describe(lua, info, false).map_err(IntoInteropError::to_bms_error)?;
-    define
-        .call::<()>((decl_list, description))
-        .map_err(IntoInteropError::to_bms_error)
+fn define(lua: &Lua, define: &Function, info: OverlayInfo) -> mlua::Result<()> {
+    let decls = declarations(&[info.c_decl]).map_err(mlua::Error::external)?;
+    let decl_list = lua.create_sequence_from(decls.iter().map(|decl| [decl.name, decl.cdef]))?;
+    define.call((decl_list, describe(lua, info, false)?))
 }
 
 /// The registered type with the overlay named `name` in C, and its type data.
@@ -401,148 +356,6 @@ unsafe fn string_at(l: *mut ffi::lua_State, idx: c_int) -> Option<String> {
         let ptr = ffi::lua_tolstring(l, idx, &mut len) as *const u8;
         (!ptr.is_null())
             .then(|| String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned())
-    }
-}
-
-/// `overlay_value_index(name)` for view.lua: the value type index (see [`value_type_index`]) of the type with the
-/// overlay `name`, or nothing.
-unsafe extern "C-unwind" fn overlay_value_index(l: *mut ffi::lua_State) -> c_int {
-    unsafe {
-        run(l, || {
-            let world = ThreadWorldContainer::try_get_context()?.world;
-            Ok(
-                match string_at(l, 1).and_then(|name| overlay_named(&world, &name)) {
-                    Some((type_id, overlay)) => {
-                        let index = value_type_index(type_id, overlay.read_value, overlay.size);
-                        Ready::Integer(index as i64)
-                    }
-                    None => Ready::Nothing,
-                },
-            )
-        })
-    }
-}
-
-/// The C name of a scalar type a C call takes as it is.
-fn scalar_c_name(type_id: TypeId) -> Option<&'static str> {
-    macro_rules! scalars {
-        ($($ty:ty),*) => {$(
-            if type_id == TypeId::of::<$ty>() {
-                return Some(<$ty as FfiField>::C_DECL.name);
-            }
-        )*};
-    }
-    scalars!(
-        f32, f64, i8, i16, i32, i64, u8, u16, u32, u64, isize, usize, bool
-    );
-    None
-}
-
-/// `function` as a Lua function calling its C thunk, see `c_function` in view.lua and [`CThunk`]. `None` if it has none,
-/// or one of its types is neither a scalar nor has an overlay.
-pub(crate) fn c_function(
-    lua: &Lua,
-    function: &DynamicScriptFunction,
-    slow: &Function,
-) -> mlua::Result<Option<Function>> {
-    let Some(thunk) = function.c_thunk() else {
-        return Ok(None);
-    };
-    // view.lua keeps the other arguments from aliasing a changed one by copying them, two changed ones could alias
-    let changed = thunk.arguments.iter();
-    if changed
-        .filter(|argument| matches!(argument, CType::Mut(_)))
-        .count()
-        > 1
-    {
-        return Ok(None);
-    }
-    let Ok(context) = ThreadWorldContainer::try_get_context() else {
-        return Ok(None);
-    };
-    let Some(runtime) = lua.app_data_ref::<ViewRuntime>() else {
-        return Ok(None);
-    };
-    // `{ name, scalar }`, declared in this state
-    let c_type = |type_id: TypeId| -> mlua::Result<Option<Table>> {
-        let (name, scalar) = match scalar_c_name(type_id) {
-            Some(name) => (name, true),
-            None => match overlay_of(&context.world, type_id) {
-                Some(overlay) => {
-                    let name = declare(lua, &runtime, overlay).map_err(mlua::Error::external)?;
-                    (name, false)
-                }
-                None => return Ok(None),
-            },
-        };
-        let table = lua.create_table()?;
-        table.set("name", name)?;
-        table.set("scalar", scalar)?;
-        Ok(Some(table))
-    };
-    // `{ kind, type, other }`
-    let describe = |c_type_of: CType| -> mlua::Result<Option<Table>> {
-        let (kind, first, second) = match c_type_of {
-            CType::Of(type_id) => ("of", Some(type_id), None),
-            CType::Mut(type_id) => ("mut", Some(type_id), None),
-            CType::Either(left, right) => ("either", Some(left), Some(right)),
-            CType::Optional(type_id) => ("optional", Some(type_id), None),
-            CType::Nothing => ("nothing", None, None),
-        };
-        let table = lua.create_table()?;
-        table.set("kind", kind)?;
-        for (key, type_id) in [("type", first), ("other", second)] {
-            if let Some(type_id) = type_id {
-                let Some(described) = c_type(type_id)? else {
-                    return Ok(None);
-                };
-                table.set(key, described)?;
-            }
-        }
-        Ok(Some(table))
-    };
-    let arguments = lua.create_table()?;
-    for argument in &thunk.arguments {
-        let Some(described) = describe(*argument)? else {
-            return Ok(None);
-        };
-        arguments.push(described)?;
-    }
-    let Some(result) = describe(thunk.result)? else {
-        return Ok(None);
-    };
-    let call = LightUserData(thunk.call as *mut c_void);
-    runtime
-        .c_function
-        .call((slow, call, arguments, result))
-        .map(Some)
-}
-
-/// `overlay_function(name, key)` for view.lua: the registered function `key` of the type with the overlay `name`, or
-/// nothing.
-unsafe extern "C-unwind" fn overlay_function(l: *mut ffi::lua_State) -> c_int {
-    unsafe {
-        run(l, || {
-            let (Some(name), Some(key)) = (string_at(l, 1), string_at(l, 2)) else {
-                return Ok(Ready::Nothing);
-            };
-            let world = ThreadWorldContainer::try_get_context()?.world;
-            let Some((type_id, _)) = overlay_named(&world, &name) else {
-                return Ok(Ready::Nothing);
-            };
-            let function = world
-                .script_function_registry()
-                .read()
-                .get_function(type_id, key)
-                .ok()
-                .cloned();
-            let Some(function) = function else {
-                return Ok(Ready::Nothing);
-            };
-            with_raw(l, |lua, _| super::native::native_function(lua, function))
-                .map(|function| Ready::Value(mlua::Value::Function(function)))
-                .map_err(IntoInteropError::to_bms_error)
-        })
     }
 }
 
@@ -644,26 +457,17 @@ pub(crate) unsafe fn view_reference_at(l: *mut ffi::lua_State, idx: c_int) -> Op
         let value = match (described && last >= first).then(|| ffi::lua_tonumber(l, first) as u32) {
             Some(ARGUMENT_VIEW) => view_reference_from(l, first + 1, last).ok(),
             // Safety: `argument` described the value at `idx`, alive while it's on the stack
-            Some(ARGUMENT_VALUE) => allocated_value(
+            Some(ARGUMENT_VALUE) => value::allocated_value(
                 ffi::lua_tonumber(l, first + 1) as usize,
                 ffi::lua_tonumber(l, first + 2) as usize,
             )
             .ok()
             .map(|(reference, _)| reference),
-            // Safety: as above
-            Some(ARGUMENT_MUTABLE) => {
-                let address = ffi::lua_tonumber(l, first + 2) as usize;
-                allocated_value(ffi::lua_tonumber(l, first + 1) as usize, address)
-                    .ok()
-                    .map(|(reference, size)| {
-                        if CALLS.get() > 0 {
-                            COPIED.with_borrow_mut(|copied| {
-                                copied.push((address, size, reference.clone()))
-                            });
-                        }
-                        reference
-                    })
-            }
+            // Safety: as above, and the argument stays on the stack until the call ends
+            Some(ARGUMENT_MUTABLE) => value::copied_value(
+                ffi::lua_tonumber(l, first + 1) as usize,
+                ffi::lua_tonumber(l, first + 2) as usize,
+            ),
             _ => None,
         };
         ffi::lua_settop(l, top);
@@ -672,88 +476,6 @@ pub(crate) unsafe fn view_reference_at(l: *mut ffi::lua_State, idx: c_int) -> Op
 }
 
 // ---------------------------------------------------------------- FFI functions, called by view.lua
-
-// ---------------------------------------------------------------- values
-
-/// Reads a value of an overlay type from its bytes.
-type ReadValue = unsafe fn(*const u8) -> Box<dyn Reflect>;
-
-/// The types of values (immutable copies of overlay types, see view.lua) Lua made so far, by index.
-static VALUE_TYPES: Mutex<Vec<(TypeId, ReadValue, usize)>> = Mutex::new(Vec::new());
-
-/// # Safety
-/// `bytes` are the bytes of a `T`.
-unsafe fn read_value<T: Reflect + Copy>(bytes: *const u8) -> Box<dyn Reflect> {
-    // Safety: promised by the caller, `T: Copy` so the copy owns nothing the original owns too
-    Box::new(unsafe { bytes.cast::<T>().read_unaligned() })
-}
-
-fn value_type_index(type_id: TypeId, read: ReadValue, size: usize) -> usize {
-    let mut types = VALUE_TYPES.lock().unwrap_or_else(PoisonError::into_inner);
-    match types.iter().position(|(of, _, _)| *of == type_id) {
-        Some(index) => index,
-        None => {
-            types.push((type_id, read, size));
-            types.len() - 1
-        }
-    }
-}
-
-/// The value type of `T` for view.lua: `{ declarations, name, index }`.
-fn value_description<T: Reflect + Copy + bevy_mod_scripting_ffi::FfiField>(
-    lua: &Lua,
-) -> mlua::Result<Table> {
-    let decls = declarations(&[T::C_DECL]).map_err(mlua::Error::external)?;
-    let description = lua.create_table()?;
-    description.set(
-        "declarations",
-        lua.create_sequence_from(decls.iter().map(|decl| [decl.name, decl.cdef]))?,
-    )?;
-    description.set("name", T::C_DECL.name)?;
-    description.set(
-        "index",
-        value_type_index(TypeId::of::<T>(), read_value::<T>, size_of::<T>()),
-    )?;
-    Ok(description)
-}
-
-/// `value_reference(index, address)` for view.lua: a reference to an allocated copy of the value at `address`, of the
-/// value type at `index`. Only called by view.lua, with a live value of that type.
-unsafe extern "C-unwind" fn value_reference(l: *mut ffi::lua_State) -> c_int {
-    unsafe {
-        run(l, || {
-            let (reference, _) = allocated_value(
-                ffi::lua_tonumber(l, 1) as usize,
-                ffi::lua_tonumber(l, 2) as usize,
-            )?;
-            let mut ret = super::native::LuaReturn::new();
-            bevy_mod_scripting_bindings::native::ReturnSink::script_value(
-                &mut ret,
-                ScriptValue::Reference(reference),
-            )?;
-            ret.prepare(l)
-        })
-    }
-}
-
-/// A reference to an allocated copy of the value at `address`, of the value type at `index`, and the value's size.
-///
-/// # Safety
-/// `address` holds a value of that type, alive during the call (view.lua passes the values it made).
-unsafe fn allocated_value(
-    index: usize,
-    address: usize,
-) -> Result<(ReflectReference, usize), InteropError> {
-    let (read, size) = VALUE_TYPES
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(index)
-        .map(|(_, read, size)| (*read, *size))
-        .ok_or_else(|| InteropError::str("not a value type"))?;
-    // Safety: promised by the caller
-    let copy = ReflectReference::new_allocated_boxed(unsafe { read(address as *const u8) });
-    Ok((copy, size))
-}
 
 /// Looks up a view's component again: 0 found (written to `out`), 1 no longer exists, 2 not accessible here or no
 /// world, 3 panicked. Called through FFI: never touches a Lua state.
