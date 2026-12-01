@@ -5,6 +5,8 @@
 //! [`ScriptValue`]s. Other arguments are converted the usual way ([`FromScript::from_arg`](crate::FromScript::from_arg)'s
 //! default). Rust callers use [`ScriptValueArgs`] and [`ScriptValueReturn`] (see [`DynamicScriptFunction::call`]).
 
+use std::{any::TypeId, ffi::c_void};
+
 #[cfg(doc)]
 use crate::DynamicScriptFunction;
 use crate::{InteropError, ScriptValue};
@@ -60,6 +62,57 @@ pub type NativeThunkMut = dyn FnMut(
     ) -> Result<(), InteropError>
     + Send
     + Sync;
+
+/// What a [`CThunk`] takes for an argument or writes for its result: a pointer to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CType {
+    /// A value of this type.
+    Of(TypeId),
+    /// A value of this type the function changes in place, i.e. for [`crate::M`]. Points to nothing else any argument
+    /// points to.
+    Mut(TypeId),
+    /// A [`CEither`] pointing to a value of the left type or the right one, i.e. for [`crate::Union`].
+    Either(TypeId, TypeId),
+    /// A value of this type, or nothing: the call returns [`C_NIL`].
+    Optional(TypeId),
+    /// No value.
+    Nothing,
+}
+
+/// A [`CType::Either`] argument.
+#[repr(C)]
+pub struct CEither {
+    /// Non-zero if `value` is of the right type.
+    pub right: u32,
+    /// The value.
+    pub value: *const c_void,
+}
+
+/// The result was written.
+pub const C_DONE: i32 = 0;
+/// The result is nothing ([`CType::Optional`]).
+pub const C_NIL: i32 = 1;
+/// The function failed or panicked: call it the usual way to get its error.
+pub const C_FAILED: i32 = 2;
+
+/// A function as a C function, so a language's JIT can call it without its usual call machinery (i.e. LuaJIT's FFI):
+/// made for every function whose arguments and result have a [`CType`] (see
+/// [`FromScript::c_argument`](crate::FromScript::c_argument)), but for functions taking a
+/// [`FunctionCallContext`](crate::FunctionCallContext) or capturing state.
+#[derive(Clone, Debug)]
+pub struct CThunk {
+    /// Calls the function with pointers to its arguments, writing its result to `out`. Returns [`C_DONE`], [`C_NIL`] or
+    /// [`C_FAILED`].
+    ///
+    /// # Safety
+    /// `args` holds a pointer per argument to a value of its [`CType`] (`Of` types are `Copy`, i.e. have an overlay), `out`
+    /// points to room for a value of the result's.
+    pub call: unsafe extern "C" fn(args: *const *const c_void, out: *mut c_void) -> i32,
+    /// The arguments' types.
+    pub arguments: Vec<CType>,
+    /// The result's type.
+    pub result: CType,
+}
 
 /// Arguments given as [`ScriptValue`]s, i.e. by Rust callers, see [`DynamicScriptFunction::call`].
 ///

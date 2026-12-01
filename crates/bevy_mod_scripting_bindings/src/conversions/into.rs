@@ -2,12 +2,18 @@
 
 use super::{Union, V};
 use crate::function::{DynamicScriptFunction, DynamicScriptFunctionMut};
-use crate::native::ReturnSink;
+use crate::native::{C_DONE, C_FAILED, C_NIL, CType, ReturnSink};
 use crate::{ReflectReference, ScriptValue, VariadicTuple, error::InteropError};
 use bevy_mod_scripting_world::WorldGuard;
 use bevy_platform::collections::HashMap;
 use bevy_reflect::Reflect;
-use std::{borrow::Cow, collections::VecDeque, ffi::OsString, path::PathBuf};
+use std::{
+    any::TypeId,
+    borrow::Cow,
+    collections::VecDeque,
+    ffi::{OsString, c_void},
+    path::PathBuf,
+};
 
 /// Converts a value into a [`ScriptValue`].
 pub trait IntoScript {
@@ -31,6 +37,25 @@ pub trait IntoScript {
     {
         ret.script_value(self.into_script(world)?)
     }
+
+    /// What a C call writes for this result (see [`crate::native::CThunk`]), `None` (the default) if it can't.
+    fn c_result() -> Option<CType>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
+    /// Writes this result of a C call to `out`, returning the call's status ([`C_DONE`] or [`C_NIL`]).
+    ///
+    /// # Safety
+    /// `out` points to room for a value of [`Self::c_result`]'s type.
+    unsafe fn into_c(self, _out: *mut c_void) -> i32
+    where
+        Self: Sized,
+    {
+        C_FAILED
+    }
 }
 
 impl IntoScript for ScriptValue {
@@ -48,6 +73,14 @@ impl IntoScript for () {
     fn into_ret(self, ret: &mut dyn ReturnSink, _world: WorldGuard) -> Result<(), InteropError> {
         ret.unit();
         Ok(())
+    }
+
+    fn c_result() -> Option<CType> {
+        Some(CType::Nothing)
+    }
+
+    unsafe fn into_c(self, _out: *mut c_void) -> i32 {
+        C_DONE
     }
 }
 
@@ -75,6 +108,16 @@ impl IntoScript for bool {
         ret.boolean(self);
         Ok(())
     }
+
+    fn c_result() -> Option<CType> {
+        Some(CType::Of(TypeId::of::<bool>()))
+    }
+
+    unsafe fn into_c(self, out: *mut c_void) -> i32 {
+        // Safety: promised by the caller
+        unsafe { out.cast::<bool>().write(self) };
+        C_DONE
+    }
 }
 
 macro_rules! impl_into_with_downcast {
@@ -89,6 +132,16 @@ macro_rules! impl_into_with_downcast {
                 fn into_ret(self, ret: &mut dyn ReturnSink, _world: WorldGuard) -> Result<(), InteropError> {
                     ret.$ret(self as $cast);
                     Ok(())
+                }
+
+                fn c_result() -> Option<CType> {
+                    Some(CType::Of(TypeId::of::<$ty>()))
+                }
+
+                unsafe fn into_c(self, out: *mut c_void) -> i32 {
+                    // Safety: promised by the caller
+                    unsafe { out.cast::<$ty>().write(self) };
+                    C_DONE
                 }
             }
         )*
@@ -146,6 +199,16 @@ impl<T: Reflect> IntoScript for V<T> {
             self.0,
         )))
     }
+
+    fn c_result() -> Option<CType> {
+        Some(CType::Of(TypeId::of::<T>()))
+    }
+
+    unsafe fn into_c(self, out: *mut c_void) -> i32 {
+        // Safety: promised by the caller
+        unsafe { out.cast::<T>().write(self.0) };
+        C_DONE
+    }
 }
 
 #[profiling::all_functions]
@@ -164,6 +227,21 @@ impl<T: IntoScript> IntoScript for Option<T> {
                 ret.unit();
                 Ok(())
             }
+        }
+    }
+
+    fn c_result() -> Option<CType> {
+        match T::c_result()? {
+            CType::Of(type_id) => Some(CType::Optional(type_id)),
+            _ => None,
+        }
+    }
+
+    unsafe fn into_c(self, out: *mut c_void) -> i32 {
+        match self {
+            // Safety: promised by the caller
+            Some(val) => unsafe { val.into_c(out) },
+            None => C_NIL,
         }
     }
 }

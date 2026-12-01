@@ -2,7 +2,7 @@
 
 use crate::function::bound::BoundFields;
 use crate::function::script_function::{DynamicScriptFunction, DynamicScriptFunctionMut};
-use crate::native::ArgSource;
+use crate::native::{ArgSource, CEither, CType};
 use crate::{
     EnumVariantRef, ReflectReference, ScriptValue, construct::construct_reference,
     error::InteropError, script_value::VariadicTuple,
@@ -14,7 +14,7 @@ use nonmax::NonMaxU32;
 use std::{
     any::TypeId,
     collections::VecDeque,
-    ffi::OsString,
+    ffi::{OsString, c_void},
     ops::{Deref, DerefMut},
     path::PathBuf,
 };
@@ -71,6 +71,25 @@ pub trait FromScript {
     {
         false
     }
+
+    /// What a C call takes for this argument (see [`crate::native::CThunk`]), `None` (the default) if it can't take it.
+    fn c_argument() -> Option<CType>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
+    /// Reads this argument of a C call.
+    ///
+    /// # Safety
+    /// `arg` points to a value of [`Self::c_argument`]'s type, alive for `'s`.
+    unsafe fn from_c<'s>(_arg: *const c_void) -> Self::This<'s>
+    where
+        Self: Sized,
+    {
+        unreachable!("{} has no C type", std::any::type_name::<Self>())
+    }
 }
 
 #[profiling::all_functions]
@@ -113,6 +132,15 @@ impl FromScript for bool {
     fn could_convert(value: &ScriptValue) -> bool {
         matches!(value, ScriptValue::Bool(_) | ScriptValue::Reference(_))
     }
+
+    fn c_argument() -> Option<CType> {
+        Some(CType::Of(TypeId::of::<bool>()))
+    }
+
+    unsafe fn from_c<'s>(arg: *const c_void) -> Self::This<'s> {
+        // Safety: promised by the caller
+        unsafe { arg.cast::<bool>().read() }
+    }
 }
 
 macro_rules! impl_from_with_downcast {
@@ -151,6 +179,15 @@ macro_rules! impl_from_with_downcast {
 
                 fn accepts_arg(args: &dyn ArgSource, index: usize) -> bool {
                     args.integer(index).is_some() || args.number(index).is_some()
+                }
+
+                fn c_argument() -> Option<CType> {
+                    Some(CType::Of(TypeId::of::<$ty>()))
+                }
+
+                unsafe fn from_c<'s>(arg: *const c_void) -> Self::This<'s> {
+                    // Safety: promised by the caller
+                    unsafe { arg.cast::<$ty>().read() }
                 }
             }
         )*
@@ -365,6 +402,15 @@ impl<T: FromReflect> FromScript for V<T> {
     fn could_convert(value: &ScriptValue) -> bool {
         matches!(value, ScriptValue::Reference(_))
     }
+
+    fn c_argument() -> Option<CType> {
+        Some(CType::Of(TypeId::of::<T>()))
+    }
+
+    unsafe fn from_c<'s>(arg: *const c_void) -> Self::This<'s> {
+        // Safety: promised by the caller, an `Of` type is `Copy` so the copy owns nothing
+        V(unsafe { arg.cast::<T>().read() })
+    }
 }
 
 /// A wrapper around a reference to a value of type `T`.
@@ -426,6 +472,15 @@ impl<T: FromReflect> FromScript for R<'_, T> {
 
     fn could_convert(value: &ScriptValue) -> bool {
         matches!(value, ScriptValue::Reference(_))
+    }
+
+    fn c_argument() -> Option<CType> {
+        Some(CType::Of(TypeId::of::<T>()))
+    }
+
+    unsafe fn from_c<'s>(arg: *const c_void) -> Self::This<'s> {
+        // Safety: promised by the caller
+        R(unsafe { &*arg.cast::<T>() })
     }
 }
 
@@ -513,6 +568,15 @@ impl<T: FromReflect> FromScript for M<'_, T> {
 
     fn could_convert(value: &ScriptValue) -> bool {
         matches!(value, ScriptValue::Reference(_))
+    }
+
+    fn c_argument() -> Option<CType> {
+        Some(CType::Mut(TypeId::of::<T>()))
+    }
+
+    unsafe fn from_c<'s>(arg: *const c_void) -> Self::This<'s> {
+        // Safety: promised by the caller, `Mut` arguments are not aliased
+        M(unsafe { &mut *arg.cast_mut().cast::<T>() })
     }
 }
 
@@ -849,6 +913,24 @@ impl<T1: FromScript, T2: FromScript> FromScript for Union<T1, T2> {
 
     fn accepts_arg(args: &dyn ArgSource, index: usize) -> bool {
         T1::accepts_arg(args, index) || T2::accepts_arg(args, index)
+    }
+
+    fn c_argument() -> Option<CType> {
+        match (T1::c_argument()?, T2::c_argument()?) {
+            (CType::Of(left), CType::Of(right)) => Some(CType::Either(left, right)),
+            _ => None,
+        }
+    }
+
+    unsafe fn from_c<'s>(arg: *const c_void) -> Self::This<'s> {
+        // Safety: promised by the caller, `arg` is a `CEither` of the two types
+        unsafe {
+            let either = &*arg.cast::<CEither>();
+            match either.right {
+                0 => Union(Ok(T1::from_c(either.value))),
+                _ => Union(Err(T2::from_c(either.value))),
+            }
+        }
     }
 }
 
