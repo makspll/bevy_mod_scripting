@@ -3,6 +3,7 @@
 use std::{collections::HashMap, path::Path};
 
 use bevy::{log::LogPlugin, prelude::*};
+use bevy_mod_scripting_ffi::{ReflectFfiField, unsafe_c_overlay};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug)]
@@ -113,19 +114,19 @@ pub fn stats(samples: &mut [f64]) -> Value {
 }
 
 // S1
-#[derive(Component, Reflect, Default)]
+#[derive(Component, Reflect, Default, Clone, Copy)]
 #[reflect(Component, Default)]
 pub struct Velocity {
     pub v: Vec3,
 }
 
-#[derive(Component, Reflect, Default)]
+#[derive(Component, Reflect, Default, Clone, Copy)]
 #[reflect(Component, Default)]
 pub struct Lifetime {
     pub t: f32,
 }
 
-#[derive(Component, Reflect, Default)]
+#[derive(Component, Reflect, Default, Clone, Copy)]
 #[reflect(Component, Default)]
 pub struct Tint {
     pub r: f32,
@@ -147,13 +148,13 @@ pub const WALLS: [&str; 4] = ["left", "right", "floor", "ceiling"];
 pub struct Hits(pub Vec<(Entity, u8)>);
 
 // S2
-#[derive(Component, Reflect, Default)]
+#[derive(Component, Reflect, Default, Clone, Copy)]
 #[reflect(Component, Default)]
 pub struct Agent {
     pub id: u32,
 }
 
-#[derive(Component, Reflect, Default)]
+#[derive(Component, Reflect, Default, Clone, Copy)]
 #[reflect(Component, Default)]
 pub struct Health {
     pub hp: f32,
@@ -170,6 +171,34 @@ pub struct Infected {
 #[reflect(Component)]
 pub struct Target {
     pub entity: Entity,
+}
+
+// C overlays of the components made of scalars, so LuaJIT reads and writes them in place
+const V: Vec3 = Vec3::new(1.1, 2.2, 3.3);
+unsafe_c_overlay! {
+    // SAFETY: one public field, any value valid
+    #[probe(Velocity { v: V })]
+    Velocity as VelocityC { #[probe = V] v: Vec3 }
+}
+unsafe_c_overlay! {
+    // SAFETY: as above
+    #[probe(Lifetime { t: 1.1 })]
+    Lifetime as LifetimeC { #[probe = 1.1] t: f32 }
+}
+unsafe_c_overlay! {
+    // SAFETY: public fields, any values valid
+    #[probe(Tint { r: 1.1, g: 2.2, b: 3.3 })]
+    Tint as TintC { #[probe = 1.1] r: f32, #[probe = 2.2] g: f32, #[probe = 3.3] b: f32 }
+}
+unsafe_c_overlay! {
+    // SAFETY: one public field, any value valid
+    #[probe(Agent { id: 0x01020304 })]
+    Agent as AgentC { #[probe = 0x01020304] id: u32 }
+}
+unsafe_c_overlay! {
+    // SAFETY: as above
+    #[probe(Health { hp: 1.1 })]
+    Health as HealthC { #[probe = 1.1] hp: f32 }
 }
 
 pub fn base_app() -> App {
@@ -189,7 +218,12 @@ pub fn base_app() -> App {
     .register_type::<Agent>()
     .register_type::<Health>()
     .register_type::<Infected>()
-    .register_type::<Target>();
+    .register_type::<Target>()
+    .register_type_data::<Velocity, ReflectFfiField>()
+    .register_type_data::<Lifetime, ReflectFfiField>()
+    .register_type_data::<Tint, ReflectFfiField>()
+    .register_type_data::<Agent, ReflectFfiField>()
+    .register_type_data::<Health, ReflectFfiField>();
     let mut score = Score::default();
     for wall in WALLS {
         score.per_wall.insert(wall.into(), 0);
