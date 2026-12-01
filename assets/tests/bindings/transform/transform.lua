@@ -1,4 +1,5 @@
 local world = import_namespace("bms").world
+local GlobalTransform = import_namespace("transform").GlobalTransform
 local Mat4 = import_namespace("math").Mat4
 local Quat = import_namespace("math").Quat
 local Transform = import_namespace("transform").Transform
@@ -137,6 +138,7 @@ assert(approx_vec3(matrix_point, Vec3.new(1, 2, 3)), "to_matrix keeps the transl
 assert(Transform.from_xyz(0, 0, 0):eq(Transform.identity()), "eq")
 assert(not xyz:eq(Transform.identity()), "eq is false for different transforms")
 assert(Transform.identity():is_finite(), "is_finite")
+
 assert(not Transform.from_xyz(0 / 0, 0, 0):is_finite(), "NaN is not finite")
 
 -- components referenced from the world: changes made through a reference persist
@@ -145,6 +147,11 @@ local entity = world.spawn()
 world.insert_component(entity, transform_type, Transform.from_xyz(1, 2, 3))
 
 local reference = assert(world.get_component(entity, transform_type))
+-- on LuaJIT components with an overlay are views: cdata reading and writing the component in place
+local is_luajit = rawget(_G, "jit") ~= nil
+assert(type(reference) == (is_luajit and "cdata" or "userdata"), "components with an overlay are views on LuaJIT")
+---@diagnostic disable-next-line: undefined-field
+assert(not pcall(function() return reference.entity end), "a view's own fields don't hide the component's")
 reference:rotate_y(1.0)
 reference.translation.x = 5
 
@@ -152,7 +159,21 @@ local fetched = assert(world.get_component(entity, transform_type))
 assert(approx(fetched.translation.x, 5), "a field change persists")
 assert(approx(fetched.translation.y, 2), "other fields are unchanged")
 assert(approx_vec3(fetched:forward(), Vec3.new(-math.sin(1.0), 0, -math.cos(1.0))), "a rotation persists")
+assert(reference == fetched and tostring(reference) == tostring(fetched), "the same component, compared and printed")
 fetched.translation = Vec3.new(7, 8, 9)
 assert(fetched.translation:dot(Vec3.unit_x()) == 7 and fetched.translation == Vec3.new(7, 8, 9), "whole fields are written")
+if is_luajit then
+    -- views copy a field from another view (references claim the whole component type, so they can't)
+    local other = world.spawn()
+    world.insert_component(other, transform_type, Transform.from_xyz(4, 4, 4))
+    fetched.scale = assert(world.get_component(other, transform_type)).translation
+    assert(approx_vec3(reference.scale, Vec3.new(4, 4, 4)), "a field copied from another component")
+end
+-- moving the entity to another archetype moves its components: kept components and fields find them again
+local translation = reference.translation
+world.insert_component(entity, world.get_type_by_name("bevy_transform::components::global_transform::GlobalTransform"),
+    GlobalTransform.identity())
+translation.y = 11
+assert(approx(fetched.translation.y, 11), "kept components follow structural changes")
 world.despawn(entity)
 assert(not pcall(function() return fetched.translation.x end), "a handle to a despawned entity errors")

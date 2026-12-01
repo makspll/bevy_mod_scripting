@@ -18,7 +18,7 @@ use mlua::{FromLua, FromLuaMulti, IntoLua, IntoLuaMulti, MultiValue, Value, ffi,
 
 use crate::LuaContextAppData;
 
-use super::reference::{LuaReflectReference, LuaTypeRef, userdata_at, userdata_value};
+use super::reference::{LuaReflectReference, LuaTypeRef, userdata_value};
 
 /// A wrapper around many [`ScriptValue`]'s, used where the potential to return/receive many values separately arises.
 pub struct MultiLuaScriptValue(pub VecDeque<ScriptValue>);
@@ -200,10 +200,7 @@ impl FromLua for LuaScriptValue {
                     String::from_stack(idx, lua)?.into(),
                 ))),
                 ffi::LUA_TTABLE => table_from_stack(idx, lua).map(LuaScriptValue),
-                ffi::LUA_TUSERDATA
-                    if ffi::lua_checkstack(state, 2) != 0
-                        && let Some(value) = userdata_at(state, idx) =>
-                {
+                _ if let Some(value) = super::native::bms_value_at(state, idx) => {
                     Ok(LuaScriptValue(value))
                 }
                 _ => non_table_value(Value::from_stack(idx, lua)?).map(LuaScriptValue),
@@ -228,7 +225,12 @@ fn non_table_value(value: Value) -> mlua::Result<ScriptValue> {
             ScriptValue::Function(
                 DynamicScriptFunction::from(
                     move |_context: FunctionCallContext, args: VecDeque<ScriptValue>| {
-                        match called.call::<MultiLuaScriptValue>(MultiLuaScriptValue(args)) {
+                        let call = || called.call::<MultiLuaScriptValue>(MultiLuaScriptValue(args));
+                        let result = match called.weak_lua().try_upgrade() {
+                            Some(lua) => crate::enter_script(&lua, call),
+                            None => call(),
+                        };
+                        match result {
                             Ok(v) => v.into_script_value(),
                             Err(e) => ScriptValue::Error(InteropError::external(Box::new(e))),
                         }
@@ -470,20 +472,6 @@ unsafe fn entry_from_stack(builder: &mut TableBuilder, lua: &RawLua) -> mlua::Re
 
 /// The context for calling a function from Lua
 pub const LUA_CALLER_CONTEXT: FunctionCallContext = FunctionCallContext::new(Language::Lua);
-
-/// The value returned by a function called from Lua, a tuple is returned as multiple values.
-pub(crate) struct LuaFunctionReturn(pub(crate) ScriptValue);
-
-impl IntoLuaMulti for LuaFunctionReturn {
-    fn into_lua_multi(self, lua: &mlua::Lua) -> mlua::Result<MultiValue> {
-        match self.0 {
-            ScriptValue::Tuple(VariadicTuple(tuple)) => {
-                MultiLuaScriptValue(tuple).into_lua_multi(lua)
-            }
-            value => LuaScriptValue(value).into_lua_multi(lua),
-        }
-    }
-}
 
 /// Fills in where in the script a function call failed, from the `line` of the call; it's only looked up for errors.
 pub(crate) fn add_call_location(

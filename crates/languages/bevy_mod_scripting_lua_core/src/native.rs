@@ -40,17 +40,15 @@ use std::{
 };
 
 use bevy_mod_scripting_bindings::{
-    DynamicScriptFunction, InteropError, ScriptValue, dispatch,
+    DynamicScriptFunction, InteropError, ScriptValue, VariadicTuple, dispatch,
     native::{ArgSource, ReturnSink},
 };
 use bevy_mod_scripting_bindings_domain::ScriptOperatorNames;
 use bevy_mod_scripting_world::ThreadWorldContainer;
-use mlua::{FromLua, IntoLua, IntoLuaMulti, Lua, MultiValue, ffi, state::RawLua};
+use mlua::{FromLua, IntoLua, Lua, ffi, state::RawLua};
 
 use super::reference::Userdata;
-use super::script_value::{
-    LUA_CALLER_CONTEXT, LuaFunctionReturn, LuaScriptValue, add_call_location,
-};
+use super::script_value::{LUA_CALLER_CONTEXT, LuaScriptValue, add_call_location};
 use crate::{IntoInteropError, IntoMluaError};
 
 /// Its address keys the metatable of function holders in the registry
@@ -248,15 +246,28 @@ pub(crate) unsafe fn script_value_at(
     l: *mut ffi::lua_State,
     idx: c_int,
 ) -> Result<ScriptValue, InteropError> {
-    // Safety: the index is on the stack, the lookup needs 2 free slots
+    // Safety: the index is on the stack
     unsafe {
-        if ffi::lua_type(l, idx) == ffi::LUA_TUSERDATA
-            && ffi::lua_checkstack(l, 2) != 0
-            && let Some(value) = super::reference::userdata_at(l, idx)
-        {
-            return Ok(value);
+        match bms_value_at(l, idx) {
+            Some(value) => Ok(value),
+            None => with_raw(l, |_, raw| value_at(raw, l, idx)),
         }
-        with_raw(l, |_, raw| value_at(raw, l, idx))
+    }
+}
+
+/// The value at `idx` if it's one of ours: a reference or type (userdata), or on LuaJIT a view or value (cdata, which
+/// stand for references). `[-0, +0, -]`.
+pub(crate) unsafe fn bms_value_at(l: *mut ffi::lua_State, idx: c_int) -> Option<ScriptValue> {
+    // Safety: the index is on the stack, the lookups need 2 free slots
+    unsafe {
+        match ffi::lua_type(l, idx) {
+            ffi::LUA_TUSERDATA if ffi::lua_checkstack(l, 2) != 0 => {
+                super::reference::userdata_at(l, idx)
+            }
+            #[cfg(any(feature = "luajit", feature = "luajit52"))]
+            ffi::LUA_TCDATA => super::view::view_reference_at(l, idx),
+            _ => None,
+        }
     }
 }
 
@@ -322,12 +333,13 @@ impl LuaReturn {
             Pending::Value(ScriptValue::Type(type_id)) => unsafe {
                 super::reference::prepare_userdata(l, Some(lua), Userdata::Type(type_id))?
             },
-            // a tuple is several values, anything else one, without a `MultiValue`
-            Pending::Value(value @ ScriptValue::Tuple(_)) => Ready::Values(
-                LuaFunctionReturn(value)
-                    .into_lua_multi(lua)
-                    .map_err(IntoInteropError::to_bms_error)?,
-            ),
+            // a tuple is several values (i.e. a query row), each prepared like a single result
+            Pending::Value(ScriptValue::Tuple(VariadicTuple(values))) => {
+                let mut items = Vec::with_capacity(values.len());
+                // Safety: `l` is the state of the call
+                unsafe { prepare_many(l, lua, values, &mut items)? };
+                Ready::Many(items)
+            }
             Pending::Value(value) => Ready::Value(
                 LuaScriptValue(value)
                     .into_lua(lua)
@@ -336,6 +348,42 @@ impl LuaReturn {
             _ => return self.prepare_plain(),
         })
     }
+}
+
+/// Prepares the values of a tuple result into `items`, one each, a last value which is a tuple again spread into its
+/// values (as `MultiLuaScriptValue` does). `[-0, +0, -]`.
+unsafe fn prepare_many(
+    l: *mut ffi::lua_State,
+    lua: &Lua,
+    values: impl IntoIterator<Item = ScriptValue, IntoIter: ExactSizeIterator>,
+    items: &mut Vec<Ready>,
+) -> Result<(), InteropError> {
+    let mut values = values.into_iter();
+    while let Some(value) = values.next() {
+        // Safety: `l` is the state of the call
+        let item = unsafe {
+            match value {
+                ScriptValue::Tuple(VariadicTuple(inner)) if values.len() == 0 => {
+                    return prepare_many(l, lua, inner, items);
+                }
+                ScriptValue::Reference(reference) => super::reference::prepare_userdata(
+                    l,
+                    Some(lua),
+                    Userdata::Reference(reference),
+                )?,
+                ScriptValue::Type(type_id) => {
+                    super::reference::prepare_userdata(l, Some(lua), Userdata::Type(type_id))?
+                }
+                value => Ready::Value(
+                    LuaScriptValue(value)
+                        .into_lua(lua)
+                        .map_err(IntoInteropError::to_bms_error)?,
+                ),
+            }
+        };
+        items.push(item);
+    }
+    Ok(())
 }
 
 // Safety: keeps exactly the value it's given, until it's pushed
@@ -367,9 +415,13 @@ pub(crate) enum Ready {
     Integer(i64),
     Boolean(bool),
     Value(mlua::Value),
-    Values(MultiValue),
+    /// Several results, i.e. a tuple's values
+    Many(Vec<Ready>),
     /// A reference or type, and the registry key of its metatable, which exists already
     Userdata(Userdata, *mut c_void),
+    /// A LuaJIT view of a component, made by Lua when pushed
+    #[cfg(any(feature = "luajit", feature = "luajit52"))]
+    View(super::view::PreparedView),
 }
 
 /// Pushes a result, after every other Rust value of the call is gone. `[-0, +n, m]`, returns `n`, the number of results.
@@ -403,22 +455,23 @@ unsafe fn push_ready(l: *mut ffi::lua_State, ready: Ready) -> Result<c_int, &'st
                 })
                 .map_err(|_| "pushing the result failed")
             }
-            Ready::Values(values) => {
-                let n = values.len() as c_int;
+            Ready::Many(items) => {
+                let n = items.len() as c_int;
                 if ffi::lua_checkstack(l, n) == 0 {
                     return Err("stack overflow");
                 }
-                push_with_mlua(l, move |_, raw| {
-                    if ffi::lua_checkstack(raw.state(), n) == 0 {
-                        return Err(mlua::Error::StackError);
-                    }
-                    // existing values: pushing them doesn't allocate
-                    for value in values {
-                        value.push_into_stack(raw)?;
-                    }
-                    Ok(n)
-                })
-                .map_err(|_| "pushing the results failed")
+                for item in items {
+                    push_ready(l, item)?;
+                }
+                Ok(n)
+            }
+            #[cfg(any(feature = "luajit", feature = "luajit52"))]
+            Ready::View(view) => {
+                if ffi::lua_checkstack(l, 3) == 0 {
+                    return Err("stack overflow");
+                }
+                super::view::push_view(l, &view);
+                Ok(1)
             }
             Ready::Userdata(value, metatable) => {
                 if ffi::lua_checkstack(l, 2) == 0 {
