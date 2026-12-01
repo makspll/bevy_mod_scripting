@@ -198,7 +198,7 @@ local function field_path(parent, name, payload_name)
 end
 
 -- a view of a field of `view`'s value: `offset` from it, at `path`, `root_path` if the view is a component (most are:
--- known when the getter is made, no table lookup)
+-- known when the getter is made, without the path lookups which double the cost of `t.translation.x` in loops)
 local function sub_view(VIEW, view, offset, root_path, name, payload_name)
     local path = root_path
     if view._bms_path ~= 0 then
@@ -227,10 +227,10 @@ local function view_type(description)
     for _, field in ipairs(description.fields) do
         local key = field.name
         if field.kind == "scalar" then
-            if field.wide then
-                getters[key] = function(_, address) return tonumber(cast(P, address)[key]) end
-            else
-                getters[key] = function(_, address) return cast(P, address)[key] end
+            local wide = field.wide
+            getters[key] = function(_, address)
+                if wide then return tonumber(cast(P, address)[key]) end
+                return cast(P, address)[key]
             end
             if not field.read_only then
                 setters[key] = function(address, value) cast(P, address)[key] = value end
