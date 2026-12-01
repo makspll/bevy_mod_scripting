@@ -225,6 +225,28 @@ note: required because it appears within the type `NamedC`
    |                       ^^^^^^
    = note: the return type of a function must have a statically known size
 
+error[E0277]: the trait bound `String: FfiField` is not satisfied
+ --> tests/ui/fail/non_ffi_field.rs:9:28
+  |
+9 |         #[probe = _] name: String,
+  |                            ^^^^^^ the trait `FfiField` is not implemented for `String`
+  |
+  = help: the following other types implement trait `FfiField`:
+            NonZero<i16>
+            NonZero<i32>
+            NonZero<i64>
+            NonZero<i8>
+            NonZero<isize>
+            NonZero<u16>
+            NonZero<u32>
+            NonZero<u64>
+          and $N others
+note: required by a bound in `overlay_info`
+ --> src/info.rs
+  |
+  | pub const fn overlay_info<T: FfiField>() -> OverlayInfo {
+  |                              ^^^^^^^^ required by this bound in `overlay_info`
+
 error[E0277]: the trait bound `String: FfiField` is not satisfied in `NamedC`
   --> tests/ui/fail/non_ffi_field.rs:6:1
    |

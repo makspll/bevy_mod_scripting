@@ -6,7 +6,7 @@ error[E0080]: evaluation panicked: the tag of `GapNicheC` must lie inside the fi
    |
    = note: this error originates in the macro `unsafe_c_overlay` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0080]: reading memory at alloc2551[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
+error[E0080]: reading memory at alloc2558[0x0..0x1], but memory is uninitialized at [0x0..0x1], and this operation requires initialized memory
   --> tests/ui/fail/enum_niche_tag_outside.rs:16:1
    |
 16 | / unsafe_c_overlay! {
