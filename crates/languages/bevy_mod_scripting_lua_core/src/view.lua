@@ -1,11 +1,11 @@
--- LuaJIT views of components, see view.rs. Loaded once per Lua state with the private FFI library; returns `define`,
--- `new_view` and `view_reference`.
+-- LuaJIT views of components (view.rs) and query cursors (cursor.rs). Loaded once per Lua state with the private FFI
+-- library; returns `define`, `new_view`, `argument` and `lua_implementations`.
 --
--- Hot paths (field reads and writes of views whose epochs hold) are FFI loads and stores only: no C function, no FFI
--- call (the JIT assumes those write any memory, so it can't keep the epochs out of loops), so loops over views compile
--- to plain loads and stores. Everything else goes through the view's reference.
+-- Hot paths (field reads and writes of views whose epochs hold, query rows) are FFI loads and stores only: no C
+-- function, no FFI call (the JIT assumes those write any memory, so it can't keep the epochs out of loops), so loops
+-- over views compile to plain loads and stores. Everything else goes through references.
 local ffi, resolve_address, structural_address, context_address, header_size, target_size, view_to_reference,
-    paranoid = ...
+    paranoid, value_reference, entity_value, query_cursor, cursor_reference, free_cursor, cursor_sizes = ...
 
 local cast, istype, offsetof, sizeof, copy, typeof = ffi.cast, ffi.istype, ffi.offsetof, ffi.sizeof, ffi.copy,
     ffi.typeof
@@ -83,19 +83,110 @@ end
 
 local IS_VIEW = {}
 
--- the reference a view stands for
-local function reference_of(view)
+-- what Rust makes the reference of a view from: `entity low bits, entity high bits, component, path names..`
+local function describe_view(view)
     local entity = view._bms_entity
-    return view_to_reference(tonumber(entity % 4294967296ULL), tonumber(entity / 4294967296ULL),
-        view._bms_component, unpack(PATH_NAMES[view._bms_path]))
+    return tonumber(entity % 4294967296ULL), tonumber(entity / 4294967296ULL), view._bms_component,
+        unpack(PATH_NAMES[view._bms_path])
 end
 
+-- the reference a view stands for
+local function reference_of(view)
+    return view_to_reference(describe_view(view))
+end
+
+-- C declarations of overlays, each once: `{ { name, cdef } }`, dependencies first
+local DECLARED = {}
+local function declare(declarations)
+    for _, declaration in ipairs(declarations) do
+        local name, cdef = declaration[1], declaration[2]
+        local declared = DECLARED[name]
+        if declared == nil then
+            ffi.cdef(cdef)
+            DECLARED[name] = cdef
+        elseif declared ~= cdef then
+            error("two different overlays are named `" .. name .. "` in C, rename one with `#[c_name = \"..\"]`")
+        end
+    end
+end
+
+-- values: immutable copies of an overlay type `T`, `struct { const T _bms_value; }` (its fields hidden, so they don't
+-- hide methods). Rust reads them from their bytes and the type's index (`value_type_index` in view.rs): arguments
+-- while the call runs (see `argument`), anything else through the reference to a copy, made by `value_reference`
+local VALUE_INDEX = {}
+local ADDRESS, BYTES_AT = typeof("uintptr_t"), typeof("const void *")
+-- the type index and address of a value
+local function describe_value(value)
+    return VALUE_INDEX[tonumber(typeof(value))], tonumber(cast(ADDRESS, cast(BYTES_AT, value)))
+end
+local function reference_of_value(value)
+    local reference = value_reference(describe_value(value))
+    return reference
+end
+
+-- what Rust takes for a view or a value (the reference it stands for), else the value itself
 local function unview(value)
-    if type(value) == "cdata" and IS_VIEW[tonumber(typeof(value))] then
-        return reference_of(value)
+    if type(value) == "cdata" then
+        local ctype = tonumber(typeof(value))
+        if IS_VIEW[ctype] then
+            return reference_of(value)
+        elseif VALUE_INDEX[ctype] then
+            return reference_of_value(value)
+        end
     end
     return value
 end
+
+-- whether `__eq` applies to `value`, as in plain Lua (LuaJIT calls a cdata's `__eq` against anything, `nil` too)
+local function has_identity(value)
+    local kind = type(value)
+    return kind == "cdata" or kind == "userdata" or kind == "table"
+end
+
+-- adds the operators of views and values to `metatable`: those of the references they stand for
+local function with_operators(metatable)
+    metatable.__tostring = function(a) return tostring(unview(a)) end
+    metatable.__eq = function(a, b)
+        if not (has_identity(a) and has_identity(b)) then
+            return false
+        end
+        return unview(a) == unview(b)
+    end
+    metatable.__lt = function(a, b) return unview(a) < unview(b) end
+    metatable.__le = function(a, b) return unview(a) <= unview(b) end
+    metatable.__add = function(a, b) return unview(a) + unview(b) end
+    metatable.__sub = function(a, b) return unview(a) - unview(b) end
+    metatable.__mul = function(a, b) return unview(a) * unview(b) end
+    metatable.__div = function(a, b) return unview(a) / unview(b) end
+    metatable.__mod = function(a, b) return unview(a) % unview(b) end
+    metatable.__pow = function(a, b) return unview(a) ^ unview(b) end
+    metatable.__unm = function(a) return -unview(a) end
+    metatable.__len = function(a) return #unview(a) end
+    return metatable
+end
+
+local VALUE_METATABLE = with_operators({
+    __index = function(value, key) return reference_of_value(value)[key] end,
+    __newindex = function() error("a value can't be changed, assign a new one", 2) end,
+})
+-- the value type of the declared overlay `name`
+local function value_type(name, index)
+    local VALUE = typeof(("struct { const %s _bms_value; }"):format(name))
+    VALUE_INDEX[tonumber(VALUE)] = index
+    ffi.metatype(VALUE, VALUE_METATABLE)
+    return VALUE
+end
+-- a value of `VALUE`, copied from the `size` bytes at `address`
+local function make_value(VALUE, size, address)
+    local value = VALUE()
+    copy(value, address, size)
+    return value
+end
+
+-- query rows' entities are values
+declare(entity_value.declarations)
+local ENTITY = value_type(entity_value.name, entity_value.index)
+local ENTITY_SIZE = sizeof(ENTITY)
 
 -- the path of the field `name` (then `payload_name`, for options) of a value at `parent`
 local function field_path(parent, name, payload_name)
@@ -114,12 +205,12 @@ local function sub_view(VIEW, view, offset, root_path, name, payload_name)
         path = field_path(view._bms_path, name, payload_name)
     end
     -- not a tail call (here and in the metamethods): the JIT can't return from one through a metamethod's frame
-    local child = VIEW(view._bms_structural, view._bms_context, view._bms_address, view._bms_changed_tick, view._bms_entity, view._bms_component,
-        view._bms_this_run, view._bms_offset + offset, path)
+    local child = VIEW(view._bms_structural, view._bms_context, view._bms_address, view._bms_changed_tick,
+        view._bms_entity, view._bms_component, view._bms_this_run, view._bms_offset + offset, path)
     return child
 end
 
-local VIEWS, DECLARED = {}, {}
+local VIEWS = {}
 
 -- the view type of a struct overlay, see `describe` in view.rs
 local function view_type(description)
@@ -212,34 +303,13 @@ local function view_type(description)
         end
         reference_of(view)[key] = unview(value)
     end
-    metatable.__tostring = function(view) return tostring(reference_of(view)) end
-    metatable.__eq = function(a, b) return unview(a) == unview(b) end
-    metatable.__lt = function(a, b) return unview(a) < unview(b) end
-    metatable.__le = function(a, b) return unview(a) <= unview(b) end
-    metatable.__add = function(a, b) return unview(a) + unview(b) end
-    metatable.__sub = function(a, b) return unview(a) - unview(b) end
-    metatable.__mul = function(a, b) return unview(a) * unview(b) end
-    metatable.__div = function(a, b) return unview(a) / unview(b) end
-    metatable.__mod = function(a, b) return unview(a) % unview(b) end
-    metatable.__pow = function(a, b) return unview(a) ^ unview(b) end
-    metatable.__unm = function(a) return -reference_of(a) end
-    metatable.__len = function(a) return #reference_of(a) end
-    ffi.metatype(VIEW, metatable)
+    ffi.metatype(VIEW, with_operators(metatable))
     return VIEW
 end
 
 -- declares the C types of an overlay (each once) and builds its view type
 local function define(declarations, description)
-    for _, declaration in ipairs(declarations) do
-        local name, cdef = declaration[1], declaration[2]
-        local declared = DECLARED[name]
-        if declared == nil then
-            ffi.cdef(cdef)
-            DECLARED[name] = cdef
-        elseif declared ~= cdef then
-            error("two different overlays are named `" .. name .. "` in C, rename one with `#[c_name = \"..\"]`")
-        end
-    end
+    declare(declarations)
     view_type(description)
 end
 
@@ -250,12 +320,93 @@ local function new_view(name, header_address)
         header.component, header.this_run, header.offset, header.path)
 end
 
--- the reference a view stands for, or nil
-local function view_reference(value)
-    if type(value) == "cdata" and IS_VIEW[tonumber(typeof(value))] then
-        return reference_of(value)
+-- what Rust makes of a cdata argument (`view_reference_at` in view.rs): a view as `1, entity low bits, entity high bits,
+-- component, path names..`, a value as `2, type index, address` (Rust reads it while the call runs), else nothing: no
+-- reference is made in Lua
+local function argument(value)
+    if type(value) ~= "cdata" then
+        return
+    end
+    local ctype = tonumber(typeof(value))
+    if IS_VIEW[ctype] then
+        return 1, describe_view(value)
+    end
+    if VALUE_INDEX[ctype] then
+        return 2, describe_value(value)
+    end
+end
+
+-- query cursors, see cursor.rs: read only, but for `pos`, the next row
+ffi.cdef [[
+typedef struct bms_cursor_cell { uintptr_t address; uintptr_t changed_tick; uint32_t component; uint32_t kind; }
+    bms_cursor_cell;
+typedef struct bms_cursor {
+    const uint32_t len; const uint32_t width; uint32_t pos; const uint32_t this_run; const uint64_t structural;
+    const uint64_t context; const uint64_t *entity_bits; const uint8_t *entities; const bms_cursor_cell *cells;
+} bms_cursor;
+]]
+if sizeof("bms_cursor") ~= cursor_sizes[1] or sizeof("bms_cursor_cell") ~= cursor_sizes[2] then
+    error("the layouts of BMS query cursors differ between Rust and LuaJIT")
+end
+local CURSOR = typeof("bms_cursor *")
+
+-- a component of a row: a view (cells of kind 1), a reference (kind 2, components without an overlay), nil (absent)
+local function cell(state, cursor, entity_bits, index, column)
+    local cell = cursor.cells[index]
+    local kind = cell.kind
+    if kind == 1 then
+        local view = state.ctors[column](cursor.structural, cursor.context, cell.address, cell.changed_tick,
+            entity_bits, cell.component, cursor.this_run, 0, 0)
+        return view
+    elseif kind == 2 then
+        local reference = cursor_reference(state.id, index)
+        return reference
     end
     return nil
 end
 
-return { define = define, new_view = new_view, view_reference = view_reference }
+-- the cells of a row from `column` on
+local function cells(state, cursor, entity_bits, base, column, width)
+    if column > width then
+        return
+    end
+    return cell(state, cursor, entity_bits, base + column - 1, column),
+        cells(state, cursor, entity_bits, base, column + 1, width)
+end
+
+-- the next row of a cursor: `entity, column 1, .., column width`, nil after the last
+local function next_row(state)
+    local cursor = state.cursor
+    if not istype(CURSOR, cursor) then
+        error("not a query cursor")
+    end
+    local i = cursor.pos
+    if i >= cursor.len then
+        return nil
+    end
+    cursor.pos = i + 1
+    local width = cursor.width
+    local entity = make_value(ENTITY, ENTITY_SIZE, cursor.entities + i * ENTITY_SIZE)
+    return entity, cells(state, cursor, cursor.entity_bits[i], i * width, 1, width)
+end
+
+-- `query:iter()` on LuaJIT: the query's rows made in Lua from one snapshot
+local function iter(query)
+    local address, id, names = query_cursor(query)
+    local cursor = ffi.gc(cast(CURSOR, address), function() free_cursor(id) end)
+    local ctors = {}
+    for column = 1, #names do
+        if names[column] then
+            ctors[column] = VIEWS[names[column]]
+        end
+    end
+    return next_row, { cursor = cursor, id = id, ctors = ctors }, nil
+end
+
+return {
+    define = define,
+    new_view = new_view,
+    argument = argument,
+    -- registered functions replaced in Lua, by type (`LUA_IMPLEMENTATIONS` in view.rs) and name
+    lua_implementations = { ScriptQueryBuilder = { iter = iter } },
+}

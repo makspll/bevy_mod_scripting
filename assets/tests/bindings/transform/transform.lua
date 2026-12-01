@@ -175,5 +175,19 @@ world.insert_component(entity, world.get_type_by_name("bevy_transform::component
     GlobalTransform.identity())
 translation.y = 11
 assert(approx(fetched.translation.y, 11), "kept components follow structural changes")
+-- query rows: their entities compare equal to the entity, their components are written in place (on LuaJIT, rows are
+-- made in Lua from one snapshot: entity values and views)
+local rows = 0
+for row_entity, transform in world.query():component(transform_type):iter() do
+    assert(type(row_entity) == (is_luajit and "cdata" or "userdata"), "row entities are values on LuaJIT")
+    assert(row_entity ~= nil and row_entity ~= 1, "row entities only equal entities")
+    if row_entity == entity then
+        rows = rows + 1
+        transform.translation.z = 12
+        assert(tostring(row_entity) == tostring(entity), "row entities print as the entity")
+        assert(world.has_component(row_entity, transform_type), "row entities are taken by functions")
+    end
+end
+assert(rows == 1 and approx(fetched.translation.z, 12), "a query row writes its component")
 world.despawn(entity)
 assert(not pcall(function() return fetched.translation.x end), "a handle to a despawned entity errors")

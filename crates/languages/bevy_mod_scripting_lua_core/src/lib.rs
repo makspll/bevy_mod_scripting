@@ -8,6 +8,9 @@ use std::ops::Deref;
 use bevy_asset::AssetPath;
 use bevy_mod_scripting_bindings::InteropError;
 
+/// LuaJIT query cursors
+#[cfg(any(feature = "luajit", feature = "luajit52"))]
+mod cursor;
 /// Typed calls of registered functions
 pub mod native;
 /// References to reflected values, and types

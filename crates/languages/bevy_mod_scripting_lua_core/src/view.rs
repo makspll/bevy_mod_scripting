@@ -24,6 +24,7 @@ use std::{
     ffi::c_void,
     os::raw::c_int,
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Mutex, PoisonError},
 };
 
 use bevy_ecs::{component::ComponentId, entity::Entity};
@@ -36,6 +37,7 @@ use bevy_mod_scripting_world::{
     view::{TICK_IS_U32, ViewBase, ViewTarget, fresh_epoch, structural_epoch},
 };
 use bevy_platform::collections::HashSet;
+use bevy_reflect::Reflect;
 use mlua::{Function, LightUserData, Lua, Table, ffi};
 
 use super::native::{key, raw_get_p, raw_set_p, run};
@@ -47,24 +49,54 @@ const _: () = TICK_IS_U32;
 /// The header of every view, `bms_view_header` in Lua. Immutable once made.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-struct ViewHeader {
-    structural: u64,
-    context: u64,
-    address: usize,
+pub(crate) struct ViewHeader {
+    pub(crate) structural: u64,
+    pub(crate) context: u64,
+    pub(crate) address: usize,
     /// null for read-only views
-    changed_tick: usize,
+    pub(crate) changed_tick: usize,
     /// `Entity::to_bits`, 0 for resources (no entity has those bits)
     entity: u64,
-    component: u32,
-    this_run: u32,
+    pub(crate) component: u32,
+    pub(crate) this_run: u32,
     /// of the viewed field from the component
     offset: u32,
     /// the field names from the component to the viewed field, ids into the Lua `PATH_NAMES`
     path: u32,
 }
 
-/// Its address keys the Lua function turning a view into a reference in the registry, see [`view_reference_at`].
-static VIEW_REFERENCE: u8 = 0;
+/// Its address keys `argument` of view.lua in the registry, see [`view_reference_at`].
+static ARGUMENT: u8 = 0;
+/// The kinds of arguments `argument` of view.lua describes.
+const ARGUMENT_VIEW: u32 = 1;
+const ARGUMENT_VALUE: u32 = 2;
+
+/// Registered functions replaced by Lua implementations on LuaJIT (made in Lua, so loops calling them compile): each
+/// type, and its table in `lua_implementations` of view.lua. Seeded into the method caches of the type's references,
+/// see [`push_lua_implementations`].
+const LUA_IMPLEMENTATIONS: [(fn() -> TypeId, &std::ffi::CStr); 1] = [(
+    TypeId::of::<bevy_mod_scripting_bindings::ScriptQueryBuilder>,
+    c"ScriptQueryBuilder",
+)];
+/// Its address keys `lua_implementations` of view.lua in the registry.
+static LUA_IMPLEMENTATIONS_KEY: u8 = 0;
+
+/// Pushes the Lua implementations of registered functions of `type_id` (a table by function name), or nil.
+/// `[-0, +1, m]`.
+pub(crate) unsafe fn push_lua_implementations(l: *mut ffi::lua_State, type_id: TypeId) {
+    unsafe {
+        let Some((_, name)) = LUA_IMPLEMENTATIONS.iter().find(|(of, _)| of() == type_id) else {
+            ffi::lua_pushnil(l);
+            return;
+        };
+        // [.., implementations] -> [.., implementations, of the type] -> [.., of the type]
+        if raw_get_p(l, ffi::LUA_REGISTRYINDEX, key(&LUA_IMPLEMENTATIONS_KEY)) != ffi::LUA_TTABLE {
+            return;
+        }
+        ffi::lua_getfield(l, -1, name.as_ptr());
+        ffi::lua_remove(l, -2);
+    }
+}
 
 /// Its address keys `new_view` of view.lua in the registry, see [`push_view`].
 static NEW_VIEW: u8 = 0;
@@ -117,9 +149,20 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         size_of::<ViewTarget>(),
         view_to_reference,
         cfg!(debug_assertions),
+        // Safety: the functions follow the Lua C API
+        unsafe { lua.create_c_function(value_reference) }?,
+        value_description::<Entity>(lua)?,
+        unsafe { lua.create_c_function(super::cursor::query_cursor) }?,
+        unsafe { lua.create_c_function(super::cursor::cursor_reference) }?,
+        unsafe { lua.create_c_function(super::cursor::free_cursor) }?,
+        super::cursor::CURSOR_SIZES,
     ))?;
     // the exports Rust reaches through the Lua C API, by registry keys
-    for (name, registry_key) in [("view_reference", &VIEW_REFERENCE), ("new_view", &NEW_VIEW)] {
+    for (name, registry_key) in [
+        ("lua_implementations", &LUA_IMPLEMENTATIONS_KEY),
+        ("argument", &ARGUMENT),
+        ("new_view", &NEW_VIEW),
+    ] {
         let export: mlua::Value = exports.get(name)?;
         // Safety: protected mode, pops the value into the registry
         unsafe {
@@ -167,8 +210,8 @@ pub(crate) fn view_base(reference: &ReflectReference) -> Option<ViewBase> {
 
 /// A view, ready to be made by Lua: [`push_view`] (Lua C API) or [`try_view`] (mlua).
 pub(crate) struct PreparedView {
-    header: ViewHeader,
-    c_name: &'static str,
+    pub(crate) header: ViewHeader,
+    pub(crate) c_name: &'static str,
 }
 
 /// The overlay of the type `type_id`, if it has one (its `ReflectFfiField` type data).
@@ -352,30 +395,118 @@ fn option_shape(info: &OverlayInfo) -> Option<(u64, OverlayInfo)> {
     }
 }
 
-/// The reference a view at `idx` stands for, if it's a view. `[-0, +0, -]`: the conversion runs in protected mode.
+/// What Rust takes for the view or value at `idx`: the reference it stands for, made from its description by `argument`
+/// of view.lua (no userdata for it). `None` for other values. `[-0, +0, -]`: Lua runs in protected mode.
 pub(crate) unsafe fn view_reference_at(l: *mut ffi::lua_State, idx: c_int) -> Option<ScriptValue> {
     unsafe {
         if ffi::lua_type(l, idx) != ffi::LUA_TCDATA || ffi::lua_checkstack(l, 3) == 0 {
             return None;
         }
         let idx = ffi::lua_absindex(l, idx);
-        // [.., view_reference, v] -> pcall -> [.., reference | nil | error]
-        if raw_get_p(l, ffi::LUA_REGISTRYINDEX, key(&VIEW_REFERENCE)) != ffi::LUA_TFUNCTION {
-            ffi::lua_pop(l, 1);
+        let top = ffi::lua_gettop(l);
+        // [.., argument, v] -> pcall -> [.., kind, ..description] (or an error)
+        if raw_get_p(l, ffi::LUA_REGISTRYINDEX, key(&ARGUMENT)) != ffi::LUA_TFUNCTION {
+            ffi::lua_settop(l, top);
             return None;
         }
         ffi::lua_pushvalue(l, idx);
-        if ffi::lua_pcall(l, 1, 1, 0) != 0 {
-            ffi::lua_pop(l, 1);
-            return None;
-        }
-        let value = super::reference::userdata_at(l, -1);
-        ffi::lua_pop(l, 1);
-        value
+        let described = ffi::lua_pcall(l, 1, ffi::LUA_MULTRET, 0) == 0;
+        let (first, last) = (top + 1, ffi::lua_gettop(l));
+        let value = match (described && last >= first).then(|| ffi::lua_tonumber(l, first) as u32) {
+            Some(ARGUMENT_VIEW) => view_reference_from(l, first + 1, last).ok(),
+            // Safety: `argument` described the value at `idx`, alive while it's on the stack
+            Some(ARGUMENT_VALUE) => allocated_value(
+                ffi::lua_tonumber(l, first + 1) as usize,
+                ffi::lua_tonumber(l, first + 2) as usize,
+            )
+            .ok(),
+            _ => None,
+        };
+        ffi::lua_settop(l, top);
+        value.map(ScriptValue::Reference)
     }
 }
 
 // ---------------------------------------------------------------- FFI functions, called by view.lua
+
+// ---------------------------------------------------------------- values
+
+/// Reads a value of an overlay type from its bytes.
+type ReadValue = unsafe fn(*const u8) -> Box<dyn Reflect>;
+
+/// The types of values (immutable copies of overlay types, see view.lua) Lua made so far, by index.
+static VALUE_TYPES: Mutex<Vec<(TypeId, ReadValue)>> = Mutex::new(Vec::new());
+
+/// # Safety
+/// `bytes` are the bytes of a `T`.
+unsafe fn read_value<T: Reflect + Copy>(bytes: *const u8) -> Box<dyn Reflect> {
+    // Safety: promised by the caller, `T: Copy` so the copy owns nothing the original owns too
+    Box::new(unsafe { bytes.cast::<T>().read_unaligned() })
+}
+
+/// The index of `T` among the value types.
+fn value_type_index<T: Reflect + Copy>() -> usize {
+    let mut types = VALUE_TYPES.lock().unwrap_or_else(PoisonError::into_inner);
+    let type_id = TypeId::of::<T>();
+    match types.iter().position(|(of, _)| *of == type_id) {
+        Some(index) => index,
+        None => {
+            types.push((type_id, read_value::<T>));
+            types.len() - 1
+        }
+    }
+}
+
+/// The value type of `T` for view.lua: `{ declarations, name, index }`.
+fn value_description<T: Reflect + Copy + bevy_mod_scripting_ffi::FfiField>(
+    lua: &Lua,
+) -> mlua::Result<Table> {
+    let decls = declarations(&[T::C_DECL]).map_err(mlua::Error::external)?;
+    let description = lua.create_table()?;
+    description.set(
+        "declarations",
+        lua.create_sequence_from(decls.iter().map(|decl| [decl.name, decl.cdef]))?,
+    )?;
+    description.set("name", T::C_DECL.name)?;
+    description.set("index", value_type_index::<T>())?;
+    Ok(description)
+}
+
+/// `value_reference(index, address)` for view.lua: a reference to an allocated copy of the value at `address`, of the
+/// value type at `index`. Only called by view.lua, with a live value of that type.
+unsafe extern "C-unwind" fn value_reference(l: *mut ffi::lua_State) -> c_int {
+    unsafe {
+        run(l, || {
+            let reference = allocated_value(
+                ffi::lua_tonumber(l, 1) as usize,
+                ffi::lua_tonumber(l, 2) as usize,
+            )?;
+            let mut ret = super::native::LuaReturn::new();
+            bevy_mod_scripting_bindings::native::ReturnSink::script_value(
+                &mut ret,
+                ScriptValue::Reference(reference),
+            )?;
+            ret.prepare(l)
+        })
+    }
+}
+
+/// A reference to an allocated copy of the value at `address`, of the value type at `index`.
+///
+/// # Safety
+/// `address` holds a value of that type, alive during the call (view.lua passes the values it made).
+unsafe fn allocated_value(index: usize, address: usize) -> Result<ReflectReference, InteropError> {
+    let read = VALUE_TYPES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(index)
+        .map(|(_, read)| *read)
+        .ok_or_else(|| InteropError::str("not a value type"))?;
+    // Safety: promised by the caller
+    Ok(ReflectReference::new_allocated_boxed(unsafe {
+        read(address as *const u8)
+    }))
+}
 
 /// Looks up a view's component again: 0 found (written to `out`), 1 no longer exists, 2 not accessible here or no
 /// world, 3 panicked. Called through FFI: never touches a Lua state.
@@ -417,32 +548,45 @@ unsafe extern "C" fn view_resolve(
 unsafe extern "C-unwind" fn view_to_reference(l: *mut ffi::lua_State) -> c_int {
     unsafe {
         run(l, || {
-            let number = |idx| ffi::lua_tonumber(l, idx);
-            let bits = number(1) as u64 | ((number(2) as u64) << 32);
-            let component = ComponentId::new(number(3) as usize);
-            let world = ThreadWorldContainer::try_get_context()?.world;
-            let type_id = world
-                .as_unsafe_world_cell()?
-                .components()
-                .get_info(component)
-                .and_then(|info| info.type_id())
-                .ok_or_else(|| InteropError::str("the component of this view has no Rust type"))?;
-            // Safety: `type_id` is the type of the component with id `component`
-            let mut reference = if bits == 0 {
-                ReflectReference::new_resource_ref_by_id(component, type_id)
-            } else {
-                let entity = Entity::try_from_bits(bits)
-                    .ok_or_else(|| InteropError::str("a view holds an invalid entity"))?;
-                ReflectReference::new_component_ref_by_id(entity, component, type_id)
-            };
-            for idx in 4..=ffi::lua_gettop(l) {
-                let mut len = 0;
-                let ptr = ffi::lua_tolstring(l, idx, &mut len) as *const u8;
-                let name = String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len));
-                reference.push_path(field_part(name));
-            }
+            let reference = view_reference_from(l, 1, ffi::lua_gettop(l))?;
             super::reference::prepare_reference(l, reference)
         })
+    }
+}
+
+/// The reference of a view described by the stack values `first..=last`: its entity's low and high bits, its component
+/// and its field path names (see view.lua).
+unsafe fn view_reference_from(
+    l: *mut ffi::lua_State,
+    first: c_int,
+    last: c_int,
+) -> Result<ReflectReference, InteropError> {
+    unsafe {
+        let number = |idx| ffi::lua_tonumber(l, idx);
+        let bits = number(first) as u64 | ((number(first + 1) as u64) << 32);
+        let component = ComponentId::new(number(first + 2) as usize);
+        let world = ThreadWorldContainer::try_get_context()?.world;
+        let type_id = world
+            .as_unsafe_world_cell()?
+            .components()
+            .get_info(component)
+            .and_then(|info| info.type_id())
+            .ok_or_else(|| InteropError::str("the component of this view has no Rust type"))?;
+        // Safety: `type_id` is the type of the component with id `component`
+        let mut reference = if bits == 0 {
+            ReflectReference::new_resource_ref_by_id(component, type_id)
+        } else {
+            let entity = Entity::try_from_bits(bits)
+                .ok_or_else(|| InteropError::str("a view holds an invalid entity"))?;
+            ReflectReference::new_component_ref_by_id(entity, component, type_id)
+        };
+        for idx in first + 3..=last {
+            let mut len = 0;
+            let ptr = ffi::lua_tolstring(l, idx, &mut len) as *const u8;
+            let name = String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len));
+            reference.push_path(field_part(name));
+        }
+        Ok(reference)
     }
 }
 

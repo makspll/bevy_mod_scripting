@@ -31,6 +31,7 @@ luau = ["mlua/luau"]
 bevy_asset = { workspace = true, default-features = false, features = [] }
 bevy_ecs = { workspace = true, default-features = false, features = [] }
 bevy_platform = { workspace = true, default-features = false, features = [] }
+bevy_reflect = { workspace = true, default-features = false, features = [] }
 bevy_mod_scripting_asset = { workspace = true }
 bevy_mod_scripting_bindings = { workspace = true }
 bevy_mod_scripting_bindings_domain = { workspace = true }
@@ -39,8 +40,6 @@ bevy_mod_scripting_world = { workspace = true }
 mlua = { workspace = true, features = ["vendored", "send", "macros"] }
 profiling = { workspace = true }
 
-[dev-dependencies]
-bevy_reflect = { workspace = true, default-features = false, features = [] }
 
 [lints]
 workspace = true
