@@ -591,21 +591,27 @@ unsafe fn push_holder(l: *mut ffi::lua_State, function: &DynamicScriptFunction) 
     }
 }
 
-/// A Lua function calling the typed entry of `function`, see the [module docs](self): a C closure of [`native_entry`] whose
-/// upvalue 1 is the holder of `function`.
 pub(crate) fn native_function(
     lua: &Lua,
     function: DynamicScriptFunction,
 ) -> mlua::Result<mlua::Function> {
     // Safety: protected mode, the stack guard of `exec_raw` keeps the stack balanced, `function` is dropped outside of it
-    unsafe {
+    let entry = unsafe {
         lua.exec_raw((), |l| {
             // [h]
             push_holder(l, &function);
             // pops h into upvalue 1: [f]
             ffi::lua_pushcclosure(l, native_entry, 1);
         })
+    }?;
+    // on LuaJIT, a function with a C thunk is called through it, falling back to the entry
+    #[cfg(any(feature = "luajit", feature = "luajit52"))]
+    if let Some(c_function) =
+        super::view::c_function(lua, &function, &entry).map_err(mlua::Error::external)?
+    {
+        return Ok(c_function);
     }
+    Ok(entry)
 }
 
 /// Calls the function held by upvalue 1 with the whole stack as arguments: `[a1 (1), .., an (n = top)]`.
@@ -707,7 +713,12 @@ unsafe fn call(
     let run = |lua: Option<&Lua>, raw: Option<&RawLua>| {
         let args = LuaArgs { l, first, len, raw };
         let mut ret = LuaReturn::new();
-        function.call_with(&args, &mut ret, LUA_CALLER_CONTEXT)?;
+        {
+            // mutable values given as copies are written back after the call, see `super::view::WriteBack`
+            #[cfg(any(feature = "luajit", feature = "luajit52"))]
+            let _write_back = super::view::WriteBack::begin();
+            function.call_with(&args, &mut ret, LUA_CALLER_CONTEXT)?;
+        }
         match lua {
             // Safety: `l` is the state of the call
             Some(lua) => unsafe { ret.prepare_with(l, lua) },

@@ -6,8 +6,8 @@ use crate::conversions::{from::FromScript, into::IntoScript};
 use crate::docgen::info::{FunctionInfo, GetFunctionInfo};
 use crate::function::arg_meta::ArgMeta;
 use crate::native::{
-    ArgSource, CurriedArgs, NativeThunk, NativeThunkMut, ReturnSink, ScriptValueArgs,
-    ScriptValueReturn,
+    ArgSource, C_FAILED, CThunk, CurriedArgs, NativeThunk, NativeThunkMut, ReturnSink,
+    ScriptValueArgs, ScriptValueReturn,
 };
 use crate::{ScriptValue, error::InteropError};
 use crate::{StaticTypeRef, VariadicTuple};
@@ -150,6 +150,9 @@ pub struct DynamicScriptFunction {
     /// The script's own function this one calls, see [`DynamicScriptFunction::with_script_function`]
     #[debug_with_type_info(skip)]
     script_function: Option<Arc<dyn Any + Send + Sync>>,
+    /// The function as a C function, see [`DynamicScriptFunction::c_thunk`]
+    #[debug_with_type_info(skip)]
+    c_thunk: Option<Arc<CThunk>>,
 }
 
 #[derive(Reflect, Clone, DebugWithTypeInfo)]
@@ -257,7 +260,19 @@ impl DynamicScriptFunction {
                 .into(),
             func: Arc::new(thunk),
             script_function: None,
+            c_thunk: None,
         }
+    }
+
+    /// The function as a C function, if all its arguments and its result have a [`crate::native::CType`] and it takes no
+    /// context: languages may call it instead (see [`CThunk::call`]), and call the function the usual way when that fails.
+    pub fn c_thunk(&self) -> Option<&CThunk> {
+        self.c_thunk.as_deref()
+    }
+
+    fn with_c_thunk(mut self, c_thunk: Option<CThunk>) -> Self {
+        self.c_thunk = c_thunk.map(Arc::new);
+        self
     }
 
     /// An id shared by the clones of this function, valid while one of them is alive.
@@ -297,6 +312,7 @@ impl DynamicScriptFunction {
         let inner = self.func.clone();
         DynamicScriptFunction {
             script_function: None,
+            c_thunk: None,
             info: self.info.clone(),
             func: Arc::new(move |context, args, ret| {
                 inner(context, &CurriedArgs::new(&first, args), ret)
@@ -419,6 +435,7 @@ impl From<DynamicScriptFunctionMut> for DynamicScriptFunction {
             info: function.info.clone(),
             func: Arc::new(move |context, args, ret| (function.func.write())(context, args, ret)),
             script_function: None,
+            c_thunk: None,
         }
     }
 }
@@ -713,28 +730,79 @@ macro_rules! impl_script_function {
         // all of this is pretty heavy on the compile time.
         // ideally we'd do less, but for now this will suffice
 
+        // `c_thunk`: also a C function (see `CThunk`), for functions which take no context
+
         // Fn(T1...Tn) -> O
-        impl_script_function!(@ ScriptFunction Fn DynamicScriptFunction into_dynamic_script_function $( $param ),* : -> O => O );
+        impl_script_function!(@ c_thunk ScriptFunction Fn DynamicScriptFunction into_dynamic_script_function $( $param ),* : -> O => O );
         // FnMut(T1...Tn) -> O
-        impl_script_function!(@ ScriptFunctionMut FnMut DynamicScriptFunctionMut into_dynamic_script_function_mut $( $param ),* : -> O => O );
+        impl_script_function!(@ no_c_thunk ScriptFunctionMut FnMut DynamicScriptFunctionMut into_dynamic_script_function_mut $( $param ),* : -> O => O );
 
         // Fn(CallerContext, T1...Tn) -> O
-        impl_script_function!(@ ScriptFunction Fn DynamicScriptFunction into_dynamic_script_function $( $param ),* : (context: FunctionCallContext) -> O => O);
+        impl_script_function!(@ no_c_thunk ScriptFunction Fn DynamicScriptFunction into_dynamic_script_function $( $param ),* : (context: FunctionCallContext) -> O => O);
         // FnMut(FunctionCallContext, T1...Tn) -> O
-        impl_script_function!(@ ScriptFunctionMut FnMut DynamicScriptFunctionMut into_dynamic_script_function_mut $( $param ),* : (context: FunctionCallContext) -> O => O);
+        impl_script_function!(@ no_c_thunk ScriptFunctionMut FnMut DynamicScriptFunctionMut into_dynamic_script_function_mut $( $param ),* : (context: FunctionCallContext) -> O => O);
 
         // Fn(T1...Tn) -> Result<O, InteropError>
-        impl_script_function!(@ ScriptFunction Fn DynamicScriptFunction into_dynamic_script_function $( $param ),* : -> O => Result<O, InteropError> where s);
+        impl_script_function!(@ c_thunk ScriptFunction Fn DynamicScriptFunction into_dynamic_script_function $( $param ),* : -> O => Result<O, InteropError> where s);
         // FnMut(T1...Tn) -> Result<O, InteropError>
-        impl_script_function!(@ ScriptFunctionMut FnMut DynamicScriptFunctionMut into_dynamic_script_function_mut $( $param ),* : -> O => Result<O, InteropError> where s);
+        impl_script_function!(@ no_c_thunk ScriptFunctionMut FnMut DynamicScriptFunctionMut into_dynamic_script_function_mut $( $param ),* : -> O => Result<O, InteropError> where s);
 
         // Fn(FunctionCallContext, WorldGuard<'w>, T1...Tn) -> Result<O, InteropError>
-        impl_script_function!(@ ScriptFunction Fn DynamicScriptFunction into_dynamic_script_function $( $param ),* : (context: FunctionCallContext)-> O => Result<O, InteropError> where s);
+        impl_script_function!(@ no_c_thunk ScriptFunction Fn DynamicScriptFunction into_dynamic_script_function $( $param ),* : (context: FunctionCallContext)-> O => Result<O, InteropError> where s);
         // FnMut(FunctionCallContext, WorldGuard<'w>, T1...Tn) -> Result<O, InteropError>
-        impl_script_function!(@ ScriptFunctionMut FnMut DynamicScriptFunctionMut into_dynamic_script_function_mut $( $param ),* : (context: FunctionCallContext) -> O => Result<O, InteropError> where s);
+        impl_script_function!(@ no_c_thunk ScriptFunctionMut FnMut DynamicScriptFunctionMut into_dynamic_script_function_mut $( $param ),* : (context: FunctionCallContext) -> O => Result<O, InteropError> where s);
     };
 
-    (@ $trait_type:ident $fn_type:ident $dynamic_type:ident $trait_fn_name:ident $( $param:ident ),* :  $(($context:ident: $contextty:ty))? -> O => $res:ty $(where $out:ident)?) => {
+    (@with no_c_thunk $function:ident ($( $param:ident ),*) $res:ty $(where $out:ident)?) => {
+        $function
+    };
+
+    (@with c_thunk $function:ident ($( $param:ident ),*) $res:ty $(where $out:ident)?) => {{
+        /// Calls `F` with its arguments read from pointers, see `CThunk::call`.
+        #[allow(non_snake_case, unused_mut, unused_variables, unused_assignments)]
+        unsafe extern "C" fn call<F, $( $param: FromScript,)* O: IntoScript>(
+            args: *const *const std::ffi::c_void,
+            out: *mut std::ffi::c_void,
+        ) -> i32
+        where
+            F: for<'s> Fn($($param::This<'s>),*) -> $res,
+        {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // Safety: `F` is zero sized (a function item or a closure capturing nothing, checked before making the
+                // thunk), so every value of it is the function
+                let function: F = unsafe { std::mem::zeroed() };
+                let mut index = 0usize;
+                $(
+                    // Safety: promised by the caller
+                    let $param = unsafe { <$param>::from_c(*args.add(index)) };
+                    index += 1;
+                )*
+                let result = function($($param),*);
+                $(
+                    let Ok($out) = result else {
+                        return C_FAILED;
+                    };
+                    let result = $out;
+                )?
+                // Safety: promised by the caller
+                unsafe { result.into_c(out) }
+            }))
+            .unwrap_or(C_FAILED)
+        }
+        let c_thunk = (|| {
+            if size_of::<F>() != 0 {
+                return None;
+            }
+            Some(CThunk {
+                call: call::<F, $($param,)* O>,
+                arguments: vec![$(<$param as FromScript>::c_argument()?),*],
+                result: <O as IntoScript>::c_result()?,
+            })
+        })();
+        $function.with_c_thunk(c_thunk)
+    }};
+
+    (@ $c_thunk:ident $trait_type:ident $fn_type:ident $dynamic_type:ident $trait_fn_name:ident $( $param:ident ),* :  $(($context:ident: $contextty:ty))? -> O => $res:ty $(where $out:ident)?) => {
         #[allow(non_snake_case)]
         impl<
             'env,
@@ -752,7 +820,7 @@ macro_rules! impl_script_function {
         {
             #[allow(unused_mut, unused_variables, unused_assignments)]
             fn $trait_fn_name(mut self) -> $dynamic_type {
-                $dynamic_type::from_thunk::<F>(move |
+                let function = $dynamic_type::from_thunk::<F>(move |
                     caller_context: FunctionCallContext,
                     args: &dyn ArgSource,
                     ret: &mut dyn ReturnSink,
@@ -793,7 +861,8 @@ macro_rules! impl_script_function {
                         out.into_ret(ret, world.clone())
                             .map_err(|e| InteropError::function_arg_conversion_error("return value".to_owned(), e))
                     })
-                })
+                });
+                impl_script_function!(@with $c_thunk function ($($param),*) $res $(where $out)?)
             }
         }
     };
