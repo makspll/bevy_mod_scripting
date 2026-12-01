@@ -117,8 +117,8 @@ fn build_cursor(
     let mut cells = Vec::new();
     let mut references = Vec::new();
     let mut names: Vec<Option<&'static str>> = Vec::new();
-    // whether each column's type has an overlay: one type per column, looked up at its first component
-    let mut has_overlay: Vec<Option<bool>> = Vec::new();
+    // whether each column's components are views (an overlay or schema): one type per column, looked up at its first
+    let mut has_view: Vec<Option<bool>> = Vec::new();
     let world = ThreadWorldContainer::try_get_context()?.world;
     let mut epochs = None;
     let mut width = 0;
@@ -126,7 +126,7 @@ fn build_cursor(
         if row == 0 {
             width = result.components.len();
             names.resize(width, None);
-            has_overlay.resize(width, None);
+            has_view.resize(width, None);
         }
         if result.components.len() != width {
             return Err(InteropError::str("query rows have different widths"));
@@ -142,8 +142,8 @@ fn build_cursor(
                 references.push(None);
                 continue;
             };
-            let overlay = *has_overlay[column]
-                .get_or_insert_with(|| view_source(&world, &reference).is_some());
+            let overlay =
+                *has_view[column].get_or_insert_with(|| view_source(&world, &reference).is_some());
             let view = match overlay {
                 true => prepare_view(lua, &reference)?,
                 false => None,

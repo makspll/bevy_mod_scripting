@@ -11,7 +11,7 @@
 
 use std::{alloc::Layout, any::TypeId, ptr::NonNull, sync::Arc};
 
-use bevy_mod_scripting_ffi::ReflectFfiField;
+use bevy_mod_scripting_ffi::{FfiField, ReflectFfiField};
 use bevy_reflect::{PartialReflect, Reflect, TypeRegistry, std_traits::ReflectDefault};
 
 use crate::{
@@ -56,12 +56,12 @@ impl SchemaScalar {
     /// The C type.
     pub fn c_name(self) -> &'static str {
         match self {
-            Self::F32 => "float",
-            Self::F64 => "double",
-            Self::I32 => "int32_t",
-            Self::I64 => "int64_t",
-            Self::U32 => "uint32_t",
-            Self::Bool => "bool",
+            Self::F32 => <f32 as FfiField>::C_DECL.name,
+            Self::F64 => <f64 as FfiField>::C_DECL.name,
+            Self::I32 => <i32 as FfiField>::C_DECL.name,
+            Self::I64 => <i64 as FfiField>::C_DECL.name,
+            Self::U32 => <u32 as FfiField>::C_DECL.name,
+            Self::Bool => <bool as FfiField>::C_DECL.name,
         }
     }
 
