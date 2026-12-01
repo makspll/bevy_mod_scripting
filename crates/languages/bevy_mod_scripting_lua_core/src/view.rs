@@ -104,9 +104,8 @@ pub(crate) unsafe fn push_lua_implementations(l: *mut ffi::lua_State, type_id: T
     }
 }
 
-/// The registry name of `new_view` of view.lua, see [`push_view`].
-const NEW_VIEW: &str = "bms_new_view";
-const NEW_VIEW_C: &std::ffi::CStr = c"bms_new_view";
+/// Its address keys `new_view` of view.lua in the registry, see [`push_view`].
+static NEW_VIEW: u8 = 0;
 
 thread_local! {
     /// The overlay of each type looked up so far, `None` without one, so most references skip the Lua state and the
@@ -175,15 +174,16 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         LUA_IMPLEMENTATIONS_NAME,
         exports.get::<Table>("lua_implementations")?,
     )?;
-    let argument: Function = exports.get("argument")?;
-    // Safety: protected mode, pops the function into the registry
-    unsafe {
-        lua.exec_raw::<()>(argument, |l| {
-            raw_set_p(l, ffi::LUA_REGISTRYINDEX, key(&ARGUMENT))
-        })?;
+    // the exports Rust reaches through the Lua C API, by registry keys
+    for (name, registry_key) in [("argument", &ARGUMENT), ("new_view", &NEW_VIEW)] {
+        let export: mlua::Value = exports.get(name)?;
+        // Safety: protected mode, pops the value into the registry
+        unsafe {
+            lua.exec_raw::<()>(export, |l| {
+                raw_set_p(l, ffi::LUA_REGISTRYINDEX, key(registry_key))
+            })?;
+        }
     }
-    // `new_view(c_name, header)` is also called through the Lua C API, see `push_view`
-    lua.set_named_registry_value(NEW_VIEW, exports.get::<Function>("new_view")?)?;
     lua.set_app_data(ViewRuntime {
         context_epoch,
         define: exports.get("define")?,
@@ -305,14 +305,8 @@ pub(crate) fn try_view(
     let Some(view) = prepare_view(lua, reference)? else {
         return Ok(None);
     };
-    let new_view: Function = lua
-        .named_registry_value(NEW_VIEW)
-        .map_err(IntoInteropError::to_bms_error)?;
-    new_view
-        .call::<mlua::Value>((
-            view.c_name,
-            LightUserData(&view.header as *const ViewHeader as *mut c_void),
-        ))
+    // Safety: protected mode, `push_view` pushes the view
+    unsafe { lua.exec_raw::<mlua::Value>((), |l| push_view(l, &view)) }
         .map(Some)
         .map_err(IntoInteropError::to_bms_error)
 }
@@ -322,7 +316,7 @@ pub(crate) fn try_view(
 pub(crate) unsafe fn push_view(l: *mut ffi::lua_State, view: &PreparedView) {
     unsafe {
         // [.., new_view, c_name, header] -> [.., view]
-        ffi::lua_getfield(l, ffi::LUA_REGISTRYINDEX, NEW_VIEW_C.as_ptr());
+        raw_get_p(l, ffi::LUA_REGISTRYINDEX, key(&NEW_VIEW));
         ffi::lua_pushlstring(l, view.c_name.as_ptr() as *const _, view.c_name.len());
         ffi::lua_pushlightuserdata(l, &view.header as *const ViewHeader as *mut c_void);
         ffi::lua_call(l, 2, 1);
