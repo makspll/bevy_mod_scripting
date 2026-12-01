@@ -84,11 +84,16 @@ end
 
 local IS_VIEW = {}
 
+-- what Rust makes the reference of a view from: `entity low bits, entity high bits, component, path names..`
+local function describe_view(view)
+    local entity = view._bms_entity
+    return tonumber(entity % 4294967296ULL), tonumber(entity / 4294967296ULL), view._bms_component,
+        unpack(PATH_NAMES[view._bms_path])
+end
+
 -- the reference a view stands for
 local function reference_of(view)
-    local entity = view._bms_entity
-    return view_to_reference(tonumber(entity % 4294967296ULL), tonumber(entity / 4294967296ULL),
-        view._bms_component, unpack(PATH_NAMES[view._bms_path]))
+    return view_to_reference(describe_view(view))
 end
 
 -- C declarations of overlays, each once: `{ { name, cdef } }`, dependencies first
@@ -135,14 +140,27 @@ local function unview(value)
     return value
 end
 
-local VALUE_METATABLE = {
+-- adds the operators of views and values to `metatable`: those of the references they stand for
+local function with_operators(metatable)
+    metatable.__tostring = function(a) return tostring(unview(a)) end
+    metatable.__eq = function(a, b) return unview(a) == unview(b) end
+    metatable.__lt = function(a, b) return unview(a) < unview(b) end
+    metatable.__le = function(a, b) return unview(a) <= unview(b) end
+    metatable.__add = function(a, b) return unview(a) + unview(b) end
+    metatable.__sub = function(a, b) return unview(a) - unview(b) end
+    metatable.__mul = function(a, b) return unview(a) * unview(b) end
+    metatable.__div = function(a, b) return unview(a) / unview(b) end
+    metatable.__mod = function(a, b) return unview(a) % unview(b) end
+    metatable.__pow = function(a, b) return unview(a) ^ unview(b) end
+    metatable.__unm = function(a) return -unview(a) end
+    metatable.__len = function(a) return #unview(a) end
+    return metatable
+end
+
+local VALUE_METATABLE = with_operators({
     __index = function(value, key) return reference_of_value(value)[key] end,
     __newindex = function() error("a value can't be changed, assign a new one", 2) end,
-    __tostring = function(value) return tostring(reference_of_value(value)) end,
-    __eq = function(a, b) return unview(a) == unview(b) end,
-    __lt = function(a, b) return unview(a) < unview(b) end,
-    __le = function(a, b) return unview(a) <= unview(b) end,
-}
+})
 -- the value type of the declared overlay `name`
 local function value_type(name, index)
     local VALUE = typeof(("struct { const %s _bms_value; }"):format(name))
@@ -179,8 +197,8 @@ local function sub_view(VIEW, view, offset, root_path, name, payload_name)
         path = field_path(view._bms_path, name, payload_name)
     end
     -- not a tail call (here and in the metamethods): the JIT can't return from one through a metamethod's frame
-    local child = VIEW(view._bms_structural, view._bms_context, view._bms_address, view._bms_changed_tick, view._bms_entity, view._bms_component,
-        view._bms_this_run, view._bms_offset + offset, path)
+    local child = VIEW(view._bms_structural, view._bms_context, view._bms_address, view._bms_changed_tick,
+        view._bms_entity, view._bms_component, view._bms_this_run, view._bms_offset + offset, path)
     return child
 end
 
@@ -276,19 +294,7 @@ local function view_type(description)
         end
         reference_of(view)[key] = unview(value)
     end
-    metatable.__tostring = function(view) return tostring(reference_of(view)) end
-    metatable.__eq = function(a, b) return unview(a) == unview(b) end
-    metatable.__lt = function(a, b) return unview(a) < unview(b) end
-    metatable.__le = function(a, b) return unview(a) <= unview(b) end
-    metatable.__add = function(a, b) return unview(a) + unview(b) end
-    metatable.__sub = function(a, b) return unview(a) - unview(b) end
-    metatable.__mul = function(a, b) return unview(a) * unview(b) end
-    metatable.__div = function(a, b) return unview(a) / unview(b) end
-    metatable.__mod = function(a, b) return unview(a) % unview(b) end
-    metatable.__pow = function(a, b) return unview(a) ^ unview(b) end
-    metatable.__unm = function(a) return -reference_of(a) end
-    metatable.__len = function(a) return #reference_of(a) end
-    ffi.metatype(VIEW, metatable)
+    ffi.metatype(VIEW, with_operators(metatable))
     return VIEW
 end
 
@@ -313,9 +319,7 @@ local function argument(value)
     end
     local ctype = tonumber(typeof(value))
     if IS_VIEW[ctype] then
-        local entity = value._bms_entity
-        return 1, tonumber(entity % 4294967296ULL), tonumber(entity / 4294967296ULL), value._bms_component,
-            unpack(PATH_NAMES[value._bms_path])
+        return 1, describe_view(value)
     end
     if VALUE_INDEX[ctype] then
         return 2, reference_of_value(value)
