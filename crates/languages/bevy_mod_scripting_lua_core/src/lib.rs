@@ -15,9 +15,10 @@ pub mod reference;
 /// Script values in Lua
 pub mod script_value;
 
-/// Prepares a new Lua state for BMS values: the caches the runtime keeps in its app data. Call once, before running scripts.
-pub fn install(lua: &mlua::Lua) {
-    lua.set_app_data(script_value::LuaFunctionCache::default());
+/// Prepares a new Lua state for BMS values: the metatables of references and types, and their caches (see
+/// [`reference`]). Call once, before pushing any reference or type.
+pub fn install(lua: &mlua::Lua) -> mlua::Result<()> {
+    reference::install(lua)
 }
 
 /// App data which can be retrieved via [`mlua::Lua::app_data_ref`], containing some metadata about scripts present

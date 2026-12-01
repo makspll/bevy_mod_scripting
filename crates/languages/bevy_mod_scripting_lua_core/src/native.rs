@@ -47,6 +47,7 @@ use bevy_mod_scripting_bindings_domain::ScriptOperatorNames;
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use mlua::{FromLua, IntoLua, IntoLuaMulti, Lua, MultiValue, ffi, state::RawLua};
 
+use super::reference::Userdata;
 use super::script_value::{
     LUA_CALLER_CONTEXT, LuaFunctionReturn, LuaScriptValue, add_call_location,
 };
@@ -55,7 +56,7 @@ use crate::{IntoInteropError, IntoMluaError};
 /// Its address keys the metatable of function holders in the registry
 static HOLDER_METATABLE: u8 = 0;
 
-fn key(p: &'static u8) -> *mut c_void {
+pub(crate) fn key(p: &'static u8) -> *mut c_void {
     p as *const u8 as *mut c_void
 }
 
@@ -65,7 +66,7 @@ fn key(p: &'static u8) -> *mut c_void {
 /// ```text
 /// [.., t, ..]  ->  [.., t, .., t[p]]
 /// ```
-unsafe fn raw_get_p(l: *mut ffi::lua_State, idx: c_int, p: *mut c_void) -> c_int {
+pub(crate) unsafe fn raw_get_p(l: *mut ffi::lua_State, idx: c_int, p: *mut c_void) -> c_int {
     unsafe {
         let idx = ffi::lua_absindex(l, idx);
         ffi::lua_pushlightuserdata(l, p);
@@ -78,7 +79,7 @@ unsafe fn raw_get_p(l: *mut ffi::lua_State, idx: c_int, p: *mut c_void) -> c_int
 /// ```text
 /// [.., t, .., v]  ->  [.., t, ..]
 /// ```
-unsafe fn raw_set_p(l: *mut ffi::lua_State, idx: c_int, p: *mut c_void) {
+pub(crate) unsafe fn raw_set_p(l: *mut ffi::lua_State, idx: c_int, p: *mut c_void) {
     unsafe {
         // absolute: the push below would shift a relative index
         let idx = ffi::lua_absindex(l, idx);
@@ -101,7 +102,7 @@ fn align_up(block: *mut u8) -> *mut u8 {
 ///
 /// mlua's stack (`raw.state()`) is NOT `l`'s when `l` is a coroutine: indices of `l` must not be used on it, values are
 /// moved between the two with `lua_xmove`, see [`at_index`] and [`push_with_mlua`].
-unsafe fn with_raw<R>(l: *mut ffi::lua_State, f: impl FnOnce(&Lua, &RawLua) -> R) -> R {
+pub(crate) unsafe fn with_raw<R>(l: *mut ffi::lua_State, f: impl FnOnce(&Lua, &RawLua) -> R) -> R {
     // Safety: every state BMS calls into is made by mlua, which outlives the call
     let lua = unsafe { Lua::get_or_init_from_ptr(l) };
     lua.exec_raw_lua(|raw| f(lua, raw))
@@ -235,9 +236,27 @@ unsafe impl ArgSource for LuaArgs<'_> {
         unsafe {
             match self.raw {
                 Some(raw) => value_at(raw, self.l, self.idx(i)),
-                None => with_raw(self.l, |_, raw| value_at(raw, self.l, self.idx(i))),
+                None => script_value_at(self.l, self.idx(i)),
             }
         }
+    }
+}
+
+/// The value at `idx` as a script value: references and types read off their userdata, anything else through mlua.
+/// `[-0, +0, m]`.
+pub(crate) unsafe fn script_value_at(
+    l: *mut ffi::lua_State,
+    idx: c_int,
+) -> Result<ScriptValue, InteropError> {
+    // Safety: the index is on the stack, the lookup needs 2 free slots
+    unsafe {
+        if ffi::lua_type(l, idx) == ffi::LUA_TUSERDATA
+            && ffi::lua_checkstack(l, 2) != 0
+            && let Some(value) = super::reference::userdata_at(l, idx)
+        {
+            return Ok(value);
+        }
+        with_raw(l, |_, raw| value_at(raw, l, idx))
     }
 }
 
@@ -257,19 +276,29 @@ pub(crate) struct LuaReturn {
 }
 
 impl LuaReturn {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             pending: Pending::Nothing,
         }
     }
 
-    /// Makes what pushing the result needs (mlua values), while Rust values may still be around. `[-0, +0, -]`.
-    unsafe fn prepare(self, l: *mut ffi::lua_State) -> Result<Ready, InteropError> {
+    /// Makes what pushing the result needs (mlua values, metatables), while Rust values may still be around.
+    /// `[-0, +0, -]`.
+    pub(crate) unsafe fn prepare(self, l: *mut ffi::lua_State) -> Result<Ready, InteropError> {
         // Safety: `l` is the state of the call
-        match self.pending {
-            // only script values need mlua
-            Pending::Value(_) => unsafe { with_raw(l, |lua, _| self.prepare_with(lua)) },
-            _ => self.prepare_plain(),
+        unsafe {
+            match self.pending {
+                // references and types are pushed as they are, without mlua once their metatable exists
+                Pending::Value(ScriptValue::Reference(reference)) => {
+                    super::reference::prepare_userdata(l, None, Userdata::Reference(reference))
+                }
+                Pending::Value(ScriptValue::Type(type_id)) => {
+                    super::reference::prepare_userdata(l, None, Userdata::Type(type_id))
+                }
+                // only other script values need mlua
+                Pending::Value(_) => with_raw(l, |lua, _| self.prepare_with(l, lua)),
+                _ => self.prepare_plain(),
+            }
         }
     }
 
@@ -284,8 +313,15 @@ impl LuaReturn {
     }
 
     /// [`Self::prepare`] with mlua already at hand.
-    fn prepare_with(self, lua: &Lua) -> Result<Ready, InteropError> {
+    unsafe fn prepare_with(self, l: *mut ffi::lua_State, lua: &Lua) -> Result<Ready, InteropError> {
         Ok(match self.pending {
+            // Safety: `l` is the state of the call
+            Pending::Value(ScriptValue::Reference(reference)) => unsafe {
+                super::reference::prepare_userdata(l, Some(lua), Userdata::Reference(reference))?
+            },
+            Pending::Value(ScriptValue::Type(type_id)) => unsafe {
+                super::reference::prepare_userdata(l, Some(lua), Userdata::Type(type_id))?
+            },
             // a tuple is several values, anything else one, without a `MultiValue`
             Pending::Value(value @ ScriptValue::Tuple(_)) => Ready::Values(
                 LuaFunctionReturn(value)
@@ -325,13 +361,15 @@ unsafe impl ReturnSink for LuaReturn {
 }
 
 /// A result ready to be pushed, see [`push_ready`].
-enum Ready {
+pub(crate) enum Ready {
     Nothing,
     Number(f64),
     Integer(i64),
     Boolean(bool),
     Value(mlua::Value),
     Values(MultiValue),
+    /// A reference or type, and the registry key of its metatable, which exists already
+    Userdata(Userdata, *mut c_void),
 }
 
 /// Pushes a result, after every other Rust value of the call is gone. `[-0, +n, m]`, returns `n`, the number of results.
@@ -381,6 +419,15 @@ unsafe fn push_ready(l: *mut ffi::lua_State, ready: Ready) -> Result<c_int, &'st
                     Ok(n)
                 })
                 .map_err(|_| "pushing the results failed")
+            }
+            Ready::Userdata(value, metatable) => {
+                if ffi::lua_checkstack(l, 2) == 0 {
+                    return Err("stack overflow");
+                }
+                // [.., mt] -> [.., v]
+                raw_get_p(l, ffi::LUA_REGISTRYINDEX, metatable);
+                super::reference::push_userdata(l, value);
+                Ok(1)
             }
         }
     }
@@ -538,7 +585,10 @@ unsafe fn call_holder(
 }
 
 /// Runs `f`, then pushes its result or raises its error, once nothing of it is left to drop. `[-0, +n, e]`, returns `n`.
-unsafe fn run(l: *mut ffi::lua_State, f: impl FnOnce() -> Result<Ready, InteropError>) -> c_int {
+pub(crate) unsafe fn run(
+    l: *mut ffi::lua_State,
+    f: impl FnOnce() -> Result<Ready, InteropError>,
+) -> c_int {
     let ready = match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(ready)) => ready,
         // Safety: the error is moved into the raised value
@@ -591,13 +641,14 @@ unsafe fn call(
     first: c_int,
     len: usize,
 ) -> Result<Ready, InteropError> {
-    // whether an argument goes the slow way (anything but numbers, booleans and nil): mlua is then locked once for the
-    // whole call instead of once per argument (the lock is reentrant, callbacks into Lua lock it again)
+    // whether an argument goes the slow way (anything but numbers, booleans, nil and userdata, which are mostly references
+    // and types): mlua is then locked once for the whole call instead of once per argument (the lock is reentrant,
+    // callbacks into Lua lock it again)
     let needs_mlua = (0..len).any(|i| {
         // Safety: the index is on the stack
         !matches!(
             unsafe { ffi::lua_type(l, first + i as c_int) },
-            ffi::LUA_TNUMBER | ffi::LUA_TBOOLEAN | ffi::LUA_TNIL
+            ffi::LUA_TNUMBER | ffi::LUA_TBOOLEAN | ffi::LUA_TNIL | ffi::LUA_TUSERDATA
         )
     });
     let run = |lua: Option<&Lua>, raw: Option<&RawLua>| {
@@ -605,7 +656,8 @@ unsafe fn call(
         let mut ret = LuaReturn::new();
         function.call_with(&args, &mut ret, LUA_CALLER_CONTEXT)?;
         match lua {
-            Some(lua) => ret.prepare_with(lua),
+            // Safety: `l` is the state of the call
+            Some(lua) => unsafe { ret.prepare_with(l, lua) },
             // Safety: `l` is the state of the call
             None => unsafe { ret.prepare(l) },
         }
@@ -635,7 +687,7 @@ unsafe fn raise(l: *mut ffi::lua_State, mut error: InteropError) -> ! {
 }
 
 /// Raises `message` as a Lua error. `[-0, +1, e]`, never returns: `[..] -> [.., message]`, raised.
-unsafe fn raise_str(l: *mut ffi::lua_State, message: &'static std::ffi::CStr) -> ! {
+pub(crate) unsafe fn raise_str(l: *mut ffi::lua_State, message: &'static std::ffi::CStr) -> ! {
     unsafe {
         ffi::lua_pushstring(l, message.as_ptr());
         ffi::lua_error(l)
@@ -702,24 +754,14 @@ unsafe extern "C-unwind" fn reference_operator<const OPERATOR: ffi::lua_Integer>
         run(l, || {
             let operator = operator_from_index(OPERATOR)?;
             let world = ThreadWorldContainer::try_get_context()?.world;
-            let (function, on_left) = with_raw(l, |_, raw| {
-                let reference = |idx| {
-                    at_index::<mlua::UserDataRef<super::reference::LuaReflectReference>>(
-                        raw, l, idx,
-                    )
-                    .ok()
-                };
-                if unary {
-                    let receiver =
-                        reference(1).ok_or_else(|| InteropError::str("expected a reference"))?;
-                    return dispatch::unary_function(
-                        world,
-                        operator,
-                        &receiver.0,
-                        LUA_CALLER_CONTEXT,
-                    )
-                    .map(|function| (function, true));
-                }
+            // the operands are borrowed from the stack, which keeps them: the metamethod's own frame (2 values) has room
+            let reference = |idx| super::reference::reference_at(l, idx);
+            let (function, on_left) = if unary {
+                let receiver =
+                    reference(1).ok_or_else(|| InteropError::str("expected a reference"))?;
+                dispatch::unary_function(world, operator, receiver, LUA_CALLER_CONTEXT)
+                    .map(|function| (function, true))?
+            } else {
                 let (receiver, on_left) = match reference(1) {
                     Some(receiver) => (receiver, true),
                     None => match reference(2) {
@@ -731,9 +773,9 @@ unsafe extern "C-unwind" fn reference_operator<const OPERATOR: ffi::lua_Integer>
                         }
                     },
                 };
-                dispatch::binary_function(world, operator, &receiver.0, on_left, LUA_CALLER_CONTEXT)
-                    .map(|function| (function, on_left))
-            })?;
+                dispatch::binary_function(world, operator, receiver, on_left, LUA_CALLER_CONTEXT)
+                    .map(|function| (function, on_left))?
+            };
             if !on_left {
                 // the reference is the receiver, the first argument: [a, b] -> [b, a]
                 ffi::lua_insert(l, 1);
@@ -840,6 +882,7 @@ mod test {
         let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
         WorldAccessGuard::with_static_guard(&mut world, cache, |_| {
             let lua = Lua::new();
+            crate::install(&lua).unwrap();
             let function =
                 (|| -> bool { std::panic::panic_any("boom") }).into_dynamic_script_function();
             let function = native_function(&lua, function).unwrap();
@@ -874,6 +917,7 @@ mod test {
         let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
         WorldAccessGuard::with_static_guard(&mut world, cache, |_| {
             let lua = Lua::new();
+            crate::install(&lua).unwrap();
             let globals = [
                 (
                     "reference",
