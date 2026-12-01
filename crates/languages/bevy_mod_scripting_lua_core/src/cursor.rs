@@ -22,14 +22,14 @@ use std::{
 
 use bevy_ecs::entity::Entity;
 use bevy_mod_scripting_bindings::{
-    InteropError, ReflectReference, ScriptQueryBuilder, ScriptValue, WorldExtensions,
+    InteropError, ReflectReference, ScriptQueryBuilder, WorldExtensions,
 };
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use bevy_platform::collections::HashMap;
 use mlua::{LightUserData, Lua, ffi};
 
-use super::native::{LuaReturn, Ready, run, with_raw};
-use super::view::prepare_view;
+use super::native::{Ready, run, with_raw};
+use super::view::{overlay_of, prepare_view};
 use crate::IntoInteropError;
 
 /// What a cell of a row holds, `kind` of [`CursorCell`].
@@ -117,12 +117,16 @@ fn build_cursor(
     let mut cells = Vec::new();
     let mut references = Vec::new();
     let mut names: Vec<Option<&'static str>> = Vec::new();
+    // whether each column's type has an overlay: one type per column, looked up at its first component
+    let mut has_overlay: Vec<Option<bool>> = Vec::new();
+    let world = ThreadWorldContainer::try_get_context()?.world;
     let mut epochs = None;
     let mut width = 0;
     for (row, result) in results.into_iter().enumerate() {
         if row == 0 {
             width = result.components.len();
             names.resize(width, None);
+            has_overlay.resize(width, None);
         }
         if result.components.len() != width {
             return Err(InteropError::str("query rows have different widths"));
@@ -138,7 +142,13 @@ fn build_cursor(
                 references.push(None);
                 continue;
             };
-            match prepare_view(lua, &reference)? {
+            let overlay = *has_overlay[column]
+                .get_or_insert_with(|| overlay_of(&world, reference.base.type_id()).is_some());
+            let view = match overlay {
+                true => prepare_view(lua, &reference)?,
+                false => None,
+            };
+            match view {
                 Some(view) => {
                     names[column] = Some(view.c_name);
                     epochs.get_or_insert((
@@ -229,12 +239,11 @@ pub(crate) unsafe extern "C-unwind" fn cursor_reference(l: *mut ffi::lua_State) 
                 let references: &Vec<Option<ReflectReference>> = &(*cursor).references;
                 Ok::<_, InteropError>(references.get(cell).cloned().flatten())
             })?;
-            let mut ret = LuaReturn::new();
-            bevy_mod_scripting_bindings::native::ReturnSink::script_value(
-                &mut ret,
-                reference.map_or(ScriptValue::Unit, ScriptValue::Reference),
-            )?;
-            ret.prepare(l)
+            // the cursor found its column has no overlay: a reference, not a view
+            match reference {
+                Some(reference) => super::reference::prepare_reference(l, reference),
+                None => Ok(Ready::Nothing),
+            }
         })
     }
 }
