@@ -577,43 +577,93 @@ impl ScriptQueryBuilder {
         last_run: Tick,
         this_run: Tick,
     ) -> Option<ScriptQueryResult> {
+        // Safety: promised by the caller
+        if !unsafe { self.passes(entity, last_run, this_run) } {
+            return None;
+        }
+        Some(self.result_of(entity))
+    }
+
+    /// The result of a matched entity which passes the filters.
+    fn result_of(&self, entity: UnsafeEntityCell) -> ScriptQueryResult {
+        let components = (0..self.components.len())
+            .map(|index| {
+                self.has_component_at(entity, index)
+                    .then(|| self.component_reference(entity.id(), index))
+            })
+            .collect();
+        ScriptQueryResult {
+            entity: entity.id(),
+            components,
+        }
+    }
+
+    /// Whether `entity` passes the [`Self::added`] and [`Self::changed`] filters.
+    ///
+    /// # Safety
+    /// As [`Self::result_for`].
+    unsafe fn passes(&self, entity: UnsafeEntityCell, last_run: Tick, this_run: Tick) -> bool {
         // Safety: the caller can read the ticks
         let ticks = |c: &ScriptComponentRegistration| unsafe {
             entity.get_change_ticks_by_id(c.component_id())
         };
-        let passes = self
-            .added
+        self.added
             .iter()
             .all(|c| ticks(c).is_some_and(|t| t.is_added(last_run, this_run)))
             && self
                 .changed
                 .iter()
-                .all(|c| ticks(c).is_some_and(|t| t.is_changed(last_run, this_run)));
-        if !passes {
-            return None;
-        }
+                .all(|c| ticks(c).is_some_and(|t| t.is_changed(last_run, this_run)))
+    }
 
-        let components = self
-            .components
-            .iter()
-            .enumerate()
-            .map(|(index, c)| {
-                (!self.is_optional(index) || entity.contains_id(c.component_id())).then(|| {
-                    // Safety: the registration and component id come from the same `ScriptComponentRegistration`
-                    unsafe {
-                        ReflectReference::new_component_ref_by_id(
-                            entity.id(),
-                            c.component_id(),
-                            c.type_registration().type_id(),
-                        )
-                    }
-                })
-            })
-            .collect();
-        Some(ScriptQueryResult {
-            entity: entity.id(),
-            components,
+    /// Whether the matched `entity` has the component at `index` of [`Self::components`]: absent optional ones don't.
+    pub fn has_component_at(&self, entity: UnsafeEntityCell, index: usize) -> bool {
+        !self.is_optional(index) || entity.contains_id(self.components[index].component_id())
+    }
+
+    /// A reference to `entity`'s component at `index` of [`Self::components`].
+    pub fn component_reference(&self, entity: Entity, index: usize) -> ReflectReference {
+        let registration = &self.components[index];
+        // Safety: the registration and component id come from the same `ScriptComponentRegistration`
+        unsafe {
+            ReflectReference::new_component_ref_by_id(
+                entity,
+                registration.component_id(),
+                registration.type_registration().type_id(),
+            )
+        }
+    }
+
+    /// Runs the query, calling `f` with each matching entity which passes the [`Self::added`] and [`Self::changed`]
+    /// filters, while the world is borrowed: `f` must not use `world`. Changes are relative to the last update, like
+    /// `World::query`.
+    pub fn for_each_match(
+        &self,
+        world: &WorldGuard,
+        mut f: impl FnMut(UnsafeEntityCell),
+    ) -> Result<(), InteropError> {
+        world.with_world_mut(|world| {
+            let mut built_query = self.as_query_state::<Entity>(world, QueryAccess::MatchOnly);
+            let (last_run, this_run) = (world.last_change_tick(), world.read_change_tick());
+            let world = world.as_unsafe_world_cell_readonly();
+            // Safety: we have exclusive access to the world, and only read it
+            for entity in unsafe { built_query.iter_unchecked(world) } {
+                let Ok(entity) = world.get_entity(entity) else {
+                    continue;
+                };
+                // Safety: as above
+                if unsafe { self.passes(entity, last_run, this_run) } {
+                    f(entity);
+                }
+            }
         })
+    }
+
+    /// The results of the query, see [`Self::for_each_match`].
+    pub fn results(&self, world: &WorldGuard) -> Result<VecDeque<ScriptQueryResult>, InteropError> {
+        let mut results = VecDeque::new();
+        self.for_each_match(world, |entity| results.push_back(self.result_of(entity)))?;
+        Ok(results)
     }
 
     /// Adds components to the query that must be present.

@@ -74,6 +74,15 @@ pub struct ViewTarget {
     pub this_run: u32,
 }
 
+/// A component's access for views, checked once for many entities, see [`WorldAccessGuard::view_column`].
+#[derive(Clone, Copy, Debug)]
+pub struct ViewColumn {
+    component_id: ComponentId,
+    /// write access was claimed (and released): targets are writable where the archetype allows it
+    writable: bool,
+    storage_type: StorageType,
+}
+
 /// A [`Tick`] is a `u32` holding its value (`Tick::new(n)` stores `n`), so scripts may set a changed tick with a plain
 /// 4-byte store. Checked at compile time: a type of 4 bytes, aligned to 4, has its only non-zero-sized field, the
 /// `u32` `Tick::new` takes, at offset 0; and by a test that the bits are the value.
@@ -109,30 +118,68 @@ impl WorldAccessGuard<'_> {
         write: bool,
     ) -> Result<Option<ViewTarget>, DynWorldAccessError> {
         let component_id = base.component_id();
+        let entity = match base {
+            ViewBase::Component(entity, _) => entity,
+            // Safety: reads which entity holds the resource, not the resource
+            ViewBase::Resource(_) => {
+                match unsafe { self.as_unsafe_world_cell()?.resource_entities() }.get(component_id)
+                {
+                    Some(entity) => entity,
+                    None => return Ok(None),
+                }
+            }
+        };
+        // Safety: promised by the caller
+        unsafe {
+            match self.view_column(component_id, write)? {
+                Some(column) => self.view_target_in(&column, entity),
+                None => Ok(None),
+            }
+        }
+    }
+
+    /// The part of [`Self::view_target`] which depends only on the component: claims access to it once for the targets
+    /// of many entities, see [`Self::view_target_in`]. `None` if the component doesn't exist.
+    pub fn view_column(
+        &self,
+        component_id: ComponentId,
+        write: bool,
+    ) -> Result<Option<ViewColumn>, DynWorldAccessError> {
         let cell = self.as_unsafe_world_cell()?;
         let Some(info) = cell.components().get_info(component_id) else {
             return Ok(None);
         };
-        // Safety: reads which entity holds the resource, not the resource
-        let entity = match base {
-            ViewBase::Component(entity, _) => entity,
-            ViewBase::Resource(_) => match unsafe { cell.resource_entities() }.get(component_id) {
-                Some(entity) => entity,
-                None => return Ok(None),
-            },
-        };
-        let writable = write
-            && info.mutable()
-            && self
-                .check_archetype_access(entity, component_id, true)
-                .is_ok()
-            && self.claim_write_access(component_id);
+        let writable = write && info.mutable() && self.claim_write_access(component_id);
         if writable {
             // Safety: claimed just above
             unsafe { self.release_access(component_id) };
         } else {
-            self.check_archetype_access(entity, component_id, false)?;
             self.with_read_access(component_id, || ())?;
+        }
+        Ok(Some(ViewColumn {
+            component_id,
+            writable,
+            storage_type: info.storage_type(),
+        }))
+    }
+
+    /// [`Self::view_target`] of `entity`'s component of `column`.
+    ///
+    /// # Safety
+    /// As [`Self::view_target`].
+    pub unsafe fn view_target_in(
+        &self,
+        column: &ViewColumn,
+        entity: Entity,
+    ) -> Result<Option<ViewTarget>, DynWorldAccessError> {
+        let component_id = column.component_id;
+        let cell = self.as_unsafe_world_cell()?;
+        let writable = column.writable
+            && self
+                .check_archetype_access(entity, component_id, true)
+                .is_ok();
+        if !writable {
+            self.check_archetype_access(entity, component_id, false)?;
         }
         let Ok(entity_cell) = cell.get_entity(entity) else {
             return Ok(None);
@@ -154,7 +201,7 @@ impl WorldAccessGuard<'_> {
             let location = entity_cell.location();
             // Safety: as above, the storages are only used to find the tick's address
             let storages = unsafe { cell.storages() };
-            let tick = match info.storage_type() {
+            let tick = match column.storage_type {
                 StorageType::Table => storages
                     .tables
                     .get(location.table_id)
