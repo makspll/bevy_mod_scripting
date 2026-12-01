@@ -78,9 +78,8 @@ const LUA_IMPLEMENTATIONS: [(fn() -> TypeId, &std::ffi::CStr); 1] = [(
     TypeId::of::<bevy_mod_scripting_bindings::ScriptQueryBuilder>,
     c"ScriptQueryBuilder",
 )];
-/// The registry name of `lua_implementations` of view.lua.
-const LUA_IMPLEMENTATIONS_NAME: &str = "bms_lua_implementations";
-const LUA_IMPLEMENTATIONS_NAME_C: &std::ffi::CStr = c"bms_lua_implementations";
+/// Its address keys `lua_implementations` of view.lua in the registry.
+static LUA_IMPLEMENTATIONS_KEY: u8 = 0;
 
 /// Pushes the Lua implementations of registered functions of `type_id` (a table by function name), or nil.
 /// `[-0, +1, m]`.
@@ -91,12 +90,7 @@ pub(crate) unsafe fn push_lua_implementations(l: *mut ffi::lua_State, type_id: T
             return;
         };
         // [.., implementations] -> [.., implementations, of the type] -> [.., of the type]
-        ffi::lua_getfield(
-            l,
-            ffi::LUA_REGISTRYINDEX,
-            LUA_IMPLEMENTATIONS_NAME_C.as_ptr(),
-        );
-        if ffi::lua_type(l, -1) != ffi::LUA_TTABLE {
+        if raw_get_p(l, ffi::LUA_REGISTRYINDEX, key(&LUA_IMPLEMENTATIONS_KEY)) != ffi::LUA_TTABLE {
             return;
         }
         ffi::lua_getfield(l, -1, name.as_ptr());
@@ -170,12 +164,12 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         unsafe { lua.create_c_function(super::cursor::free_cursor) }?,
         super::cursor::CURSOR_SIZES,
     ))?;
-    lua.set_named_registry_value(
-        LUA_IMPLEMENTATIONS_NAME,
-        exports.get::<Table>("lua_implementations")?,
-    )?;
     // the exports Rust reaches through the Lua C API, by registry keys
-    for (name, registry_key) in [("argument", &ARGUMENT), ("new_view", &NEW_VIEW)] {
+    for (name, registry_key) in [
+        ("lua_implementations", &LUA_IMPLEMENTATIONS_KEY),
+        ("argument", &ARGUMENT),
+        ("new_view", &NEW_VIEW),
+    ] {
         let export: mlua::Value = exports.get(name)?;
         // Safety: protected mode, pops the value into the registry
         unsafe {
