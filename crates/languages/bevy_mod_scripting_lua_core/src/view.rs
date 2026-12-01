@@ -589,7 +589,7 @@ pub(crate) fn c_function(
     lua: &Lua,
     function: &DynamicScriptFunction,
     slow: &Function,
-) -> Result<Option<Function>, InteropError> {
+) -> mlua::Result<Option<Function>> {
     let Some(thunk) = function.c_thunk() else {
         return Ok(None);
     };
@@ -609,25 +609,25 @@ pub(crate) fn c_function(
         return Ok(None);
     };
     // `{ name, scalar }`, declared in this state
-    let c_type = |type_id: TypeId| -> Result<Option<Table>, InteropError> {
+    let c_type = |type_id: TypeId| -> mlua::Result<Option<Table>> {
         let (name, scalar) = match scalar_c_name(type_id) {
             Some(name) => (name, true),
             None => match overlay_of(&context.world, type_id) {
-                Some(overlay) => (declare(lua, &runtime, ViewSource::Overlay(overlay))?, false),
+                Some(overlay) => {
+                    let name = declare(lua, &runtime, ViewSource::Overlay(overlay))
+                        .map_err(mlua::Error::external)?;
+                    (name, false)
+                }
                 None => return Ok(None),
             },
         };
-        let table = lua.create_table().map_err(IntoInteropError::to_bms_error)?;
-        table
-            .set("name", name)
-            .map_err(IntoInteropError::to_bms_error)?;
-        table
-            .set("scalar", scalar)
-            .map_err(IntoInteropError::to_bms_error)?;
+        let table = lua.create_table()?;
+        table.set("name", name)?;
+        table.set("scalar", scalar)?;
         Ok(Some(table))
     };
     // `{ kind, type, other }`
-    let describe = |c_type_of: CType| -> Result<Option<Table>, InteropError> {
+    let describe = |c_type_of: CType| -> mlua::Result<Option<Table>> {
         let (kind, first, second) = match c_type_of {
             CType::Of(type_id) => ("of", Some(type_id), None),
             CType::Mut(type_id) => ("mut", Some(type_id), None),
@@ -635,44 +635,33 @@ pub(crate) fn c_function(
             CType::Optional(type_id) => ("optional", Some(type_id), None),
             CType::Nothing => ("nothing", None, None),
         };
-        let table = lua.create_table().map_err(IntoInteropError::to_bms_error)?;
-        table
-            .set("kind", kind)
-            .map_err(IntoInteropError::to_bms_error)?;
+        let table = lua.create_table()?;
+        table.set("kind", kind)?;
         for (key, type_id) in [("type", first), ("other", second)] {
             if let Some(type_id) = type_id {
                 let Some(described) = c_type(type_id)? else {
                     return Ok(None);
                 };
-                table
-                    .set(key, described)
-                    .map_err(IntoInteropError::to_bms_error)?;
+                table.set(key, described)?;
             }
         }
         Ok(Some(table))
     };
-    let arguments = lua.create_table().map_err(IntoInteropError::to_bms_error)?;
+    let arguments = lua.create_table()?;
     for argument in &thunk.arguments {
         let Some(described) = describe(*argument)? else {
             return Ok(None);
         };
-        arguments
-            .push(described)
-            .map_err(IntoInteropError::to_bms_error)?;
+        arguments.push(described)?;
     }
     let Some(result) = describe(thunk.result)? else {
         return Ok(None);
     };
+    let call = LightUserData(thunk.call as *mut c_void);
     runtime
         .c_function
-        .call((
-            slow,
-            LightUserData(thunk.call as *mut c_void),
-            arguments,
-            result,
-        ))
+        .call((slow, call, arguments, result))
         .map(Some)
-        .map_err(IntoInteropError::to_bms_error)
 }
 
 /// `overlay_function(name, key)` for view.lua: the registered function `key` of the type with the overlay `name`, or
