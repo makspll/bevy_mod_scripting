@@ -32,10 +32,10 @@ use bevy_mod_scripting_bindings::{
 };
 use bevy_mod_scripting_ffi::{OverlayInfo, ReflectFfiField, declarations};
 use bevy_mod_scripting_world::{
-    ThreadWorldContainer,
+    ThreadWorldContainer, WorldGuard,
     view::{TICK_IS_U32, ViewBase, ViewTarget, fresh_epoch, structural_epoch},
 };
-use bevy_platform::collections::{HashMap, HashSet};
+use bevy_platform::collections::HashSet;
 use mlua::{Function, LightUserData, Lua, Table, ffi};
 
 use super::native::{key, raw_get_p, raw_set_p, run};
@@ -68,13 +68,6 @@ static VIEW_REFERENCE: u8 = 0;
 
 /// Its address keys `new_view` of view.lua in the registry, see [`push_view`].
 static NEW_VIEW: u8 = 0;
-
-thread_local! {
-    /// The overlay of each type looked up so far, `None` without one, so most references skip the Lua state and the
-    /// world. Overlays belong to Rust types (not to an app), so a type registered with `ReflectFfiField` after a script
-    /// ran only misses its views.
-    static OVERLAYS: RefCell<HashMap<TypeId, Option<OverlayInfo>>> = RefCell::default();
-}
 
 /// Builds metatables for views and turns views back into references. Loaded once per state by [`install`].
 const VIEWS: &str = include_str!("view.lua");
@@ -159,26 +152,32 @@ pub(crate) fn enter(lua: &Lua) -> Option<impl Drop> {
     Some(Restore(cell, previous))
 }
 
-/// What a view of `reference` would point to, if it may be one: a component or resource root of a type not known to
-/// have no overlay. Cheap, without the Lua state or the world.
+/// What a view of `reference` would point to, if it may be one: a component or resource root. Cheap, without the Lua
+/// state or the world.
 pub(crate) fn view_base(reference: &ReflectReference) -> Option<ViewBase> {
     if !reference.reflect_path.is_empty() {
         return None;
     }
-    let base = match reference.base.base_id() {
-        ReflectBase::Component(entity, id) => ViewBase::Component(*entity, *id),
-        ReflectBase::Resource(id) => ViewBase::Resource(*id),
-        _ => return None,
-    };
-    let type_id = reference.base.type_id();
-    let no_overlay = OVERLAYS.with_borrow(|overlays| matches!(overlays.get(&type_id), Some(None)));
-    (!no_overlay).then_some(base)
+    match reference.base.base_id() {
+        ReflectBase::Component(entity, id) => Some(ViewBase::Component(*entity, *id)),
+        ReflectBase::Resource(id) => Some(ViewBase::Resource(*id)),
+        _ => None,
+    }
 }
 
 /// A view, ready to be made by Lua: [`push_view`] (Lua C API) or [`try_view`] (mlua).
 pub(crate) struct PreparedView {
     header: ViewHeader,
     c_name: &'static str,
+}
+
+/// The overlay of the type `type_id`, if it has one (its `ReflectFfiField` type data).
+pub(crate) fn overlay_of(world: &WorldGuard, type_id: TypeId) -> Option<OverlayInfo> {
+    world
+        .type_registry()
+        .read()
+        .get_type_data::<ReflectFfiField>(type_id)
+        .map(|data| (data.info)())
 }
 
 /// The view of `reference` if it's a component or resource root with an overlay, see the [module docs](self). `None`
@@ -195,18 +194,7 @@ pub(crate) fn prepare_view(
         return Ok(None);
     };
     let world = context.world;
-    let type_id = reference.base.type_id();
-    let cached = OVERLAYS.with_borrow(|overlays| overlays.get(&type_id).copied());
-    let info = cached.unwrap_or_else(|| {
-        let info = world
-            .type_registry()
-            .read()
-            .get_type_data::<ReflectFfiField>(type_id)
-            .map(|data| (data.info)());
-        OVERLAYS.with_borrow_mut(|overlays| overlays.insert(type_id, info));
-        info
-    });
-    let Some(info) = info else {
+    let Some(info) = overlay_of(&world, reference.base.type_id()) else {
         return Ok(None);
     };
     let c_name = info.c_decl.name;
