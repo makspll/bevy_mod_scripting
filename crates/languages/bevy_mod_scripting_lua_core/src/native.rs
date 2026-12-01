@@ -246,20 +246,28 @@ pub(crate) unsafe fn script_value_at(
     l: *mut ffi::lua_State,
     idx: c_int,
 ) -> Result<ScriptValue, InteropError> {
-    // Safety: the index is on the stack, the lookup needs 2 free slots
+    // Safety: the index is on the stack
     unsafe {
-        if ffi::lua_type(l, idx) == ffi::LUA_TUSERDATA
-            && ffi::lua_checkstack(l, 2) != 0
-            && let Some(value) = super::reference::userdata_at(l, idx)
-        {
-            return Ok(value);
+        match bms_value_at(l, idx) {
+            Some(value) => Ok(value),
+            None => with_raw(l, |_, raw| value_at(raw, l, idx)),
         }
-        // views stand for references
-        #[cfg(any(feature = "luajit", feature = "luajit52"))]
-        if let Some(value) = super::view::view_reference_at(l, idx) {
-            return Ok(value);
+    }
+}
+
+/// The value at `idx` if it's one of ours: a reference or type (userdata), or on LuaJIT a view or value (cdata, which
+/// stand for references). `[-0, +0, -]`.
+pub(crate) unsafe fn bms_value_at(l: *mut ffi::lua_State, idx: c_int) -> Option<ScriptValue> {
+    // Safety: the index is on the stack, the lookups need 2 free slots
+    unsafe {
+        match ffi::lua_type(l, idx) {
+            ffi::LUA_TUSERDATA if ffi::lua_checkstack(l, 2) != 0 => {
+                super::reference::userdata_at(l, idx)
+            }
+            #[cfg(any(feature = "luajit", feature = "luajit52"))]
+            ffi::LUA_TCDATA => super::view::view_reference_at(l, idx),
+            _ => None,
         }
-        with_raw(l, |_, raw| value_at(raw, l, idx))
     }
 }
 

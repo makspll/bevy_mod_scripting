@@ -18,7 +18,7 @@ use mlua::{FromLua, FromLuaMulti, IntoLua, IntoLuaMulti, MultiValue, Value, ffi,
 
 use crate::LuaContextAppData;
 
-use super::reference::{LuaReflectReference, LuaTypeRef, userdata_at, userdata_value};
+use super::reference::{LuaReflectReference, LuaTypeRef, userdata_value};
 
 /// A wrapper around many [`ScriptValue`]'s, used where the potential to return/receive many values separately arises.
 pub struct MultiLuaScriptValue(pub VecDeque<ScriptValue>);
@@ -200,15 +200,7 @@ impl FromLua for LuaScriptValue {
                     String::from_stack(idx, lua)?.into(),
                 ))),
                 ffi::LUA_TTABLE => table_from_stack(idx, lua).map(LuaScriptValue),
-                ffi::LUA_TUSERDATA
-                    if ffi::lua_checkstack(state, 2) != 0
-                        && let Some(value) = userdata_at(state, idx) =>
-                {
-                    Ok(LuaScriptValue(value))
-                }
-                // views stand for references
-                #[cfg(any(feature = "luajit", feature = "luajit52"))]
-                ffi::LUA_TCDATA if let Some(value) = super::view::view_reference_at(state, idx) => {
+                _ if let Some(value) = super::native::bms_value_at(state, idx) => {
                     Ok(LuaScriptValue(value))
                 }
                 _ => non_table_value(Value::from_stack(idx, lua)?).map(LuaScriptValue),
