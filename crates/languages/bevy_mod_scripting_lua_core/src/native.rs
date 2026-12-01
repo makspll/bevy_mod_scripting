@@ -606,9 +606,7 @@ pub(crate) fn native_function(
     }?;
     // on LuaJIT, a function with a C thunk is called through it, falling back to the entry
     #[cfg(any(feature = "luajit", feature = "luajit52"))]
-    if let Some(c_function) =
-        super::view::c_function(lua, &function, &entry).map_err(mlua::Error::external)?
-    {
+    if let Some(c_function) = super::view::c_function(lua, &function, &entry)? {
         return Ok(c_function);
     }
     Ok(entry)
