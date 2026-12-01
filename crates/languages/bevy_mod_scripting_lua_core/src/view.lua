@@ -136,10 +136,11 @@ local function view_type(description)
     for _, field in ipairs(description.fields) do
         local key = field.name
         if field.kind == "scalar" then
-            local wide = field.wide
             getters[key] = function(_, address)
-                if wide then return tonumber(cast(P, address)[key]) end
-                return cast(P, address)[key]
+                local value = cast(P, address)[key]
+                -- 64-bit integers are cdata: numbers, like the values of references
+                if type(value) == "cdata" then return tonumber(value) end
+                return value
             end
             if not field.read_only then
                 setters[key] = function(address, value) cast(P, address)[key] = value end
@@ -170,12 +171,12 @@ local function view_type(description)
         elseif field.kind == "option" then
             local NONE, payload = field.none_tag, field.payload
             if payload.kind == "scalar" then
-                local wide = payload.wide
                 getters[key] = function(_, address)
                     local option = cast(P, address)[key]
                     if option.tag == NONE then return nil end
-                    if wide then return tonumber(option.Some._0) end
-                    return option.Some._0
+                    local value = option.Some._0
+                    if type(value) == "cdata" then return tonumber(value) end
+                    return value
                 end
             elseif payload.kind == "struct" then
                 local SUB = view_type(payload.type)
