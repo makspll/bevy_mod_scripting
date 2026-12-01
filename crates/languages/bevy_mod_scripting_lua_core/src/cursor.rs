@@ -21,17 +21,14 @@ use std::{
 };
 
 use bevy_ecs::entity::Entity;
-use bevy_mod_scripting_bindings::{
-    InteropError, ReflectReference, ScriptQueryBuilder, WorldExtensions,
-};
+use bevy_mod_scripting_bindings::{InteropError, ReflectReference, ScriptQueryBuilder};
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use bevy_platform::collections::HashMap;
 use mlua::{LightUserData, Lua, ffi};
 
 use super::native::{Ready, run, with_raw};
-use super::view::{ViewKind, view_kind};
+use super::view::view_kind;
 use crate::IntoInteropError;
-use bevy_mod_scripting_world::view::ViewColumn;
 
 /// What a cell of a row holds, `kind` of [`CursorCell`].
 const ABSENT: u32 = 0;
@@ -103,72 +100,66 @@ pub(crate) unsafe extern "C-unwind" fn query_cursor(l: *mut ffi::lua_State) -> c
                 .clone();
             let world = ThreadWorldContainer::try_get_context()?.world;
             let builder: ScriptQueryBuilder = query.downcast(world.clone())?;
-            let results = world.query(builder)?;
-            with_raw(l, |lua, _| build_cursor(lua, results))
+            // the matches, and which of their components are present: no references yet, only columns without views
+            // get them, and nothing can claim access while the query borrows the world
+            let width = builder.components.len();
+            let (mut entities, mut present) = (Vec::new(), Vec::new());
+            builder.for_each_match(&world, |entity| {
+                entities.push(entity.id());
+                present.extend((0..width).map(|column| builder.has_component_at(entity, column)));
+            })?;
+            with_raw(l, |lua, _| build_cursor(lua, &builder, entities, &present))
         })
     }
 }
 
+/// A cursor over the `entities` matching `builder`, whose components at `present[row * width + column]` are present.
 fn build_cursor(
     lua: &Lua,
-    results: impl IntoIterator<
-        Item = bevy_mod_scripting_bindings::ScriptQueryResult,
-        IntoIter: ExactSizeIterator,
-    >,
+    builder: &ScriptQueryBuilder,
+    entities: Vec<Entity>,
+    present: &[bool],
 ) -> Result<Ready, InteropError> {
-    let results = results.into_iter();
-    let rows = results.len();
-    let mut entity_bits = Vec::with_capacity(rows);
-    let mut entities = Vec::with_capacity(rows);
-    // the cells and references are sized once the first row gives the width
-    let mut cells = Vec::new();
-    let mut references = Vec::new();
-    let mut names: Vec<Option<&'static str>> = Vec::new();
-    // what each column's views share and its access (`None` inside: no views), one component per column, worked out at
-    // its first component: the cells only look up their addresses
-    let mut columns: Vec<Option<Option<(ViewKind, ViewColumn)>>> = Vec::new();
+    let width = builder.components.len();
+    let entity_bits = entities
+        .iter()
+        .map(|entity| entity.to_bits())
+        .collect::<Vec<_>>();
+    let mut cells = Vec::with_capacity(present.len());
+    let mut references = Vec::with_capacity(present.len());
     let world = ThreadWorldContainer::try_get_context()?.world;
+    // what each column's views share and its access (`None`: no views), worked out once: the cells only look up their
+    // addresses
+    let mut names: Vec<Option<&'static str>> = vec![None; width];
+    let mut columns = Vec::with_capacity(width);
+    for column in 0..width {
+        let kind = match entities.first() {
+            Some(entity) => view_kind(lua, &world, &builder.component_reference(*entity, column))?,
+            None => None,
+        };
+        columns.push(kind.and_then(|kind| {
+            let access = world.view_column(kind.component, true).ok().flatten()?;
+            Some((kind, access))
+        }));
+    }
     let mut epochs = None;
-    let mut width = 0;
-    for (row, result) in results.enumerate() {
-        if row == 0 {
-            width = result.components.len();
-            names.resize(width, None);
-            columns.resize_with(width, || None);
-            cells.reserve_exact(rows * width);
-            references.reserve_exact(rows * width);
-        }
-        if result.components.len() != width {
-            return Err(InteropError::str("query rows have different widths"));
-        }
-        entity_bits.push(result.entity.to_bits());
-        entities.push(result.entity);
-        for (column, component) in result.components.into_iter().enumerate() {
-            let Some(reference) = component else {
+    for (row, entity) in entities.iter().enumerate() {
+        for column in 0..width {
+            if !present[row * width + column] {
                 cells.push(CursorCell {
                     kind: ABSENT,
                     ..Default::default()
                 });
                 references.push(None);
                 continue;
-            };
-            if columns[column].is_none() {
-                let kind = view_kind(lua, &world, &reference)?;
-                let access = kind.and_then(|kind| {
-                    let access = world.view_column(kind.component, true).ok().flatten()?;
-                    Some((kind, access))
-                });
-                columns[column] = Some(access);
             }
             let view = match &columns[column] {
-                // Safety: as in `prepare_view`, the column's component is the reference's
-                Some(Some((kind, access))) => {
-                    match unsafe { world.view_target_in(access, result.entity) } {
-                        Ok(Some(target)) => Some(kind.view(result.entity.to_bits(), target)),
-                        _ => None,
-                    }
-                }
-                _ => None,
+                // Safety: as in `prepare_view`, the access is the column's component's
+                Some((kind, access)) => match unsafe { world.view_target_in(access, *entity) } {
+                    Ok(Some(target)) => Some(kind.view(entity.to_bits(), target)),
+                    _ => None,
+                },
+                None => None,
             };
             match view {
                 Some(view) => {
@@ -191,7 +182,7 @@ fn build_cursor(
                         kind: REFERENCE,
                         ..Default::default()
                     });
-                    references.push(Some(reference));
+                    references.push(Some(builder.component_reference(*entity, column)));
                 }
             }
         }
