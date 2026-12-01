@@ -36,7 +36,7 @@ use bevy_mod_scripting_world::{
     ThreadWorldContainer,
     view::{TICK_IS_U32, ViewBase, ViewTarget, fresh_epoch, structural_epoch},
 };
-use bevy_platform::collections::HashMap;
+use bevy_platform::collections::{HashMap, HashSet};
 use bevy_reflect::Reflect;
 use mlua::{Function, LightUserData, Lua, Table, ffi};
 
@@ -109,9 +109,10 @@ const NEW_VIEW: &str = "bms_new_view";
 const NEW_VIEW_C: &std::ffi::CStr = c"bms_new_view";
 
 thread_local! {
-    /// Types found to have no overlay, so most references skip the Lua state and the world. Overlays belong to Rust
-    /// types (not to an app), so a type registered with `ReflectFfiField` after a script ran only misses its views.
-    static NO_OVERLAY: RefCell<bevy_platform::collections::HashSet<TypeId>> = RefCell::default();
+    /// The overlay of each type looked up so far, `None` without one, so most references skip the Lua state and the
+    /// world. Overlays belong to Rust types (not to an app), so a type registered with `ReflectFfiField` after a script
+    /// ran only misses its views.
+    static OVERLAYS: RefCell<HashMap<TypeId, Option<OverlayInfo>>> = RefCell::default();
 }
 
 /// Builds metatables for views and turns views back into references. Loaded once per state by [`install`].
@@ -123,8 +124,8 @@ struct ViewRuntime {
     context_epoch: Box<Cell<u64>>,
     /// `define(declarations, description)`, see `view.lua`
     define: Function,
-    /// The C name of each type looked up so far, `None` without an overlay
-    c_names: RefCell<HashMap<TypeId, Option<&'static str>>>,
+    /// The C names of the overlays declared in this state
+    declared: RefCell<HashSet<&'static str>>,
 }
 
 /// Loads the views of a new LuaJIT state, see [`crate::install`].
@@ -186,7 +187,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     lua.set_app_data(ViewRuntime {
         context_epoch,
         define: exports.get("define")?,
-        c_names: Default::default(),
+        declared: Default::default(),
     });
     Ok(())
 }
@@ -219,7 +220,8 @@ pub(crate) fn view_base(reference: &ReflectReference) -> Option<ViewBase> {
         _ => return None,
     };
     let type_id = reference.base.type_id();
-    (!NO_OVERLAY.with_borrow(|types| types.contains(&type_id))).then_some(base)
+    let no_overlay = OVERLAYS.with_borrow(|overlays| matches!(overlays.get(&type_id), Some(None)));
+    (!no_overlay).then_some(base)
 }
 
 /// A view, ready to be made by Lua: [`push_view`] (Lua C API) or [`try_view`] (mlua).
@@ -238,47 +240,35 @@ pub(crate) fn prepare_view(
     let Some(base) = view_base(reference) else {
         return Ok(None);
     };
+    let Ok(context) = ThreadWorldContainer::try_get_context() else {
+        return Ok(None);
+    };
+    let world = context.world;
     let type_id = reference.base.type_id();
-    let (c_name, context_epoch, world) = {
+    let cached = OVERLAYS.with_borrow(|overlays| overlays.get(&type_id).copied());
+    let info = cached.unwrap_or_else(|| {
+        let info = world
+            .type_registry()
+            .read()
+            .get_type_data::<ReflectFfiField>(type_id)
+            .map(|data| (data.info)());
+        OVERLAYS.with_borrow_mut(|overlays| overlays.insert(type_id, info));
+        info
+    });
+    let Some(info) = info else {
+        return Ok(None);
+    };
+    let c_name = info.c_decl.name;
+    let context_epoch = {
         let Some(runtime) = lua.app_data_ref::<ViewRuntime>() else {
             return Ok(None);
         };
-        let cached = runtime.c_names.borrow().get(&type_id).copied();
-        // most types have no overlay: known without the world
-        if cached == Some(None) {
-            return Ok(None);
+        if !runtime.declared.borrow().contains(c_name) {
+            // declared while the app data is borrowed: `define` only runs `ffi.cdef` and builds tables
+            define(lua, &runtime.define, info)?;
+            runtime.declared.borrow_mut().insert(c_name);
         }
-        let Ok(context) = ThreadWorldContainer::try_get_context() else {
-            return Ok(None);
-        };
-        let world = context.world;
-        let c_name = match cached {
-            Some(c_name) => c_name,
-            None => {
-                let info = world
-                    .type_registry()
-                    .read()
-                    .get_type_data::<ReflectFfiField>(type_id)
-                    .map(|data| (data.info)());
-                let c_name = match info {
-                    Some(info) => {
-                        // declared while the app data is borrowed: `define` only runs `ffi.cdef` and builds tables
-                        define(lua, &runtime.define, info)?;
-                        Some(info.c_decl.name)
-                    }
-                    None => {
-                        NO_OVERLAY.with_borrow_mut(|types| types.insert(type_id));
-                        None
-                    }
-                };
-                runtime.c_names.borrow_mut().insert(type_id, c_name);
-                c_name
-            }
-        };
-        let Some(c_name) = c_name else {
-            return Ok(None);
-        };
-        (c_name, runtime.context_epoch.get(), world)
+        runtime.context_epoch.get()
     };
     // Safety: the address goes to a view, used as `view_target` requires: epochs are checked on every access (and
     // `enter_script` renews this state's), writes go through the generated setters of the overlay's fields, which set
