@@ -317,10 +317,7 @@ fn define(lua: &Lua, define: &Function, info: OverlayInfo) -> Result<(), Interop
         .map_err(IntoInteropError::to_bms_error)
 }
 
-/// C integers LuaJIT reads as 64-bit cdata, made numbers like the values of references.
-const WIDE: [&str; 4] = ["uint64_t", "int64_t", "uintptr_t", "intptr_t"];
-
-/// A struct overlay for `view.lua`: `{ name, fields = { { name, kind, wide, read_only, type, none_tag } } }`, `kind`
+/// A struct overlay for `view.lua`: `{ name, fields = { { name, kind, read_only, type, none_tag } } }`, `kind`
 /// one of `scalar`, `struct`, `option` (`None` or `Some(_0)` with a tag up to 8 bytes; its payload kind and `type` in
 /// `payload`), or `slow` (through a reference: enums, opaque fields, 16-byte tags).
 fn describe(lua: &Lua, info: OverlayInfo, read_only: bool) -> mlua::Result<Table> {
@@ -347,7 +344,6 @@ fn describe_field(
     field.set("read_only", read_only)?;
     if info.is_scalar() {
         field.set("kind", "scalar")?;
-        field.set("wide", WIDE.contains(&info.c_decl.name))?;
     } else if info.is_enum() {
         match option_shape(&info) {
             Some((none_tag, payload)) => {
