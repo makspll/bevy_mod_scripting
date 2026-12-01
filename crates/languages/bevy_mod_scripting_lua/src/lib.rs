@@ -6,7 +6,6 @@ use std::{
 
 use ::bevy_app::Plugin;
 use bevy_app::App;
-use bevy_asset::AssetPath;
 use bevy_ecs::world::{Mut, WorldId};
 use bevy_log::trace;
 use bevy_mod_scripting_asset::Language;
@@ -21,6 +20,7 @@ use bevy_mod_scripting_core::{
     make_plugin_config_static,
     script::ContextPolicy,
 };
+pub use bevy_mod_scripting_lua_core::{IntoInteropError, IntoMluaError, LuaContextAppData};
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use bindings::script_value::LuaScriptValue;
@@ -195,13 +195,6 @@ fn load_lua_content_into_context(
     Ok(())
 }
 
-/// App data which can be retrieved via [`mlua::Lua::app_data_ref`], containing some metadata about scripts present
-#[derive(Default, Debug)]
-pub struct LuaContextAppData {
-    /// the asset path of the script loaded last if this is a shared context, or the only script if it's not.
-    pub last_loaded_script_name: Option<AssetPath<'static>>,
-}
-
 #[profiling::function]
 /// Load a lua context from a script
 pub fn lua_context_load(
@@ -217,7 +210,7 @@ pub fn lua_context_load(
     context.set_app_data(LuaContextAppData {
         last_loaded_script_name: context_key.script().path().cloned(),
     });
-    context.set_app_data(bindings::script_value::LuaFunctionCache::default());
+    bevy_mod_scripting_lua_core::install(&context);
 
     // some Lua versions seed `math.random` randomly per state, use a fixed seed so scripts are deterministic by default
     context
@@ -285,45 +278,6 @@ pub fn lua_handler(
         .map_err(IntoInteropError::to_bms_error)?;
 
     Ok(out.into())
-}
-
-/// A trait to convert between mlua::Error and InteropError
-pub trait IntoInteropError {
-    /// Convert into InteropError
-    fn to_bms_error(self) -> InteropError;
-}
-
-impl IntoInteropError for mlua::Error {
-    fn to_bms_error(self) -> InteropError {
-        match self {
-            mlua::Error::CallbackError { traceback, cause }
-                if matches!(cause.as_ref(), mlua::Error::ExternalError(_)) =>
-            {
-                let inner = cause.deref().clone();
-                inner.to_bms_error().with_context(traceback)
-            }
-            e => {
-                if let Some(inner) = e.downcast_ref::<InteropError>() {
-                    inner.clone()
-                } else {
-                    InteropError::external(e)
-                }
-            }
-        }
-    }
-}
-
-/// A trait to convert between InteropError and mlua::Error
-pub trait IntoMluaError {
-    /// Convert into mlua::Error
-    fn to_lua_error(self) -> mlua::Error;
-}
-
-impl<T: Into<InteropError>> IntoMluaError for T {
-    fn to_lua_error(self) -> mlua::Error {
-        let error: InteropError = self.into();
-        mlua::Error::external(error)
-    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,2 @@
-/// Typed calls and native values
-pub mod native;
-/// ReflectReference implementations and lua wrappers
-pub mod reference;
-/// ScriptValue implementations and lua wrappers
-pub mod script_value;
+//! The Lua values, references and typed calls, see [`bevy_mod_scripting_lua_core`].
+pub use bevy_mod_scripting_lua_core::{native, reference, script_value};
