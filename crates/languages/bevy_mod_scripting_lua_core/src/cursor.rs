@@ -132,19 +132,21 @@ fn build_cursor(
     // addresses
     let mut names: Vec<Option<&'static str>> = vec![None; width];
     let mut columns = Vec::with_capacity(width);
-    for column in 0..width {
+    for (column, name) in names.iter_mut().enumerate() {
         let kind = match entities.first() {
             Some(entity) => view_kind(lua, &world, &builder.component_reference(*entity, column))?,
             None => None,
         };
-        columns.push(kind.and_then(|kind| {
+        let access = kind.and_then(|kind| {
             let access = world.view_column(kind.component, true).ok().flatten()?;
             Some((kind, access))
-        }));
+        });
+        *name = access.as_ref().map(|(kind, _)| kind.c_name);
+        columns.push(access);
     }
     let mut epochs = None;
     for (row, entity) in entities.iter().enumerate() {
-        for column in 0..width {
+        for (column, access) in columns.iter().enumerate() {
             if !present[row * width + column] {
                 cells.push(CursorCell {
                     kind: ABSENT,
@@ -153,17 +155,13 @@ fn build_cursor(
                 references.push(None);
                 continue;
             }
-            let view = match &columns[column] {
-                // Safety: as in `prepare_view`, the access is the column's component's
-                Some((kind, access)) => match unsafe { world.view_target_in(access, *entity) } {
-                    Ok(Some(target)) => Some(kind.view(entity.to_bits(), target)),
-                    _ => None,
-                },
-                None => None,
-            };
+            // Safety: as in `prepare_view`, the access is the column's component's
+            let view = access.as_ref().and_then(|(kind, access)| {
+                let target = unsafe { world.view_target_in(access, *entity) }.ok()??;
+                Some(kind.view(entity.to_bits(), target))
+            });
             match view {
                 Some(view) => {
-                    names[column] = Some(view.c_name);
                     epochs.get_or_insert((
                         view.header.structural,
                         view.header.context,

@@ -37,7 +37,7 @@ use bevy_app::AppExit;
 use bevy_asset::AssetPath;
 use bevy_ecs::schedule::SystemSet;
 use bevy_ecs::{
-    component::{Component, ComponentCloneBehavior, ComponentDescriptor, Mutable, StorageType},
+    component::{Component, ComponentCloneBehavior, ComponentDescriptor, Mutable},
     hierarchy::{ChildOf, Children},
     observer::{Observer, On},
     resource::Resource,
@@ -1468,37 +1468,32 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
                 Ok::<_, InteropError>(Schema::new(data, format!("bms_{}", path.replace('.', "_"))))
             })
             .transpose()?;
+        // schema'd components are plain bytes of the schema's layout, nothing to drop
+        let (layout, drop_fn) = match &schema {
+            Some(schema) => (schema.component.layout(), None),
+            None => (
+                Layout::new::<DynamicComponent>(),
+                needs_drop::<DynamicComponent>().then_some(
+                    (|x| {
+                        // Safety: the descriptor only drops values it holds, `DynamicComponent`s
+                        unsafe { x.drop_as::<DynamicComponent>() }
+                    }) as unsafe fn(bevy_ecs::ptr::OwningPtr<'_>),
+                ),
+            ),
+        };
         let component_id = self.with_world_mut_access(|w| {
-            let descriptor = match &schema {
-                // Safety: schema'd components are plain bytes of the schema's layout, nothing to drop
-                Some(schema) => unsafe {
-                    ComponentDescriptor::new_with_layout(
-                        path.clone(),
-                        StorageType::Table,
-                        schema.component.layout(),
-                        None,
-                        true,
-                        false,
-                        ComponentCloneBehavior::Default,
-                        None,
-                    )
-                },
-                // Safety: same safety guarantees as ComponentDescriptor::new
-                // we know the type in advance
-                // we only use this method to name the component
-                None => unsafe {
-                    ComponentDescriptor::new_with_layout(
-                        path.clone(),
-                        DynamicComponent::STORAGE_TYPE,
-                        Layout::new::<DynamicComponent>(),
-                        needs_drop::<DynamicComponent>()
-                            .then_some(|x| x.drop_as::<DynamicComponent>()),
-                        true,
-                        false,
-                        ComponentCloneBehavior::Default,
-                        None,
-                    )
-                },
+            // Safety: the layout and drop function are those of the values inserted, see `insert_into_entity`
+            let descriptor = unsafe {
+                ComponentDescriptor::new_with_layout(
+                    path.clone(),
+                    DynamicComponent::STORAGE_TYPE,
+                    layout,
+                    drop_fn,
+                    true,
+                    false,
+                    ComponentCloneBehavior::Default,
+                    None,
+                )
             };
             w.register_component_with_descriptor(descriptor)
         })?;
