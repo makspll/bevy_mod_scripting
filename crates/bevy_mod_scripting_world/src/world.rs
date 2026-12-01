@@ -249,9 +249,15 @@ impl<'w> WorldAccessGuard<'w> {
     }
 
     #[track_caller]
-    /// Claims write access to the given type.
+    /// Claims write access to the given type. A global claim bumps [`crate::view::structural_epoch`].
     pub fn claim_write_access(&self, raid: impl Into<WorldAccessRange>) -> bool {
-        self.inner.accesses.claim_write_access(raid)
+        let raid = raid.into();
+        let structural = crate::view::is_structural(&raid, true);
+        let claimed = self.inner.accesses.claim_write_access(raid);
+        if claimed && structural {
+            crate::view::bump_structural_epoch();
+        }
+        claimed
     }
 
     /// Releases read or write access to the given type.
@@ -284,7 +290,7 @@ impl<'w> WorldAccessGuard<'w> {
         }
 
         let claimed = if write {
-            self.inner.accesses.claim_write_access(key.clone())
+            self.claim_write_access(key.clone())
         } else {
             self.inner.accesses.claim_read_access(key.clone())
         };
@@ -296,8 +302,14 @@ impl<'w> WorldAccessGuard<'w> {
             };
             return Err(DynWorldAccessError::cannot_claim_access(key, msg));
         }
+        // the structure may change until the claim is released, addresses cached meanwhile are stale too
+        let structural = crate::view::is_structural(&key, write);
         let _release = Release(self, Some(key));
-        Ok(f())
+        let output = f();
+        if structural {
+            crate::view::bump_structural_epoch();
+        }
+        Ok(output)
     }
 
     /// Procures and releases the given access key allowing safe read access to world resources

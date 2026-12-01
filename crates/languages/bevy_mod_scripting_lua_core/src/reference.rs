@@ -35,7 +35,7 @@ use bevy_mod_scripting_bindings::{
 use bevy_mod_scripting_bindings_domain::ScriptOperatorNames;
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use bevy_platform::collections::HashMap;
-use mlua::{FromLua, IntoLua, Lua, MultiValue, ffi};
+use mlua::{FromLua, IntoLua, Lua, ffi};
 
 use super::native::{
     EQ, LE, LT, LuaReturn, Ready, key, native_function, push_comparison, raise_str, raw_get_p,
@@ -402,8 +402,42 @@ unsafe fn push_metatable(l: *mut ffi::lua_State, cache_key: CacheKey) {
 // ---------------------------------------------------------------- pushing
 
 /// Makes sure the metatable of `value` exists, so pushing it ([`super::native::push_ready`]) can't raise but for
-/// memory. `[-0, +0, -]`: makes it in protected mode.
+/// memory. `[-0, +0, -]`: makes it in protected mode. On LuaJIT, a component root with an overlay is a view instead,
+/// see [`super::view`].
 pub(crate) unsafe fn prepare_userdata(
+    l: *mut ffi::lua_State,
+    lua: Option<&Lua>,
+    value: Userdata,
+) -> Result<Ready, InteropError> {
+    #[cfg(any(feature = "luajit", feature = "luajit52"))]
+    if let Userdata::Reference(reference) = &value
+        && super::view::view_base(reference).is_some()
+    {
+        // Safety: `l` is the state of the call
+        let view = match lua {
+            Some(lua) => super::view::prepare_view(lua, reference),
+            None => unsafe { with_raw(l, |lua, _| super::view::prepare_view(lua, reference)) },
+        }?;
+        if let Some(view) = view {
+            return Ok(Ready::View(view));
+        }
+    }
+    // Safety: as above
+    unsafe { prepare_plain_userdata(l, lua, value) }
+}
+
+/// [`prepare_userdata`] of a reference which stays a reference on LuaJIT too: what a view stands for.
+#[cfg(any(feature = "luajit", feature = "luajit52"))]
+pub(crate) unsafe fn prepare_reference(
+    l: *mut ffi::lua_State,
+    reference: ReflectReference,
+) -> Result<Ready, InteropError> {
+    // Safety: `l` is the state of the call
+    unsafe { prepare_plain_userdata(l, None, Userdata::Reference(reference)) }
+}
+
+/// [`prepare_userdata`] without views.
+unsafe fn prepare_plain_userdata(
     l: *mut ffi::lua_State,
     lua: Option<&Lua>,
     value: Userdata,
@@ -468,8 +502,15 @@ unsafe fn new_reference_userdata(l: *mut ffi::lua_State) -> *mut u8 {
     }
 }
 
-/// Pushes `value` through mlua.
+/// Pushes `value` through mlua: a view on LuaJIT if it can be one, see [`prepare_userdata`].
 fn push_value(lua: &Lua, value: Userdata) -> mlua::Result<mlua::Value> {
+    #[cfg(any(feature = "luajit", feature = "luajit52"))]
+    if let Userdata::Reference(reference) = &value
+        && let Some(view) =
+            super::view::try_view(lua, reference).map_err(crate::IntoMluaError::to_lua_error)?
+    {
+        return Ok(view);
+    }
     let key = userdata_key(&value);
     let mut value = Some(value);
     // Safety: protected mode, a raise skips no destructor (the value is taken last), the result is the top
@@ -535,13 +576,10 @@ unsafe fn member_ready(
         ScriptValue::Function(function) if cacheable => unsafe {
             with_raw(l, |lua, _| {
                 let lua_function = native_function(lua, function)?;
-                let member_and_cacheable: MultiValue = [
-                    mlua::Value::Function(lua_function),
-                    mlua::Value::Boolean(true),
-                ]
-                .into_iter()
-                .collect();
-                Ok::<_, mlua::Error>(Ready::Values(member_and_cacheable))
+                Ok::<_, mlua::Error>(Ready::Many(vec![
+                    Ready::Value(mlua::Value::Function(lua_function)),
+                    Ready::Boolean(true),
+                ]))
             })
         }
         .map_err(IntoInteropError::to_bms_error),

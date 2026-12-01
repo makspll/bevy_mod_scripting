@@ -14,11 +14,31 @@ pub mod native;
 pub mod reference;
 /// Script values in Lua
 pub mod script_value;
+/// LuaJIT views of components
+#[cfg(any(feature = "luajit", feature = "luajit52"))]
+mod view;
+
+#[cfg(any(feature = "luajit", feature = "luajit52"))]
+pub use bevy_mod_scripting_ffi::{ReflectFfiField, register_overlay_type_data};
 
 /// Prepares a new Lua state for BMS values: the metatables of references and types, and their caches (see
-/// [`reference`]). Call once, before pushing any reference or type.
+/// [`reference`]), and on LuaJIT views of components. Call once, before pushing any reference or type.
 pub fn install(lua: &mlua::Lua) -> mlua::Result<()> {
-    reference::install(lua)
+    reference::install(lua)?;
+    #[cfg(any(feature = "luajit", feature = "luajit52"))]
+    view::install(lua)?;
+    Ok(())
+}
+
+/// Runs `f`, Rust entering `lua`'s script code (a callback, a script's body, a Lua function called from Rust). On
+/// LuaJIT, the addresses views of components cache are only used within the script code they were made in: Rust code
+/// may change the world in between, without the claims which mark structural changes.
+pub fn enter_script<R>(lua: &mlua::Lua, f: impl FnOnce() -> R) -> R {
+    #[cfg(any(feature = "luajit", feature = "luajit52"))]
+    let _restore = view::enter(lua);
+    #[cfg(not(any(feature = "luajit", feature = "luajit52")))]
+    let _ = lua;
+    f()
 }
 
 /// App data which can be retrieved via [`mlua::Lua::app_data_ref`], containing some metadata about scripts present
