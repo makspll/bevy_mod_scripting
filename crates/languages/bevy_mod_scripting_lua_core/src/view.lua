@@ -10,7 +10,6 @@ local ffi, resolve_address, structural_address, context_address, header_size, ta
 local cast, istype, offsetof, sizeof, copy, typeof = ffi.cast, ffi.istype, ffi.offsetof, ffi.sizeof, ffi.copy,
     ffi.typeof
 local error, type, tostring, tonumber, ipairs, unpack = error, type, tostring, tonumber, ipairs, unpack
-local rawequal, setmetatable = rawequal, setmetatable
 
 ffi.cdef [[
 typedef struct bms_view_header {
@@ -112,18 +111,16 @@ local function declare(declarations)
 end
 
 -- values: immutable copies of an overlay type `T`, `struct { const T _bms_value; }` (its fields hidden, so they don't
--- hide methods). Everything but making one goes through the reference to an allocated copy, made by `value_reference`
--- from the bytes and the type's index in Rust (`value_type_index` in view.rs). Being immutable, a value needs one
--- reference: kept while the value lives (by the value object, weakly)
+-- hide methods). Rust reads them from their bytes and the type's index (`value_type_index` in view.rs): arguments
+-- while the call runs (see `argument`), anything else through the reference to a copy, made by `value_reference`
 local VALUE_INDEX = {}
-local VALUE_REFERENCES = setmetatable({}, { __mode = "k" })
 local ADDRESS, BYTES_AT = typeof("uintptr_t"), typeof("const void *")
+-- the type index and address of a value
+local function describe_value(value)
+    return VALUE_INDEX[tonumber(typeof(value))], tonumber(cast(ADDRESS, cast(BYTES_AT, value)))
+end
 local function reference_of_value(value)
-    local reference = VALUE_REFERENCES[value]
-    if reference == nil then
-        reference = value_reference(VALUE_INDEX[tonumber(typeof(value))], tonumber(cast(ADDRESS, cast(BYTES_AT, value))))
-        VALUE_REFERENCES[value] = reference
-    end
+    local reference = value_reference(describe_value(value))
     return reference
 end
 
@@ -140,10 +137,21 @@ local function unview(value)
     return value
 end
 
+-- whether `__eq` applies to `value`, as in plain Lua (LuaJIT calls a cdata's `__eq` against anything, `nil` too)
+local function has_identity(value)
+    local kind = type(value)
+    return kind == "cdata" or kind == "userdata" or kind == "table"
+end
+
 -- adds the operators of views and values to `metatable`: those of the references they stand for
 local function with_operators(metatable)
     metatable.__tostring = function(a) return tostring(unview(a)) end
-    metatable.__eq = function(a, b) return unview(a) == unview(b) end
+    metatable.__eq = function(a, b)
+        if not (has_identity(a) and has_identity(b)) then
+            return false
+        end
+        return unview(a) == unview(b)
+    end
     metatable.__lt = function(a, b) return unview(a) < unview(b) end
     metatable.__le = function(a, b) return unview(a) <= unview(b) end
     metatable.__add = function(a, b) return unview(a) + unview(b) end
@@ -190,7 +198,7 @@ local function field_path(parent, name, payload_name)
 end
 
 -- a view of a field of `view`'s value: `offset` from it, at `path`, `root_path` if the view is a component (most are:
--- known when the getter is made, no table lookup)
+-- known when the getter is made, without the path lookups which double the cost of `t.translation.x` in loops)
 local function sub_view(VIEW, view, offset, root_path, name, payload_name)
     local path = root_path
     if view._bms_path ~= 0 then
@@ -219,10 +227,10 @@ local function view_type(description)
     for _, field in ipairs(description.fields) do
         local key = field.name
         if field.kind == "scalar" then
-            if field.wide then
-                getters[key] = function(_, address) return tonumber(cast(P, address)[key]) end
-            else
-                getters[key] = function(_, address) return cast(P, address)[key] end
+            local wide = field.wide
+            getters[key] = function(_, address)
+                if wide then return tonumber(cast(P, address)[key]) end
+                return cast(P, address)[key]
             end
             if not field.read_only then
                 setters[key] = function(address, value) cast(P, address)[key] = value end
@@ -312,7 +320,8 @@ local function new_view(name, header_address)
 end
 
 -- what Rust makes of a cdata argument (`view_reference_at` in view.rs): a view as `1, entity low bits, entity high bits,
--- component, path names..` (Rust makes its reference, none is made here), a value as `2, its reference`, else nothing
+-- component, path names..`, a value as `2, type index, address` (Rust reads it while the call runs), else nothing: no
+-- reference is made in Lua
 local function argument(value)
     if type(value) ~= "cdata" then
         return
@@ -322,7 +331,7 @@ local function argument(value)
         return 1, describe_view(value)
     end
     if VALUE_INDEX[ctype] then
-        return 2, reference_of_value(value)
+        return 2, describe_value(value)
     end
 end
 
