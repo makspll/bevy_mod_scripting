@@ -264,8 +264,14 @@ fn userdata_key(value: &Userdata) -> CacheKey {
 const METATABLE_BUILDER: &str = r#"
 local rawset, next = rawset, next
 return function(reference_marker, type_marker, reference_index, type_index, reference_metamethods)
-    local function cached_index(index)
+    -- `seed`: members the cache starts with, functions made in Lua replacing registered ones
+    local function cached_index(index, seed)
         local cache = {}
+        if seed then
+            for key, member in next, seed do
+                cache[key] = member
+            end
+        end
         return function(self, key)
             local member = cache[key]
             if member ~= nil then
@@ -278,7 +284,7 @@ return function(reference_marker, type_marker, reference_index, type_index, refe
             return value
         end
     end
-    return function(is_type, cached)
+    return function(is_type, cached, seed)
         local metatable = { __metatable = false }
         local index
         if is_type then
@@ -293,7 +299,7 @@ return function(reference_marker, type_marker, reference_index, type_index, refe
             end
             index = reference_index
         end
-        metatable.__index = cached and cached_index(index) or index
+        metatable.__index = cached and cached_index(index, seed) or index
         return metatable
     end
 end
@@ -371,6 +377,28 @@ unsafe fn has_metatable(l: *mut ffi::lua_State, registry_key: *mut c_void) -> bo
     }
 }
 
+/// Pushes the members the method cache of `cache_key` starts with, or nil: on LuaJIT, `iter` of `ScriptQueryBuilder`
+/// references is made in Lua (see cursor.rs). `[-0, +1, m]`.
+unsafe fn push_seed(l: *mut ffi::lua_State, cache_key: CacheKey) {
+    #[cfg(any(feature = "luajit", feature = "luajit52"))]
+    if let CacheKey::Reference { tail_type_id, .. } = cache_key
+        && tail_type_id == TypeId::of::<bevy_mod_scripting_bindings::ScriptQueryBuilder>()
+    {
+        // Safety: the registry is a plain table, the name is interned once
+        unsafe {
+            ffi::lua_getfield(
+                l,
+                ffi::LUA_REGISTRYINDEX,
+                super::view::QUERY_OVERRIDES_C.as_ptr(),
+            );
+        }
+        return;
+    }
+    let _ = cache_key;
+    // Safety: pushes nil
+    unsafe { ffi::lua_pushnil(l) }
+}
+
 /// Pushes the metatable of `cache_key`, made if this state has none yet. `[-0, +1, e]`: protected mode only.
 unsafe fn push_metatable(l: *mut ffi::lua_State, cache_key: CacheKey) {
     let registry_key = registry_key(cache_key);
@@ -389,10 +417,11 @@ unsafe fn push_metatable(l: *mut ffi::lua_State, cache_key: CacheKey) {
                 c"this Lua state has no BMS metatables, call `bevy_mod_scripting_lua_core::install` on it",
             );
         }
-        // builder(is_type, cached) -> [.., mt]
+        // builder(is_type, cached, seed) -> [.., mt]
         ffi::lua_pushboolean(l, matches!(cache_key, CacheKey::Type { .. }) as c_int);
         ffi::lua_pushboolean(l, (cache_key != CacheKey::Uncached) as c_int);
-        ffi::lua_call(l, 2, 1);
+        push_seed(l, cache_key);
+        ffi::lua_call(l, 3, 1);
         // [.., mt, mt] -> the copy goes to the registry -> [.., mt]
         ffi::lua_pushvalue(l, -1);
         raw_set_p(l, ffi::LUA_REGISTRYINDEX, registry_key);

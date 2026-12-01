@@ -1,15 +1,17 @@
--- LuaJIT views of components, see view.rs. Loaded once per Lua state with the private FFI library; returns `define`,
--- `new_view` and `view_reference`.
+-- LuaJIT views of components (view.rs) and query cursors (cursor.rs). Loaded once per Lua state with the private FFI
+-- library; returns `define`, `new_view`, `view_reference` and `query_overrides`.
 --
--- Hot paths (field reads and writes of views whose epochs hold) are FFI loads and stores only: no C function, no FFI
--- call (the JIT assumes those write any memory, so it can't keep the epochs out of loops), so loops over views compile
--- to plain loads and stores. Everything else goes through the view's reference.
+-- Hot paths (field reads and writes of views whose epochs hold, query rows) are FFI loads and stores only: no C
+-- function, no FFI call (the JIT assumes those write any memory, so it can't keep the epochs out of loops), so loops
+-- over views compile to plain loads and stores. Everything else goes through references.
 local ffi, resolve_address, structural_address, context_address, header_size, target_size, view_to_reference,
-    paranoid = ...
+    paranoid, entity_reference, query_cursor, cursor_reference, free_cursor, cursor_sizes = ...
 
 local cast, istype, offsetof, sizeof, copy, typeof = ffi.cast, ffi.istype, ffi.offsetof, ffi.sizeof, ffi.copy,
     ffi.typeof
-local error, type, tostring, tonumber, ipairs, unpack = error, type, tostring, tonumber, ipairs, unpack
+local error, type, tostring, tonumber, ipairs, unpack, load = error, type, tostring, tonumber, ipairs, unpack, load
+local rawequal, setmetatable = rawequal, setmetatable
+local concat = table.concat
 
 ffi.cdef [[
 typedef struct bms_view_header {
@@ -88,12 +90,67 @@ local function reference_of(view)
         view.component, unpack(PATH_NAMES[view.path]))
 end
 
+-- C declarations of overlays, each once: `{ { name, cdef } }`, dependencies first
+local DECLARED = {}
+local function declare(declarations)
+    for _, declaration in ipairs(declarations) do
+        local name, cdef = declaration[1], declaration[2]
+        local declared = DECLARED[name]
+        if declared == nil then
+            ffi.cdef(cdef)
+            DECLARED[name] = cdef
+        elseif declared ~= cdef then
+            error("two different overlays are named `" .. name .. "` in C, rename one with `#[c_name = \"..\"]`")
+        end
+    end
+end
+
+-- entities of query rows are values: `Entity::to_bits`, under a name no method of `Entity` has (its other members are
+-- the reference's)
+ffi.cdef [[ typedef struct bms_entity { const uint64_t _bms_bits; } bms_entity; ]]
+local ENTITY = typeof("bms_entity")
+-- the reference to an allocated `Entity` Rust functions take, made once per entity while it's in use: weak tables by
+-- the high, then the low 32 bits (exact, unlike one number key above 2^53)
+local ENTITY_REFS = {}
+local WEAK_VALUES = { __mode = "v" }
+local function entity_ref(entity)
+    local bits = entity._bms_bits
+    local low, high = tonumber(bits % 4294967296ULL), tonumber(bits / 4294967296ULL)
+    local by_low = ENTITY_REFS[high]
+    if by_low == nil then
+        by_low = setmetatable({}, WEAK_VALUES)
+        ENTITY_REFS[high] = by_low
+    end
+    local reference = by_low[low]
+    if reference == nil then
+        reference = entity_reference(low, high)
+        by_low[low] = reference
+    end
+    return reference
+end
+
+-- what Rust takes for a view (its reference) or an entity value (a reference to it), else the value
 local function unview(value)
-    if type(value) == "cdata" and IS_VIEW[tonumber(typeof(value))] then
-        return reference_of(value)
+    if type(value) == "cdata" then
+        if IS_VIEW[tonumber(typeof(value))] then
+            return reference_of(value)
+        elseif istype(ENTITY, value) then
+            return entity_ref(value)
+        end
     end
     return value
 end
+
+ffi.metatype(ENTITY, {
+    __eq = function(a, b)
+        if istype(ENTITY, a) and istype(ENTITY, b) then
+            return a._bms_bits == b._bms_bits
+        end
+        return unview(a) == unview(b)
+    end,
+    __tostring = function(entity) return tostring(entity_ref(entity)) end,
+    __index = function(entity, key) return entity_ref(entity)[key] end,
+})
 
 -- the path of the field `name` (then `payload_name`, for options) of a value at `parent`
 local function field_path(parent, name, payload_name)
@@ -117,7 +174,7 @@ local function sub_view(VIEW, view, offset, root_path, name, payload_name)
     return child
 end
 
-local VIEWS, DECLARED = {}, {}
+local VIEWS = {}
 
 -- the view type of a struct overlay, see `describe` in view.rs
 local function view_type(description)
@@ -227,16 +284,7 @@ end
 
 -- declares the C types of an overlay (each once) and builds its view type
 local function define(declarations, description)
-    for _, declaration in ipairs(declarations) do
-        local name, cdef = declaration[1], declaration[2]
-        local declared = DECLARED[name]
-        if declared == nil then
-            ffi.cdef(cdef)
-            DECLARED[name] = cdef
-        elseif declared ~= cdef then
-            error("two different overlays are named `" .. name .. "` in C, rename one with `#[c_name = \"..\"]`")
-        end
-    end
+    declare(declarations)
     view_type(description)
 end
 
@@ -247,12 +295,97 @@ local function new_view(name, header_address)
         header.component, header.this_run, header.offset, header.path)
 end
 
--- the reference a view stands for, or nil
+-- the reference a view or entity value stands for (Rust takes it as an argument), or nil
 local function view_reference(value)
-    if type(value) == "cdata" and IS_VIEW[tonumber(typeof(value))] then
-        return reference_of(value)
+    local reference = unview(value)
+    -- not `~=`: comparing a view calls its `__eq`
+    if not rawequal(reference, value) then
+        return reference
     end
     return nil
 end
 
-return { define = define, new_view = new_view, view_reference = view_reference }
+-- query cursors, see cursor.rs: read only, but for `pos`, the next row
+ffi.cdef [[
+typedef struct bms_cursor_cell { uintptr_t address; uintptr_t changed_tick; uint32_t component; uint32_t kind; }
+    bms_cursor_cell;
+typedef struct bms_cursor {
+    const uint32_t len; const uint32_t width; uint32_t pos; const uint32_t this_run; const uint64_t structural;
+    const uint64_t context; const uint64_t *entities; const bms_cursor_cell *cells;
+} bms_cursor;
+]]
+if sizeof("bms_cursor") ~= cursor_sizes[1] or sizeof("bms_cursor_cell") ~= cursor_sizes[2] then
+    error("the layouts of BMS query cursors differ between Rust and LuaJIT")
+end
+local CURSOR = typeof("bms_cursor *")
+
+-- a component of a row: a view (cells of kind 1), a reference (kind 2, components without an overlay), nil (absent)
+local function cell(state, cursor, entity_bits, index, column)
+    local cell = cursor.cells[index]
+    local kind = cell.kind
+    if kind == 1 then
+        local view = state.ctors[column](cursor.structural, cursor.context, cell.address, cell.changed_tick,
+            entity_bits, cell.component, cursor.this_run, 0, 0)
+        return view
+    elseif kind == 2 then
+        local reference = cursor_reference(state.id, index)
+        return reference
+    end
+    return nil
+end
+
+-- the function returning the next row of a cursor of `width` columns (one per width, generated so a row is returned
+-- without a table): `entity, column 1, .., column width`, nil after the last
+local ROWS = {}
+local function rows(width)
+    local next_row = ROWS[width]
+    if next_row then
+        return next_row
+    end
+    local columns = { "" }
+    for column = 1, width do
+        columns[column + 1] = ("cell(state, cursor, entity_bits, base + %d, %d)"):format(column - 1, column)
+    end
+    next_row = load(([[
+        local cell, istype, error, CURSOR, ENTITY = ...
+        return function(state)
+            local cursor = state.cursor
+            if not istype(CURSOR, cursor) then
+                error("not a query cursor")
+            end
+            local i = cursor.pos
+            if i >= cursor.len then
+                return nil
+            end
+            cursor.pos = i + 1
+            local entity_bits = cursor.entities[i]
+            local base = i * %d
+            local entity = ENTITY(entity_bits)
+            return entity%s
+        end
+    ]]):format(width, concat(columns, ", ")), "=bms_query_rows")(cell, istype, error, CURSOR, ENTITY)
+    ROWS[width] = next_row
+    return next_row
+end
+
+-- `query:iter()` on LuaJIT: the query's rows made in Lua from one snapshot
+local function iter(query)
+    local address, id, names = query_cursor(query)
+    local cursor = ffi.gc(cast(CURSOR, address), function() free_cursor(id) end)
+    local ctors = {}
+    for column = 1, #names do
+        if names[column] then
+            ctors[column] = VIEWS[names[column]]
+        end
+    end
+    local next_row = rows(cursor.width)
+    return next_row, { cursor = cursor, id = id, ctors = ctors }, nil
+end
+
+return {
+    define = define,
+    new_view = new_view,
+    view_reference = view_reference,
+    -- functions of `ScriptQueryBuilder` references replaced in Lua, seeded into their method caches
+    query_overrides = { iter = iter },
+}

@@ -47,16 +47,16 @@ const _: () = TICK_IS_U32;
 /// The header of every view, `bms_view_header` in Lua. Immutable once made.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-struct ViewHeader {
-    structural: u64,
-    context: u64,
-    address: usize,
+pub(crate) struct ViewHeader {
+    pub(crate) structural: u64,
+    pub(crate) context: u64,
+    pub(crate) address: usize,
     /// null for read-only views
-    changed_tick: usize,
+    pub(crate) changed_tick: usize,
     /// `Entity::to_bits`, 0 for resources (no entity has those bits)
     entity: u64,
-    component: u32,
-    this_run: u32,
+    pub(crate) component: u32,
+    pub(crate) this_run: u32,
     /// of the viewed field from the component
     offset: u32,
     /// the field names from the component to the viewed field, ids into the Lua `PATH_NAMES`
@@ -65,6 +65,10 @@ struct ViewHeader {
 
 /// Its address keys the Lua function turning a view into a reference in the registry, see [`view_reference_at`].
 static VIEW_REFERENCE: u8 = 0;
+
+/// The registry name of the functions of `ScriptQueryBuilder` made in Lua, see `push_metatable` in reference.rs.
+pub(crate) const QUERY_OVERRIDES: &str = "bms_query_overrides";
+pub(crate) const QUERY_OVERRIDES_C: &std::ffi::CStr = c"bms_query_overrides";
 
 /// The registry name of `new_view` of view.lua, see [`push_view`].
 const NEW_VIEW: &str = "bms_new_view";
@@ -124,7 +128,15 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         size_of::<ViewTarget>(),
         view_to_reference,
         cfg!(debug_assertions),
+        // Safety: the functions follow the Lua C API
+        unsafe { lua.create_c_function(super::cursor::entity_reference) }?,
+        unsafe { lua.create_c_function(super::cursor::query_cursor) }?,
+        unsafe { lua.create_c_function(super::cursor::cursor_reference) }?,
+        unsafe { lua.create_c_function(super::cursor::free_cursor) }?,
+        super::cursor::CURSOR_SIZES,
     ))?;
+    // `ScriptQueryBuilder.iter` made in Lua, seeded into the method caches of query references, see `push_metatable`
+    lua.set_named_registry_value(QUERY_OVERRIDES, exports.get::<Table>("query_overrides")?)?;
     let view_reference: Function = exports.get("view_reference")?;
     // Safety: protected mode, pops the function into the registry
     unsafe {
@@ -175,8 +187,8 @@ pub(crate) fn view_base(reference: &ReflectReference) -> Option<ViewBase> {
 
 /// A view, ready to be made by Lua: [`push_view`] (Lua C API) or [`try_view`] (mlua).
 pub(crate) struct PreparedView {
-    header: ViewHeader,
-    c_name: &'static str,
+    pub(crate) header: ViewHeader,
+    pub(crate) c_name: &'static str,
 }
 
 /// The view of `reference` if it's a component or resource root with an overlay, see the [module docs](self). `None`
