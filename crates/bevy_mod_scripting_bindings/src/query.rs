@@ -12,6 +12,7 @@ use crate::{
         from_ref::FromScriptErased,
     },
     error::InteropError,
+    schema::{Schema, SchemaBytes, ScriptStruct},
 };
 use ::{
     bevy_ecs::{
@@ -55,6 +56,8 @@ pub struct ScriptComponentRegistration {
     pub(crate) is_dynamic_script_component: bool,
     /// the script namespace the component was registered in, if registered by a script
     pub(crate) script_namespace: Option<String>,
+    /// the schema of a script component registered with one, see [`crate::schema`]
+    pub(crate) schema: Option<Arc<Schema>>,
 }
 
 #[derive(Clone, Reflect, Debug)]
@@ -212,7 +215,32 @@ impl ScriptComponentRegistration {
             registration,
             component_id,
             script_namespace: None,
+            schema: None,
         }
+    }
+
+    /// The registration of a script component whose data has `schema`, stored as its C struct.
+    ///
+    /// # Safety
+    /// In every world this is used with, `component_id` must either be unused or be the id of a component with the
+    /// layout of `schema`'s component, which every value of `schema` is.
+    pub unsafe fn new_schema(
+        registration: ScriptTypeRegistration,
+        component_id: ComponentId,
+        schema: Arc<Schema>,
+    ) -> Self {
+        Self {
+            is_dynamic_script_component: true,
+            registration,
+            component_id,
+            script_namespace: None,
+            schema: Some(schema),
+        }
+    }
+
+    /// The schema of a script component registered with one.
+    pub fn schema(&self) -> Option<&Arc<Schema>> {
+        self.schema.as_ref()
     }
 
     /// Returns the script namespace of the component, see [`ScriptTypeRegistration::namespace`].
@@ -266,6 +294,22 @@ impl ScriptComponentRegistration {
         entity: Entity,
         instance: Box<dyn Reflect>,
     ) -> Result<(), InteropError> {
+        if let Some(schema) = &self.schema {
+            // a `DynamicComponent`'s data, or the default value for a `ScriptStruct` (`add_default_component`)
+            let mut bytes = SchemaBytes::new(schema);
+            if !instance.is::<ScriptStruct>() {
+                let cast = instance.downcast::<DynamicComponent>().map_err(|v| {
+                    InteropError::type_mismatch(TypeId::of::<DynamicComponent>(), Some(v.type_id()))
+                })?;
+                let data = [("data".to_owned(), cast.data().clone())]
+                    .into_iter()
+                    .collect();
+                schema
+                    .component
+                    .write(bytes.bytes_mut(), ScriptValue::Map(data), &world)?;
+            }
+            return bytes.insert_into(world, entity, self.component_id);
+        }
         if self.is_dynamic_script_component {
             // if dynamic we already know the type i.e. `ScriptComponent`
             // so we can just insert it

@@ -165,14 +165,6 @@ impl Default for LuaScriptingPlugin {
 impl Plugin for LuaScriptingPlugin {
     fn build(&self, app: &mut App) {
         self.scripting_plugin.build(app);
-        // components with a built-in overlay are views on LuaJIT
-        #[cfg(any(feature = "luajit", feature = "luajit52"))]
-        bevy_mod_scripting_lua_core::register_overlay_type_data(
-            &mut app
-                .world_mut()
-                .get_resource_or_init::<bevy_ecs::reflect::AppTypeRegistry>()
-                .write(),
-        );
     }
 
     fn finish(&self, app: &mut App) {

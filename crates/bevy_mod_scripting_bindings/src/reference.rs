@@ -5,8 +5,11 @@
 //! Scripting languages only really support `Clone` objects so if we want to support references,
 //! we need wrapper types which have owned and ref variants.
 use crate::{
-    DynamicComponent, ReferencePart, ReferencePath, ReflectAllocationId, error::InteropError,
+    DynamicComponent, ReferencePart, ReferencePath, ReflectAllocationId, ScriptValue,
+    WorldExtensions,
+    error::InteropError,
     reflection_extensions::PartialReflectExt,
+    schema::{Resolved, Schema, ScriptStruct},
 };
 use bevy_asset::{ReflectAsset, UntypedHandle};
 use bevy_ecs::{component::Component, ptr::Ptr, resource::Resource};
@@ -17,6 +20,7 @@ use bevy_mod_scripting_display::{
 use bevy_mod_scripting_world::{WorldAccessGuard, WorldAccessRange, WorldGuard};
 use bevy_reflect::{Access, OffsetAccess, ReflectRef, TypeRegistry};
 use std::{any::TypeId, fmt::Debug};
+use std::{ptr::NonNull, sync::Arc};
 use {
     bevy_ecs::{
         change_detection::MutUntyped, component::ComponentId, entity::Entity,
@@ -110,6 +114,9 @@ impl ReflectReference {
 
     /// If this is a reference to something with a length accessible via reflection, returns that length.
     pub fn len(&self, world: WorldGuard) -> Result<Option<usize>, InteropError> {
+        if let Some(len) = self.script_struct_len(world.clone())? {
+            return Ok(Some(len));
+        }
         self.with_reflect(world, |r| match r.reflect_ref() {
             ReflectRef::Struct(s) => Some(s.field_len()),
             ReflectRef::TupleStruct(ts) => Some(ts.field_len()),
@@ -470,6 +477,34 @@ impl ReflectReference {
         let type_registry = world.type_registry();
         let type_registry = type_registry.read();
 
+        // Safety: as this function
+        if let Some((schema, base)) = unsafe { self.schema_base(&world, false) }? {
+            let size = schema.component.layout().size();
+            // Safety: the component's bytes, readable as the caller promises
+            let bytes = unsafe { std::slice::from_raw_parts(base, size) };
+            let parts = self.reflect_path.parts();
+            let Resolved::At {
+                ty,
+                offset,
+                consumed,
+            } = schema.component.resolve(bytes, parts)
+            else {
+                return Ok(None);
+            };
+            // Safety: the leaf is at `offset` in the component
+            let Some(mut leaf) = (unsafe { ty.reflect_leaf(base.add(offset), &type_registry) })
+            else {
+                return Ok(Some(&ScriptStruct));
+            };
+            for part in &parts[consumed..] {
+                leaf = match part.reflect_element(leaf, &type_registry) {
+                    Ok(Some(next)) => next,
+                    _ => return Ok(None),
+                };
+            }
+            return Ok(Some(leaf));
+        }
+
         // all Reflect types should have this derived
         let from_ptr_data: &ReflectFromPtr = type_registry
             .get_type_data(self.base.type_id)
@@ -539,6 +574,40 @@ impl ReflectReference {
         let type_registry = world.type_registry();
         let type_registry = type_registry.read();
 
+        // Safety: as this function
+        if let Some((schema, base)) = unsafe { self.schema_base(&world, true) }? {
+            let size = schema.component.layout().size();
+            let parts = self.reflect_path.parts();
+            // Safety: the component's bytes, writable as the caller promises, only read while the slice lives
+            let bytes = unsafe { std::slice::from_raw_parts(base, size) };
+            let Resolved::At {
+                ty,
+                offset,
+                consumed,
+            } = schema.component.resolve(bytes, parts)
+            else {
+                return Ok(None);
+            };
+            if ty.is_script_struct() {
+                // Safety: a zero sized value
+                return Ok(Some(unsafe {
+                    &mut *NonNull::<ScriptStruct>::dangling().as_ptr()
+                }));
+            }
+            // Safety: the leaf is at `offset` in the component, no other reference to it is alive
+            let Some(mut leaf) = (unsafe { ty.reflect_leaf_mut(base.add(offset), &type_registry) })
+            else {
+                return Ok(None);
+            };
+            for part in &parts[consumed..] {
+                leaf = match part.reflect_element_mut(leaf, &type_registry) {
+                    Ok(Some(next)) => next,
+                    _ => return Ok(None),
+                };
+            }
+            return Ok(Some(leaf));
+        }
+
         // all Reflect types should have this derived
         let from_ptr_data: &ReflectFromPtr = type_registry
             .get_type_data(self.base.type_id)
@@ -582,6 +651,153 @@ impl ReflectReference {
         self.reflect_path
             .reflect_element_mut(root, type_registry)
             .map_err(|e| InteropError::reflection_path_error(e.to_string(), Some(self.clone())))
+    }
+
+    /// The schema and component address of a reference into a schema'd script component (see [`crate::schema`]),
+    /// `None` for other references.
+    ///
+    /// # Safety
+    /// As [`Self::reflect_unsafe`] (`write`: [`Self::reflect_mut_unsafe`]).
+    unsafe fn schema_base(
+        &self,
+        world: &WorldGuard,
+        write: bool,
+    ) -> Result<Option<(Arc<Schema>, *mut u8)>, InteropError> {
+        if self.base.type_id != TypeId::of::<ScriptStruct>() {
+            return Ok(None);
+        }
+        let ReflectBase::Component(entity, component_id) = self.base.base_id else {
+            return Err(InteropError::unregistered_base(self.base.clone()));
+        };
+        let schema = world
+            .component_registry()
+            .read()
+            .schema(component_id)
+            .cloned()
+            .ok_or_else(|| InteropError::unregistered_base(self.base.clone()))?;
+        world.check_archetype_access(entity, component_id, write)?;
+        let cell = world.as_unsafe_world_cell()?;
+        let base = self.base.base_id.clone();
+        // Safety: promised by the caller
+        let ptr = unsafe {
+            match write {
+                true => base.into_ptr_mut(cell).map(|ptr| ptr.into_inner().as_ptr()),
+                false => base.into_ptr(cell).map(|ptr| ptr.as_ptr() as *mut u8),
+            }
+        }
+        .ok_or_else(|| InteropError::unregistered_base(self.base.clone()))?;
+        Ok(Some((schema, ptr)))
+    }
+
+    /// Whether this reference points into a schema'd script component, see [`crate::schema`].
+    pub fn is_schema_reference(&self) -> bool {
+        self.base.type_id == TypeId::of::<ScriptStruct>()
+    }
+
+    /// Reads the struct or array of a schema'd script component this reference points to, see [`crate::schema`].
+    pub fn read_script_struct(&self, world: WorldGuard) -> Result<ScriptValue, InteropError> {
+        world.with_read_access_and_then(&self.base.base_id, || {
+            // Safety: read access is claimed
+            let Some((schema, base)) = (unsafe { self.schema_base(&world, false) })? else {
+                return Err(InteropError::str(
+                    "not a reference into a schema'd component",
+                ));
+            };
+            // Safety: the component's bytes, read access is claimed
+            let bytes =
+                unsafe { std::slice::from_raw_parts(base, schema.component.layout().size()) };
+            let parts = self.reflect_path.parts();
+            match schema.component.resolve(bytes, parts) {
+                Resolved::At {
+                    ty,
+                    offset,
+                    consumed,
+                } if consumed == parts.len() && ty.is_script_struct() => {
+                    Ok(ty.read(&bytes[offset..]))
+                }
+                _ => Err(InteropError::reflection_path_error(
+                    "not a struct or array of a schema'd component".into(),
+                    Some(self.clone()),
+                )),
+            }
+        })
+    }
+
+    /// Writes `value` to the struct or array of a schema'd script component this reference points to, or appends it if
+    /// the reference is one past an array's end (see [`crate::schema::SchemaType::write`]). Gives the value back for
+    /// anything else, which is written by reflection.
+    pub fn write_script_struct(
+        &self,
+        world: WorldGuard,
+        value: ScriptValue,
+    ) -> Result<Option<ScriptValue>, InteropError> {
+        if !self.is_schema_reference() {
+            return Ok(Some(value));
+        }
+        // a struct or array of a schema'd component is read before this one is claimed: it may be the same
+        let value = match value {
+            ScriptValue::Reference(reference) if reference.is_schema_reference() => {
+                match reference.read_script_struct(world.clone()) {
+                    Ok(value) => value,
+                    Err(_) => ScriptValue::Reference(reference),
+                }
+            }
+            value => value,
+        };
+        world.with_write_access_and_then(&self.base.base_id, || {
+            // Safety: write access is claimed
+            let Some((schema, base)) = (unsafe { self.schema_base(&world, true) })? else {
+                return Ok(Some(value));
+            };
+            // Safety: the component's bytes, write access is claimed
+            let bytes =
+                unsafe { std::slice::from_raw_parts_mut(base, schema.component.layout().size()) };
+            let parts = self.reflect_path.parts();
+            // written to a copy first, so a failed write changes nothing
+            let (target, offset, push) = match schema.component.resolve(bytes, parts) {
+                Resolved::At {
+                    ty,
+                    offset,
+                    consumed,
+                } if consumed == parts.len() && ty.is_script_struct() => (ty, offset, false),
+                Resolved::End { array, offset } => (array, offset, true),
+                _ => return Ok(Some(value)),
+            };
+            let place = &mut bytes[offset..offset + target.layout().size()];
+            let mut written = place.to_vec();
+            match push {
+                true => target.push(&mut written, value, &world)?,
+                false => target.write(&mut written, value, &world)?,
+            }
+            place.copy_from_slice(&written);
+            Ok(None)
+        })
+    }
+
+    /// The number of items of the array of a schema'd script component this reference points to, `None` for anything
+    /// else.
+    pub fn script_struct_len(&self, world: WorldGuard) -> Result<Option<usize>, InteropError> {
+        if !self.is_schema_reference() {
+            return Ok(None);
+        }
+        world.with_read_access_and_then(&self.base.base_id, || {
+            // Safety: read access is claimed
+            let Some((schema, base)) = (unsafe { self.schema_base(&world, false) })? else {
+                return Ok(None);
+            };
+            // Safety: the component's bytes, read access is claimed
+            let bytes =
+                unsafe { std::slice::from_raw_parts(base, schema.component.layout().size()) };
+            let parts = self.reflect_path.parts();
+            Ok(match schema.component.resolve(bytes, parts) {
+                Resolved::At {
+                    ty,
+                    offset,
+                    consumed,
+                } if consumed == parts.len() => ty.array_len(&bytes[offset..]),
+                _ => None,
+            })
+        })
     }
 }
 

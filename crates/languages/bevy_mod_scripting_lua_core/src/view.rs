@@ -32,9 +32,12 @@ use std::{
 use bevy_ecs::{component::ComponentId, entity::Entity};
 use bevy_mod_scripting_bindings::{
     DynamicScriptFunction, ReflectBase, ReflectReference, ScriptValue, WorldExtensions,
-    error::InteropError, native::CType, path::ReferencePart,
+    error::InteropError,
+    native::CType,
+    path::ReferencePart,
+    schema::{Schema, SchemaType, ScriptStruct},
 };
-use bevy_mod_scripting_ffi::{FfiField, OverlayInfo, ReflectFfiField, declarations};
+use bevy_mod_scripting_ffi::{CDecl, FfiField, OverlayInfo, ReflectFfiField, declarations};
 use bevy_mod_scripting_world::{
     ThreadWorldContainer, WorldGuard,
     view::{TICK_IS_U32, ViewBase, ViewTarget, fresh_epoch, structural_epoch},
@@ -42,6 +45,7 @@ use bevy_mod_scripting_world::{
 use bevy_platform::collections::HashSet;
 use bevy_reflect::Reflect;
 use mlua::{Function, LightUserData, Lua, Table, ffi};
+use std::sync::Arc;
 
 use super::native::{Ready, key, raw_get_p, raw_set_p, run, with_raw};
 use crate::IntoInteropError;
@@ -277,6 +281,26 @@ pub(crate) fn overlay_of(world: &WorldGuard, type_id: TypeId) -> Option<ReflectF
         .copied()
 }
 
+/// What a view of a component or resource is made from: its type's overlay, or its schema (script components, see
+/// [`bevy_mod_scripting_bindings::schema`]).
+pub(crate) enum ViewSource {
+    Overlay(ReflectFfiField),
+    Schema(Arc<Schema>),
+}
+
+/// What a view of `reference`'s base would be made from, if it may be one.
+pub(crate) fn view_source(world: &WorldGuard, reference: &ReflectReference) -> Option<ViewSource> {
+    if reference.is_schema_reference() {
+        let ReflectBase::Component(_, component_id) = reference.base.base_id() else {
+            return None;
+        };
+        let registry = world.component_registry();
+        let schema = registry.read().schema(*component_id).cloned();
+        return schema.map(ViewSource::Schema);
+    }
+    overlay_of(world, reference.base.type_id()).map(ViewSource::Overlay)
+}
+
 /// The view of `reference` if it's a component or resource root with an overlay, see the [module docs](self). `None`
 /// pushes it as a reference: other references, types without overlays, components which don't exist (the reference
 /// gives the error when used). Doesn't run Lua, but the first time a state sees an overlay (to declare it).
@@ -291,17 +315,14 @@ pub(crate) fn prepare_view(
         return Ok(None);
     };
     let world = context.world;
-    let Some(overlay) = overlay_of(&world, reference.base.type_id()) else {
+    let Some(source) = view_source(&world, reference) else {
         return Ok(None);
     };
     let (c_name, context_epoch) = {
         let Some(runtime) = lua.app_data_ref::<ViewRuntime>() else {
             return Ok(None);
         };
-        (
-            declare(lua, &runtime, overlay)?,
-            runtime.context_epoch.get(),
-        )
+        (declare(lua, &runtime, source)?, runtime.context_epoch.get())
     };
     // Safety: the address goes to a view, used as `view_target` requires: epochs are checked on every access (and
     // `enter_script` renews this state's), writes go through the generated setters of the overlay's fields, which set
@@ -356,20 +377,144 @@ pub(crate) unsafe fn push_view(l: *mut ffi::lua_State, view: &PreparedView) {
     }
 }
 
-/// Declares an overlay in this state the first time (see `define` in view.lua), returns its C name.
+/// Declares an overlay or schema in this state the first time (see `define` in view.lua), returns its C name.
 fn declare(
     lua: &Lua,
     runtime: &ViewRuntime,
-    overlay: ReflectFfiField,
+    source: ViewSource,
 ) -> Result<&'static str, InteropError> {
-    let info = (overlay.info)();
-    let c_name = info.c_decl.name;
+    let c_name = match &source {
+        ViewSource::Overlay(overlay) => (overlay.info)().c_decl.name,
+        ViewSource::Schema(schema) => schema.c_name,
+    };
     if !runtime.declared.borrow().contains(c_name) {
         // declared while the app data is borrowed: `define` only runs `ffi.cdef` and builds tables
-        define(lua, &runtime.define, info)?;
+        match source {
+            ViewSource::Overlay(overlay) => define(lua, &runtime.define, (overlay.info)())?,
+            ViewSource::Schema(schema) => define_schema(lua, &runtime.define, &schema)?,
+        }
         runtime.declared.borrow_mut().insert(c_name);
     }
     Ok(c_name)
+}
+
+/// Declares a schema'd component's C structs and builds its views, see `define` in view.lua.
+fn define_schema(lua: &Lua, define: &Function, schema: &Schema) -> Result<(), InteropError> {
+    let mut overlays = Vec::new();
+    let mut structs = Vec::new();
+    let description = describe_schema(
+        lua,
+        &schema.component,
+        schema.c_name,
+        &mut overlays,
+        &mut structs,
+    )
+    .map_err(IntoInteropError::to_bms_error)?;
+    description
+        .set("size", schema.component.layout().size())
+        .map_err(IntoInteropError::to_bms_error)?;
+    let mut decl_list = declarations(&overlays)
+        .map_err(InteropError::external)?
+        .iter()
+        .map(|decl| [decl.name.to_owned(), decl.cdef.to_owned()])
+        .collect::<Vec<_>>();
+    decl_list.extend(structs);
+    let decl_list = lua
+        .create_sequence_from(decl_list)
+        .map_err(IntoInteropError::to_bms_error)?;
+    define
+        .call::<()>((decl_list, description))
+        .map_err(IntoInteropError::to_bms_error)
+}
+
+/// The description of the schema struct `ty` named `name` for `view.lua` (as [`describe`]'s), its C declaration pushed
+/// to `structs` after those of its fields, the overlays its fields use to `overlays`.
+fn describe_schema(
+    lua: &Lua,
+    ty: &SchemaType,
+    name: &str,
+    overlays: &mut Vec<CDecl>,
+    structs: &mut Vec<[String; 2]>,
+) -> mlua::Result<Table> {
+    let SchemaType::Struct { fields, .. } = ty else {
+        return Err(mlua::Error::external("only structs are described"));
+    };
+    let described = lua.create_table()?;
+    let mut members = String::new();
+    for field in fields {
+        let (description, c_type) =
+            describe_schema_field(lua, &field.ty, &field.name, name, overlays, structs)?;
+        described.push(description)?;
+        members.push_str(&format!("{c_type} {}; ", field.name));
+    }
+    structs.push([
+        name.to_owned(),
+        format!("typedef struct {{ {members}}} {name};"),
+    ]);
+    let description = lua.create_table()?;
+    description.set("name", name)?;
+    description.set("fields", described)?;
+    Ok(description)
+}
+
+/// The description of a field of type `ty` named `field` of the schema struct `parent`, and its C type.
+fn describe_schema_field(
+    lua: &Lua,
+    ty: &SchemaType,
+    field: &str,
+    parent: &str,
+    overlays: &mut Vec<CDecl>,
+    structs: &mut Vec<[String; 2]>,
+) -> mlua::Result<(Table, String)> {
+    let nested = format!("{parent}_{field}");
+    Ok(match ty {
+        SchemaType::Scalar(scalar) => {
+            let description = lua.create_table()?;
+            description.set("name", field)?;
+            description.set("kind", "scalar")?;
+            description.set("read_only", false)?;
+            (description, scalar.c_name().to_owned())
+        }
+        SchemaType::Overlay { overlay, .. } => {
+            let info = (overlay.info)();
+            overlays.push(info.c_decl);
+            (
+                describe_field(lua, field, info, false)?,
+                info.c_decl.name.to_owned(),
+            )
+        }
+        SchemaType::Struct { .. } => {
+            let description = lua.create_table()?;
+            description.set("name", field)?;
+            description.set("kind", "struct")?;
+            description.set("read_only", false)?;
+            description.set(
+                "type",
+                describe_schema(lua, ty, &nested, overlays, structs)?,
+            )?;
+            (description, nested)
+        }
+        SchemaType::Array { item, capacity, .. } => {
+            let (item_description, item_c_type) =
+                describe_schema_field(lua, item, "items", &nested, overlays, structs)?;
+            structs.push([
+                nested.clone(),
+                format!(
+                    "typedef struct {{ uint32_t len; {item_c_type} items[{capacity}]; }} {nested};"
+                ),
+            ]);
+            let array = lua.create_table()?;
+            array.set("name", nested.as_str())?;
+            array.set("capacity", *capacity)?;
+            array.set("item", item_description)?;
+            let description = lua.create_table()?;
+            description.set("name", field)?;
+            description.set("kind", "array")?;
+            description.set("read_only", false)?;
+            description.set("type", array)?;
+            (description, nested)
+        }
+    })
 }
 
 /// Declares an overlay in Lua and builds its views and mutable values, see `define` in `view.lua`.
@@ -468,7 +613,7 @@ pub(crate) fn c_function(
         let (name, scalar) = match scalar_c_name(type_id) {
             Some(name) => (name, true),
             None => match overlay_of(&context.world, type_id) {
-                Some(overlay) => (declare(lua, &runtime, overlay)?, false),
+                Some(overlay) => (declare(lua, &runtime, ViewSource::Overlay(overlay))?, false),
                 None => return Ok(None),
             },
         };
@@ -830,6 +975,12 @@ unsafe fn view_reference_from(
             .components()
             .get_info(component)
             .and_then(|info| info.type_id())
+            // schema'd script components have none, see `bevy_mod_scripting_bindings::schema`
+            .or_else(|| {
+                let registry = world.component_registry();
+                let schema = registry.read().schema(component).is_some();
+                schema.then(TypeId::of::<ScriptStruct>)
+            })
             .ok_or_else(|| InteropError::str("the component of this view has no Rust type"))?;
         // Safety: `type_id` is the type of the component with id `component`
         let mut reference = if bits == 0 {

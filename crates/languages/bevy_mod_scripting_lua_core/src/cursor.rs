@@ -29,7 +29,7 @@ use bevy_platform::collections::HashMap;
 use mlua::{LightUserData, Lua, ffi};
 
 use super::native::{Ready, run, with_raw};
-use super::view::{overlay_of, prepare_view};
+use super::view::{prepare_view, view_source};
 use crate::IntoInteropError;
 
 /// What a cell of a row holds, `kind` of [`CursorCell`].
@@ -143,7 +143,7 @@ fn build_cursor(
                 continue;
             };
             let overlay = *has_overlay[column]
-                .get_or_insert_with(|| overlay_of(&world, reference.base.type_id()).is_some());
+                .get_or_insert_with(|| view_source(&world, &reference).is_some());
             let view = match overlay {
                 true => prepare_view(lua, &reference)?,
                 false => None,

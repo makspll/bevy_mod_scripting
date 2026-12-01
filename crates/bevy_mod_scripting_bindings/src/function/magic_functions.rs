@@ -104,6 +104,10 @@ impl MagicFunctions {
                 },
             )?;
         reference.push_path(path);
+        // structs and arrays of schema'd components have no Rust type, they're written whole
+        let Some(value) = reference.write_script_struct(world.clone(), value)? else {
+            return Ok(());
+        };
         reference.with_reflect_mut(world.clone(), |r| {
             let target_type_id = r
                 .get_represented_type_info()
