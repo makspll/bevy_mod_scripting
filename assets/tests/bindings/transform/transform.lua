@@ -180,6 +180,7 @@ assert(approx(fetched.translation.y, 11), "kept components follow structural cha
 local rows = 0
 for row_entity, transform in world.query():component(transform_type):iter() do
     assert(type(row_entity) == (is_luajit and "cdata" or "userdata"), "row entities are values on LuaJIT")
+    assert(row_entity ~= nil and row_entity ~= 1, "row entities only equal entities")
     if row_entity == entity then
         rows = rows + 1
         transform.translation.z = 12

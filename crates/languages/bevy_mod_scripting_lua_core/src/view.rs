@@ -442,10 +442,12 @@ pub(crate) unsafe fn view_reference_at(l: *mut ffi::lua_State, idx: c_int) -> Op
         let (first, last) = (top + 1, ffi::lua_gettop(l));
         let value = match (described && last >= first).then(|| ffi::lua_tonumber(l, first) as u32) {
             Some(ARGUMENT_VIEW) => view_reference_from(l, first + 1, last).ok(),
-            Some(ARGUMENT_VALUE) => match super::reference::userdata_at(l, first + 1) {
-                Some(ScriptValue::Reference(reference)) => Some(reference),
-                _ => None,
-            },
+            // Safety: `argument` described the value at `idx`, alive while it's on the stack
+            Some(ARGUMENT_VALUE) => allocated_value(
+                ffi::lua_tonumber(l, first + 1) as usize,
+                ffi::lua_tonumber(l, first + 2) as usize,
+            )
+            .ok(),
             _ => None,
         };
         ffi::lua_settop(l, top);
