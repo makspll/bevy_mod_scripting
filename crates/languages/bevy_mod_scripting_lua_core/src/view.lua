@@ -9,9 +9,8 @@ local ffi, resolve_address, structural_address, context_address, header_size, ta
 
 local cast, istype, offsetof, sizeof, copy, typeof = ffi.cast, ffi.istype, ffi.offsetof, ffi.sizeof, ffi.copy,
     ffi.typeof
-local error, type, tostring, tonumber, ipairs, unpack, load = error, type, tostring, tonumber, ipairs, unpack, load
+local error, type, tostring, tonumber, ipairs, unpack = error, type, tostring, tonumber, ipairs, unpack
 local rawequal, setmetatable = rawequal, setmetatable
-local concat = table.concat
 
 ffi.cdef [[
 typedef struct bms_view_header {
@@ -352,39 +351,29 @@ local function cell(state, cursor, entity_bits, index, column)
     return nil
 end
 
--- the function returning the next row of a cursor of `width` columns (one per width, generated so a row is returned
--- without a table): `entity, column 1, .., column width`, nil after the last
-local ROWS = {}
-local function rows(width)
-    local next_row = ROWS[width]
-    if next_row then
-        return next_row
+-- the cells of a row from `column` on
+local function cells(state, cursor, entity_bits, base, column, width)
+    if column > width then
+        return
     end
-    local columns = { "" }
-    for column = 1, width do
-        columns[column + 1] = ("cell(state, cursor, entity_bits, base + %d, %d)"):format(column - 1, column)
+    return cell(state, cursor, entity_bits, base + column - 1, column),
+        cells(state, cursor, entity_bits, base, column + 1, width)
+end
+
+-- the next row of a cursor: `entity, column 1, .., column width`, nil after the last
+local function next_row(state)
+    local cursor = state.cursor
+    if not istype(CURSOR, cursor) then
+        error("not a query cursor")
     end
-    next_row = load(([[
-        local cell, istype, error, make_value, CURSOR, ENTITY, ENTITY_SIZE = ...
-        return function(state)
-            local cursor = state.cursor
-            if not istype(CURSOR, cursor) then
-                error("not a query cursor")
-            end
-            local i = cursor.pos
-            if i >= cursor.len then
-                return nil
-            end
-            cursor.pos = i + 1
-            local entity_bits = cursor.entity_bits[i]
-            local base = i * %d
-            local entity = make_value(ENTITY, ENTITY_SIZE, cursor.entities + i * ENTITY_SIZE)
-            return entity%s
-        end
-    ]]):format(width, concat(columns, ", ")), "=bms_query_rows")(cell, istype, error, make_value, CURSOR, ENTITY,
-        ENTITY_SIZE)
-    ROWS[width] = next_row
-    return next_row
+    local i = cursor.pos
+    if i >= cursor.len then
+        return nil
+    end
+    cursor.pos = i + 1
+    local width = cursor.width
+    local entity = make_value(ENTITY, ENTITY_SIZE, cursor.entities + i * ENTITY_SIZE)
+    return entity, cells(state, cursor, cursor.entity_bits[i], i * width, 1, width)
 end
 
 -- `query:iter()` on LuaJIT: the query's rows made in Lua from one snapshot
@@ -397,7 +386,6 @@ local function iter(query)
             ctors[column] = VIEWS[names[column]]
         end
     end
-    local next_row = rows(cursor.width)
     return next_row, { cursor = cursor, id = id, ctors = ctors }, nil
 end
 
