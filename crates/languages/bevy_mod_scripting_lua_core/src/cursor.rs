@@ -29,8 +29,9 @@ use bevy_platform::collections::HashMap;
 use mlua::{LightUserData, Lua, ffi};
 
 use super::native::{Ready, run, with_raw};
-use super::view::{prepare_view, view_source};
+use super::view::{ViewKind, view_kind};
 use crate::IntoInteropError;
+use bevy_mod_scripting_world::view::ViewColumn;
 
 /// What a cell of a row holds, `kind` of [`CursorCell`].
 const ABSENT: u32 = 0;
@@ -110,23 +111,32 @@ pub(crate) unsafe extern "C-unwind" fn query_cursor(l: *mut ffi::lua_State) -> c
 
 fn build_cursor(
     lua: &Lua,
-    results: impl IntoIterator<Item = bevy_mod_scripting_bindings::ScriptQueryResult>,
+    results: impl IntoIterator<
+        Item = bevy_mod_scripting_bindings::ScriptQueryResult,
+        IntoIter: ExactSizeIterator,
+    >,
 ) -> Result<Ready, InteropError> {
-    let mut entity_bits = Vec::new();
-    let mut entities = Vec::new();
+    let results = results.into_iter();
+    let rows = results.len();
+    let mut entity_bits = Vec::with_capacity(rows);
+    let mut entities = Vec::with_capacity(rows);
+    // the cells and references are sized once the first row gives the width
     let mut cells = Vec::new();
     let mut references = Vec::new();
     let mut names: Vec<Option<&'static str>> = Vec::new();
-    // whether each column's components are views (an overlay or schema): one type per column, looked up at its first
-    let mut has_view: Vec<Option<bool>> = Vec::new();
+    // what each column's views share and its access (`None` inside: no views), one component per column, worked out at
+    // its first component: the cells only look up their addresses
+    let mut columns: Vec<Option<Option<(ViewKind, ViewColumn)>>> = Vec::new();
     let world = ThreadWorldContainer::try_get_context()?.world;
     let mut epochs = None;
     let mut width = 0;
-    for (row, result) in results.into_iter().enumerate() {
+    for (row, result) in results.enumerate() {
         if row == 0 {
             width = result.components.len();
             names.resize(width, None);
-            has_view.resize(width, None);
+            columns.resize_with(width, || None);
+            cells.reserve_exact(rows * width);
+            references.reserve_exact(rows * width);
         }
         if result.components.len() != width {
             return Err(InteropError::str("query rows have different widths"));
@@ -142,11 +152,23 @@ fn build_cursor(
                 references.push(None);
                 continue;
             };
-            let overlay =
-                *has_view[column].get_or_insert_with(|| view_source(&world, &reference).is_some());
-            let view = match overlay {
-                true => prepare_view(lua, &reference)?,
-                false => None,
+            if columns[column].is_none() {
+                let kind = view_kind(lua, &world, &reference)?;
+                let access = kind.and_then(|kind| {
+                    let access = world.view_column(kind.component, true).ok().flatten()?;
+                    Some((kind, access))
+                });
+                columns[column] = Some(access);
+            }
+            let view = match &columns[column] {
+                // Safety: as in `prepare_view`, the column's component is the reference's
+                Some(Some((kind, access))) => {
+                    match unsafe { world.view_target_in(access, result.entity) } {
+                        Ok(Some(target)) => Some(kind.view(result.entity.to_bits(), target)),
+                        _ => None,
+                    }
+                }
+                _ => None,
             };
             match view {
                 Some(view) => {

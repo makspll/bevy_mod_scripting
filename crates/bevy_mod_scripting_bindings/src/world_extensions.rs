@@ -539,13 +539,14 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             let world = world.as_unsafe_world_cell_readonly();
             // Safety: we have exclusive access to the world, and only read it
             let entities = unsafe { built_query.iter_unchecked(world) };
-            Ok(entities
-                .filter_map(|entity| {
-                    let entity = world.get_entity(entity).ok()?;
-                    // Safety: we have exclusive access to the world
-                    unsafe { query.result_for(entity, last_run, this_run) }
-                })
-                .collect())
+            // sized for every match, filters only drop some
+            let mut results = VecDeque::with_capacity(entities.size_hint().1.unwrap_or(0));
+            results.extend(entities.filter_map(|entity| {
+                let entity = world.get_entity(entity).ok()?;
+                // Safety: we have exclusive access to the world
+                unsafe { query.result_for(entity, last_run, this_run) }
+            }));
+            Ok(results)
         })?
     }
 
