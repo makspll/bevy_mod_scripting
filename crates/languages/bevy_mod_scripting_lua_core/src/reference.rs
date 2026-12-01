@@ -377,21 +377,13 @@ unsafe fn has_metatable(l: *mut ffi::lua_State, registry_key: *mut c_void) -> bo
     }
 }
 
-/// Pushes the members the method cache of `cache_key` starts with, or nil: on LuaJIT, `iter` of `ScriptQueryBuilder`
-/// references is made in Lua (see cursor.rs). `[-0, +1, m]`.
+/// Pushes the members the method cache of `cache_key` starts with, or nil: on LuaJIT, registered functions replaced by
+/// Lua implementations (see `lua_implementations` in view.rs). `[-0, +1, m]`.
 unsafe fn push_seed(l: *mut ffi::lua_State, cache_key: CacheKey) {
     #[cfg(any(feature = "luajit", feature = "luajit52"))]
-    if let CacheKey::Reference { tail_type_id, .. } = cache_key
-        && tail_type_id == TypeId::of::<bevy_mod_scripting_bindings::ScriptQueryBuilder>()
-    {
-        // Safety: the registry is a plain table, the name is interned once
-        unsafe {
-            ffi::lua_getfield(
-                l,
-                ffi::LUA_REGISTRYINDEX,
-                super::view::QUERY_OVERRIDES_C.as_ptr(),
-            );
-        }
+    if let CacheKey::Reference { tail_type_id, .. } = cache_key {
+        // Safety: as this function
+        unsafe { super::view::push_lua_implementations(l, tail_type_id) };
         return;
     }
     let _ = cache_key;

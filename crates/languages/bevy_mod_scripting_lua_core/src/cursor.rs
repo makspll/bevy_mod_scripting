@@ -57,8 +57,10 @@ struct CursorHeader {
     this_run: u32,
     structural: u64,
     context: u64,
-    /// `len` entities, `Entity::to_bits`
-    entities: *const u64,
+    /// `len` entities, `Entity::to_bits`, for views
+    entity_bits: *const u64,
+    /// the same entities, for values (their bytes)
+    entities: *const Entity,
     /// `len * width` cells
     cells: *const CursorCell,
 }
@@ -68,7 +70,8 @@ struct CursorHeader {
 #[repr(C)]
 struct QueryCursor {
     header: CursorHeader,
-    entities: Vec<u64>,
+    entity_bits: Vec<u64>,
+    entities: Vec<Entity>,
     cells: Vec<CursorCell>,
     /// the references of [`REFERENCE`] cells, at the cell's index
     references: Vec<Option<ReflectReference>>,
@@ -109,6 +112,7 @@ fn build_cursor(
     lua: &Lua,
     results: impl IntoIterator<Item = bevy_mod_scripting_bindings::ScriptQueryResult>,
 ) -> Result<Ready, InteropError> {
+    let mut entity_bits = Vec::new();
     let mut entities = Vec::new();
     let mut cells = Vec::new();
     let mut references = Vec::new();
@@ -123,7 +127,8 @@ fn build_cursor(
         if result.components.len() != width {
             return Err(InteropError::str("query rows have different widths"));
         }
-        entities.push(result.entity.to_bits());
+        entity_bits.push(result.entity.to_bits());
+        entities.push(result.entity);
         for (column, component) in result.components.into_iter().enumerate() {
             let Some(reference) = component else {
                 cells.push(CursorCell {
@@ -171,15 +176,18 @@ fn build_cursor(
             this_run,
             structural,
             context,
+            entity_bits: std::ptr::null(),
             entities: std::ptr::null(),
             cells: std::ptr::null(),
         },
+        entity_bits,
         entities,
         cells,
         references,
     }));
     // Safety: just made, owned by `CURSORS` from here: the vectors never change, so their buffers stay put
     unsafe {
+        (*cursor).header.entity_bits = (*cursor).entity_bits.as_ptr();
         (*cursor).header.entities = (*cursor).entities.as_ptr();
         (*cursor).header.cells = (*cursor).cells.as_ptr();
     }
@@ -225,25 +233,6 @@ pub(crate) unsafe extern "C-unwind" fn cursor_reference(l: *mut ffi::lua_State) 
             bevy_mod_scripting_bindings::native::ReturnSink::script_value(
                 &mut ret,
                 reference.map_or(ScriptValue::Unit, ScriptValue::Reference),
-            )?;
-            ret.prepare(l)
-        })
-    }
-}
-
-/// `entity_reference(index, generation)` for view.lua: a reference to an allocated `Entity` from the fields of an
-/// `EntityC` value (its stored bits), what Rust functions take for entities.
-pub(crate) unsafe extern "C-unwind" fn entity_reference(l: *mut ffi::lua_State) -> c_int {
-    unsafe {
-        run(l, || {
-            let index = ffi::lua_tonumber(l, 1) as u64;
-            let generation = ffi::lua_tonumber(l, 2) as u64;
-            let entity = Entity::try_from_bits(generation << 32 | index)
-                .ok_or_else(|| InteropError::str("not an entity"))?;
-            let mut ret = LuaReturn::new();
-            bevy_mod_scripting_bindings::native::ReturnSink::script_value(
-                &mut ret,
-                ScriptValue::Reference(ReflectReference::new_allocated(entity)),
             )?;
             ret.prepare(l)
         })

@@ -1,11 +1,11 @@
 -- LuaJIT views of components (view.rs) and query cursors (cursor.rs). Loaded once per Lua state with the private FFI
--- library; returns `define`, `new_view`, `view_reference` and `query_overrides`.
+-- library; returns `define`, `new_view`, `argument` and `lua_implementations`.
 --
 -- Hot paths (field reads and writes of views whose epochs hold, query rows) are FFI loads and stores only: no C
 -- function, no FFI call (the JIT assumes those write any memory, so it can't keep the epochs out of loops), so loops
 -- over views compile to plain loads and stores. Everything else goes through references.
 local ffi, resolve_address, structural_address, context_address, header_size, target_size, view_to_reference,
-    paranoid, entity_reference, query_cursor, cursor_reference, free_cursor, cursor_sizes = ...
+    paranoid, value_reference, entity_value, query_cursor, cursor_reference, free_cursor, cursor_sizes = ...
 
 local cast, istype, offsetof, sizeof, copy, typeof = ffi.cast, ffi.istype, ffi.offsetof, ffi.sizeof, ffi.copy,
     ffi.typeof
@@ -107,52 +107,61 @@ local function declare(declarations)
     end
 end
 
--- entities of query rows are values: `Entity::to_bits`, under a name no method of `Entity` has (its other members are
--- the reference's)
-ffi.cdef [[ typedef struct bms_entity { const uint64_t _bms_bits; } bms_entity; ]]
-local ENTITY = typeof("bms_entity")
--- the reference to an allocated `Entity` Rust functions take, made once per entity while it's in use: weak tables by
--- the high, then the low 32 bits (exact, unlike one number key above 2^53)
-local ENTITY_REFS = {}
-local WEAK_VALUES = { __mode = "v" }
-local function entity_ref(entity)
-    local bits = entity._bms_bits
-    local low, high = tonumber(bits % 4294967296ULL), tonumber(bits / 4294967296ULL)
-    local by_low = ENTITY_REFS[high]
-    if by_low == nil then
-        by_low = setmetatable({}, WEAK_VALUES)
-        ENTITY_REFS[high] = by_low
-    end
-    local reference = by_low[low]
+-- values: immutable copies of an overlay type `T`, `struct { const T _bms_value; }` (its fields hidden, so they don't
+-- hide methods). Everything but making one goes through the reference to an allocated copy, made by `value_reference`
+-- from the bytes and the type's index in Rust (`value_type_index` in view.rs). Being immutable, a value needs one
+-- reference: kept while the value lives (by the value object, weakly)
+local VALUE_INDEX = {}
+local VALUE_REFERENCES = setmetatable({}, { __mode = "k" })
+local ADDRESS, BYTES_AT = typeof("uintptr_t"), typeof("const void *")
+local function reference_of_value(value)
+    local reference = VALUE_REFERENCES[value]
     if reference == nil then
-        reference = entity_reference(low, high)
-        by_low[low] = reference
+        reference = value_reference(VALUE_INDEX[tonumber(typeof(value))], tonumber(cast(ADDRESS, cast(BYTES_AT, value))))
+        VALUE_REFERENCES[value] = reference
     end
     return reference
 end
 
--- what Rust takes for a view (its reference) or an entity value (a reference to it), else the value
+-- what Rust takes for a view or a value (the reference it stands for), else the value itself
 local function unview(value)
     if type(value) == "cdata" then
-        if IS_VIEW[tonumber(typeof(value))] then
+        local ctype = tonumber(typeof(value))
+        if IS_VIEW[ctype] then
             return reference_of(value)
-        elseif istype(ENTITY, value) then
-            return entity_ref(value)
+        elseif VALUE_INDEX[ctype] then
+            return reference_of_value(value)
         end
     end
     return value
 end
 
-ffi.metatype(ENTITY, {
-    __eq = function(a, b)
-        if istype(ENTITY, a) and istype(ENTITY, b) then
-            return a._bms_bits == b._bms_bits
-        end
-        return unview(a) == unview(b)
-    end,
-    __tostring = function(entity) return tostring(entity_ref(entity)) end,
-    __index = function(entity, key) return entity_ref(entity)[key] end,
-})
+local VALUE_METATABLE = {
+    __index = function(value, key) return reference_of_value(value)[key] end,
+    __newindex = function() error("a value can't be changed, assign a new one", 2) end,
+    __tostring = function(value) return tostring(reference_of_value(value)) end,
+    __eq = function(a, b) return unview(a) == unview(b) end,
+    __lt = function(a, b) return unview(a) < unview(b) end,
+    __le = function(a, b) return unview(a) <= unview(b) end,
+}
+-- the value type of the declared overlay `name`
+local function value_type(name, index)
+    local VALUE = typeof(("struct { const %s _bms_value; }"):format(name))
+    VALUE_INDEX[tonumber(VALUE)] = index
+    ffi.metatype(VALUE, VALUE_METATABLE)
+    return VALUE
+end
+-- a value of `VALUE`, copied from the `size` bytes at `address`
+local function make_value(VALUE, size, address)
+    local value = VALUE()
+    copy(value, address, size)
+    return value
+end
+
+-- query rows' entities are values
+declare(entity_value.declarations)
+local ENTITY = value_type(entity_value.name, entity_value.index)
+local ENTITY_SIZE = sizeof(ENTITY)
 
 -- the path of the field `name` (then `payload_name`, for options) of a value at `parent`
 local function field_path(parent, name, payload_name)
@@ -297,14 +306,21 @@ local function new_view(name, header_address)
         header.component, header.this_run, header.offset, header.path)
 end
 
--- the reference a view or entity value stands for (Rust takes it as an argument), or nil
-local function view_reference(value)
-    local reference = unview(value)
-    -- not `~=`: comparing a view calls its `__eq`
-    if not rawequal(reference, value) then
-        return reference
+-- what Rust makes of a cdata argument (`view_reference_at` in view.rs): a view as `1, entity low bits, entity high bits,
+-- component, path names..` (Rust makes its reference, none is made here), a value as `2, its reference`, else nothing
+local function argument(value)
+    if type(value) ~= "cdata" then
+        return
     end
-    return nil
+    local ctype = tonumber(typeof(value))
+    if IS_VIEW[ctype] then
+        local entity = value._bms_entity
+        return 1, tonumber(entity % 4294967296ULL), tonumber(entity / 4294967296ULL), value._bms_component,
+            unpack(PATH_NAMES[value._bms_path])
+    end
+    if VALUE_INDEX[ctype] then
+        return 2, reference_of_value(value)
+    end
 end
 
 -- query cursors, see cursor.rs: read only, but for `pos`, the next row
@@ -313,7 +329,7 @@ typedef struct bms_cursor_cell { uintptr_t address; uintptr_t changed_tick; uint
     bms_cursor_cell;
 typedef struct bms_cursor {
     const uint32_t len; const uint32_t width; uint32_t pos; const uint32_t this_run; const uint64_t structural;
-    const uint64_t context; const uint64_t *entities; const bms_cursor_cell *cells;
+    const uint64_t context; const uint64_t *entity_bits; const uint8_t *entities; const bms_cursor_cell *cells;
 } bms_cursor;
 ]]
 if sizeof("bms_cursor") ~= cursor_sizes[1] or sizeof("bms_cursor_cell") ~= cursor_sizes[2] then
@@ -349,7 +365,7 @@ local function rows(width)
         columns[column + 1] = ("cell(state, cursor, entity_bits, base + %d, %d)"):format(column - 1, column)
     end
     next_row = load(([[
-        local cell, istype, error, CURSOR, ENTITY = ...
+        local cell, istype, error, make_value, CURSOR, ENTITY, ENTITY_SIZE = ...
         return function(state)
             local cursor = state.cursor
             if not istype(CURSOR, cursor) then
@@ -360,12 +376,13 @@ local function rows(width)
                 return nil
             end
             cursor.pos = i + 1
-            local entity_bits = cursor.entities[i]
+            local entity_bits = cursor.entity_bits[i]
             local base = i * %d
-            local entity = ENTITY(entity_bits)
+            local entity = make_value(ENTITY, ENTITY_SIZE, cursor.entities + i * ENTITY_SIZE)
             return entity%s
         end
-    ]]):format(width, concat(columns, ", ")), "=bms_query_rows")(cell, istype, error, CURSOR, ENTITY)
+    ]]):format(width, concat(columns, ", ")), "=bms_query_rows")(cell, istype, error, make_value, CURSOR, ENTITY,
+        ENTITY_SIZE)
     ROWS[width] = next_row
     return next_row
 end
@@ -387,7 +404,7 @@ end
 return {
     define = define,
     new_view = new_view,
-    view_reference = view_reference,
-    -- functions of `ScriptQueryBuilder` references replaced in Lua, seeded into their method caches
-    query_overrides = { iter = iter },
+    argument = argument,
+    -- registered functions replaced in Lua, by type (`LUA_IMPLEMENTATIONS` in view.rs) and name
+    lua_implementations = { ScriptQueryBuilder = { iter = iter } },
 }
