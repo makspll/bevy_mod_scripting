@@ -105,7 +105,7 @@ fn member_to_rune(
             ),
             None => function_to_rune(func, None),
         },
-        Member::Static(value) => to_rune(value),
+        member @ (Member::Static(_) | Member::Function(_)) => to_rune(member.into()),
     }
 }
 
@@ -183,7 +183,7 @@ pub(crate) fn call_member_inner(
         )?;
         match member {
             Member::Method(func) => call(ScriptValue::Function(func), true),
-            Member::Static(value) => call(value, false),
+            member @ (Member::Static(_) | Member::Function(_)) => call(member.into(), false),
         }
     } else if let Ok(this) = receiver.borrow_ref::<RuneType>() {
         let member = dispatch::static_index(
@@ -270,7 +270,7 @@ fn assign_member(
         _ => dispatch::index(world()?, this.0.clone(), key.clone(), RUNE_CALLER_CONTEXT)?,
     };
     let current = match member {
-        Member::Static(value) => value,
+        member @ (Member::Static(_) | Member::Function(_)) => member.into(),
         Member::Method(_) => return Err(InteropError::str("a method can't be assigned to")),
     };
     let result = apply_operator(operator, current, from_rune(value)?)?;

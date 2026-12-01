@@ -210,7 +210,7 @@ pub fn lua_context_load(
     context.set_app_data(LuaContextAppData {
         last_loaded_script_name: context_key.script().path().cloned(),
     });
-    bevy_mod_scripting_lua_core::install(&context);
+    bevy_mod_scripting_lua_core::install(&context).map_err(IntoInteropError::to_bms_error)?;
 
     // some Lua versions seed `math.random` randomly per state, use a fixed seed so scripts are deterministic by default
     context
@@ -363,6 +363,7 @@ mod test {
         use mlua::{FromLua, IntoLua};
 
         let lua = Lua::new();
+        bevy_mod_scripting_lua_core::install(&lua).unwrap();
         // dropped with the Lua function, which our value must release first
         let alive = std::sync::Arc::new(());
         for _ in 0..100 {

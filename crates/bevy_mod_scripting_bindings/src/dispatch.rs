@@ -25,14 +25,19 @@ pub enum Member {
     ///
     /// The value is not bound to the function, languages without a method call syntax should bind it with [`DynamicScriptFunction::curry`].
     Method(DynamicScriptFunction),
-    /// Anything else, i.e. a field, or a static member reached through a type registration.
+    /// A function found by the value's type which isn't a method, i.e. `Vec3.new` on the type registration of `Vec3`.
+    ///
+    /// Like [`Member::Method`], it's the same for every value of the type and the type it stands for (see
+    /// [`crate::world_extensions::represented_type_id`]): languages may cache both by these two types.
+    Function(DynamicScriptFunction),
+    /// Anything else, i.e. a field, or a static value reached through a type registration.
     Static(ScriptValue),
 }
 
 impl From<Member> for ScriptValue {
     fn from(member: Member) -> Self {
         match member {
-            Member::Method(func) => ScriptValue::Function(func),
+            Member::Method(func) | Member::Function(func) => ScriptValue::Function(func),
             Member::Static(value) => value,
         }
     }
@@ -86,6 +91,7 @@ pub fn index_name<'n>(
     });
     match member {
         Ok(ScriptValue::Function(func)) if is_method(&func, type_id) => Ok(Member::Method(func)),
+        Ok(ScriptValue::Function(func)) => Ok(Member::Function(func)),
         Ok(member) => Ok(Member::Static(member)),
         Err(name) => {
             // the default getter, done without converting the name or reading values which aren't returned

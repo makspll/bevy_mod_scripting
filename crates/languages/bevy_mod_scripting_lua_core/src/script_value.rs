@@ -18,7 +18,7 @@ use mlua::{FromLua, FromLuaMulti, IntoLua, IntoLuaMulti, MultiValue, Value, ffi,
 
 use crate::LuaContextAppData;
 
-use super::reference::{LuaReflectReference, LuaTypeRef};
+use super::reference::{LuaReflectReference, LuaTypeRef, userdata_at, userdata_value};
 
 /// A wrapper around many [`ScriptValue`]'s, used where the potential to return/receive many values separately arises.
 pub struct MultiLuaScriptValue(pub VecDeque<ScriptValue>);
@@ -167,6 +167,9 @@ impl Drop for TableDepth {
 impl FromLua for LuaScriptValue {
     fn from_lua(value: mlua::Value, lua: &mlua::Lua) -> mlua::Result<Self> {
         let Value::Table(table) = value else {
+            if let Some(value) = userdata_value(lua, &value) {
+                return Ok(LuaScriptValue(value));
+            }
             return non_table_value(value).map(LuaScriptValue);
         };
         // released when the table is converted, nested tables are converted inside `pairs`
@@ -197,6 +200,12 @@ impl FromLua for LuaScriptValue {
                     String::from_stack(idx, lua)?.into(),
                 ))),
                 ffi::LUA_TTABLE => table_from_stack(idx, lua).map(LuaScriptValue),
+                ffi::LUA_TUSERDATA
+                    if ffi::lua_checkstack(state, 2) != 0
+                        && let Some(value) = userdata_at(state, idx) =>
+                {
+                    Ok(LuaScriptValue(value))
+                }
                 _ => non_table_value(Value::from_stack(idx, lua)?).map(LuaScriptValue),
             }
         }
@@ -229,22 +238,7 @@ fn non_table_value(value: Value) -> mlua::Result<ScriptValue> {
             )
         }
         // Value::Thread(thread) => todo!(),
-        Value::UserData(ud) => {
-            if let Ok(type_ref) = ud.borrow::<LuaTypeRef>() {
-                return Ok(ScriptValue::Type(type_ref.0));
-            }
-            let reference = match ud.borrow::<LuaReflectReference>() {
-                Ok(reference) => reference,
-                Err(e) => {
-                    return Err(mlua::Error::FromLuaConversionError {
-                        from: "UserData",
-                        to: "LuaReflectReference".to_owned(),
-                        message: Some(e.to_string()),
-                    });
-                }
-            };
-            ScriptValue::Reference(reference.clone().into())
-        }
+        // references and types are read before, see `reference::userdata_value`
         _ => {
             return Err(mlua::Error::FromLuaConversionError {
                 from: value.type_name(),
@@ -513,33 +507,6 @@ pub(crate) fn add_call_location(
     }
 }
 
-/// The Lua functions created for registered functions, so `v:method()` doesn't create one on every access.
-///
-/// Keeps the function alive with its Lua function, so its [`DynamicScriptFunction::identity`] can't be reused.
-#[derive(Default)]
-pub(crate) struct LuaFunctionCache(HashMap<usize, (DynamicScriptFunction, mlua::Function)>);
-
-/// Converts a registered function to a Lua function, reusing the one created the last time.
-///
-/// Only for functions which live in the registry, others would fill the cache.
-pub(crate) fn registered_function_into_lua(
-    lua: &mlua::Lua,
-    function: DynamicScriptFunction,
-) -> mlua::Result<Value> {
-    let key = function.identity();
-    if let Some(cache) = lua.app_data_ref::<LuaFunctionCache>()
-        && let Some((_, lua_function)) = cache.0.get(&key)
-    {
-        return Ok(Value::Function(lua_function.clone()));
-    }
-    // functions read their arguments off the stack, see `super::native`
-    let lua_function = super::native::native_function(lua, function.clone())?;
-    // the cache is created with the context, inserting app data here could panic if any is borrowed
-    if let Some(mut cache) = lua.app_data_mut::<LuaFunctionCache>() {
-        cache.0.insert(key, (function, lua_function.clone()));
-    }
-    Ok(Value::Function(lua_function))
-}
 #[profiling::all_functions]
 impl IntoLua for LuaScriptValue {
     fn into_lua(self, lua: &mlua::Lua) -> mlua::Result<mlua::Value> {
