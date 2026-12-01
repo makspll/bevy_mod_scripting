@@ -20,7 +20,6 @@ use crate::{
     ScriptSystemSetRegistry,
     conversions::{from::V, from_ref::FromScriptErased, into::IntoScript},
     error::InteropError,
-    schema::{Schema, SchemaType, ScriptStruct},
     script_path, validate_script_namespace_and_name,
 };
 use ::{
@@ -445,14 +444,11 @@ pub trait WorldExtensions {
     ///
     /// Fails if a component with the same namespace and name is already registered, unless `allow_existing` is set,
     /// in which case the existing component's registration is returned instead.
-    ///
-    /// With a `schema`, the component's data is stored as a C struct, see [`crate::schema`].
     fn register_script_component(
         &self,
         namespace: &str,
         component_name: &str,
         allow_existing: bool,
-        schema: Option<&ScriptValue>,
     ) -> Result<ScriptComponentRegistration, InteropError>;
 
     /// Initializes cached registries from the world.
@@ -541,11 +537,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         registration: ScriptComponentRegistration,
         value: ReflectReference,
     ) -> Result<(), InteropError> {
-        // schema'd components are made from a `DynamicComponent`'s data, see `crate::schema`
-        let type_id = match registration.schema() {
-            Some(_) => TypeId::of::<DynamicComponent>(),
-            None => registration.type_registration().type_id(),
-        };
+        let type_id = registration.type_registration().type_id();
         // allow enum variants, i.e. `Visibility.Hidden`, in place of values
         let value =
             crate::conversions::from::variant_as_value_of(&value, self, type_id).unwrap_or(value);
@@ -1418,7 +1410,6 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         namespace: &str,
         component_name: &str,
         allow_existing: bool,
-        schema: Option<&ScriptValue>,
     ) -> Result<ScriptComponentRegistration, InteropError> {
         validate_script_namespace_and_name(namespace, component_name)?;
         let path = script_path(namespace, component_name);
@@ -1461,34 +1452,16 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             ));
         }
 
-        // with a schema, the component is its C struct (see `crate::schema`)
-        let schema = schema
-            .map(|schema| {
-                let data = SchemaType::parse(schema, &self.type_registry().read())?;
-                Ok::<_, InteropError>(Schema::new(data, format!("bms_{}", path.replace('.', "_"))))
-            })
-            .transpose()?;
-        // schema'd components are plain bytes of the schema's layout, nothing to drop
-        let (layout, drop_fn) = match &schema {
-            Some(schema) => (schema.component.layout(), None),
-            None => (
-                Layout::new::<DynamicComponent>(),
-                needs_drop::<DynamicComponent>().then_some(
-                    (|x| {
-                        // Safety: the descriptor only drops values it holds, `DynamicComponent`s
-                        unsafe { x.drop_as::<DynamicComponent>() }
-                    }) as unsafe fn(bevy_ecs::ptr::OwningPtr<'_>),
-                ),
-            ),
-        };
         let component_id = self.with_world_mut_access(|w| {
-            // Safety: the layout and drop function are those of the values inserted, see `insert_into_entity`
             let descriptor = unsafe {
+                // Safety: same safety guarantees as ComponentDescriptor::new
+                // we know the type in advance
+                // we only use this method to name the component
                 ComponentDescriptor::new_with_layout(
                     path.clone(),
                     DynamicComponent::STORAGE_TYPE,
-                    layout,
-                    drop_fn,
+                    Layout::new::<DynamicComponent>(),
+                    needs_drop::<DynamicComponent>().then_some(|x| x.drop_as::<DynamicComponent>()),
                     true,
                     false,
                     ComponentCloneBehavior::Default,
@@ -1500,26 +1473,14 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         drop(component_registry_read);
         let mut component_registry = component_registry.write();
 
-        let mut registration = match schema {
-            // Safety: the component was just registered with the schema's layout
-            Some(schema) => unsafe {
-                ScriptComponentRegistration::new_schema(
-                    ScriptTypeRegistration::new(Arc::new(
-                        <ScriptStruct as GetTypeRegistration>::get_type_registration(),
-                    )),
-                    component_id,
-                    schema,
-                )
-            },
-            // Safety: the component was just registered with a `DynamicComponent` layout
-            None => unsafe {
-                ScriptComponentRegistration::new(
-                    ScriptTypeRegistration::new(Arc::new(
-                        <DynamicComponent as GetTypeRegistration>::get_type_registration(),
-                    )),
-                    component_id,
-                )
-            },
+        // Safety: the component was just registered with a `DynamicComponent` layout
+        let mut registration = unsafe {
+            ScriptComponentRegistration::new(
+                ScriptTypeRegistration::new(Arc::new(
+                    <DynamicComponent as GetTypeRegistration>::get_type_registration(),
+                )),
+                component_id,
+            )
         };
         registration.script_namespace = Some(namespace.to_owned());
 
@@ -2460,11 +2421,11 @@ mod test {
         let mut world = setup_world(|_, _| {});
         let guard = make_guard(&mut world);
         guard
-            .register_script_component("script.test", "MyDynComp", false, None)
+            .register_script_component("script.test", "MyDynComp", false)
             .unwrap();
         assert!(
             guard
-                .register_script_component("script.test", "MyDynComp", false, None)
+                .register_script_component("script.test", "MyDynComp", false)
                 .is_err()
         );
         assert!(
@@ -2606,13 +2567,13 @@ mod test {
 
         let start = generation();
         guard
-            .register_script_component("script.test", "CatalogueComp", false, None)
+            .register_script_component("script.test", "CatalogueComp", false)
             .unwrap();
         assert_eq!(generation(), start + 1);
 
         // returning an existing registration must not look like a change
         guard
-            .register_script_component("script.test", "CatalogueComp", true, None)
+            .register_script_component("script.test", "CatalogueComp", true)
             .unwrap();
         assert_eq!(generation(), start + 1);
 
@@ -2684,9 +2645,7 @@ mod test {
             "",
         ] {
             for result in [
-                guard
-                    .register_script_component(bad, "C", false, None)
-                    .map(|_| ()),
+                guard.register_script_component(bad, "C", false).map(|_| ()),
                 guard.register_script_event(bad, "E", false).map(|_| ()),
             ] {
                 let err = result.unwrap_err().to_string();
@@ -2694,7 +2653,7 @@ mod test {
             }
         }
         let err = guard
-            .register_script_component("game", "C", false, None)
+            .register_script_component("game", "C", false)
             .unwrap_err()
             .to_string();
         assert!(err.contains("must start with `script.`"), "{err}");
@@ -2702,17 +2661,17 @@ mod test {
         // names cannot be empty or contain dots
         assert!(
             guard
-                .register_script_component("script.a", "", false, None)
+                .register_script_component("script.a", "", false)
                 .is_err()
         );
         assert!(
             guard
-                .register_script_component("script.a", "x.y", false, None)
+                .register_script_component("script.a", "x.y", false)
                 .is_err()
         );
         assert!(
             guard
-                .register_script_component("script.a.b_c", "X", false, None)
+                .register_script_component("script.a.b_c", "X", false)
                 .is_ok()
         );
     }
@@ -2723,10 +2682,10 @@ mod test {
         let guard = make_guard(&mut world);
 
         let a = guard
-            .register_script_component("script.one", "Same", false, None)
+            .register_script_component("script.one", "Same", false)
             .unwrap();
         let b = guard
-            .register_script_component("script.two", "Same", false, None)
+            .register_script_component("script.two", "Same", false)
             .unwrap();
         assert_ne!(
             a.component_id, b.component_id,
@@ -2734,7 +2693,7 @@ mod test {
         );
         assert!(
             guard
-                .register_script_component("script.one", "Same", false, None)
+                .register_script_component("script.one", "Same", false)
                 .is_err()
         );
 
@@ -2763,7 +2722,7 @@ mod test {
         let owner = ScriptAttachment::StaticScript(Handle::default());
 
         guard
-            .register_script_component("script.game", "Enemy", false, None)
+            .register_script_component("script.game", "Enemy", false)
             .unwrap();
         guard
             .register_script_event("script.game", "Hit", false)
@@ -2785,7 +2744,7 @@ mod test {
         );
         assert!(
             guard
-                .register_script_component("script.game", "Hit", false, None)
+                .register_script_component("script.game", "Hit", false)
                 .is_err()
         );
         assert!(
@@ -2863,11 +2822,11 @@ mod test {
         // exports and components cannot share a path, in both directions
         assert!(
             guard
-                .register_script_component("script.game", "spawn", false, None)
+                .register_script_component("script.game", "spawn", false)
                 .is_err()
         );
         guard
-            .register_script_component("script.game", "Enemy", false, None)
+            .register_script_component("script.game", "Enemy", false)
             .unwrap();
         assert!(
             guard
@@ -2938,21 +2897,21 @@ mod test {
         let mut world = setup_world(|_, _| {});
         let guard = make_guard(&mut world);
         let first = guard
-            .register_script_component("script.test", "MyDynComp", false, None)
+            .register_script_component("script.test", "MyDynComp", false)
             .unwrap();
         let err = guard
-            .register_script_component("script.test", "MyDynComp", false, None)
+            .register_script_component("script.test", "MyDynComp", false)
             .unwrap_err();
         assert!(err.to_string().contains("allow_existing"), "{err}");
 
         let second = guard
-            .register_script_component("script.test", "MyDynComp", true, None)
+            .register_script_component("script.test", "MyDynComp", true)
             .unwrap();
         assert_eq!(first.component_id, second.component_id);
 
         // a fresh name is still registered normally with the flag set
         let other = guard
-            .register_script_component("script.test", "OtherDynComp", true, None)
+            .register_script_component("script.test", "OtherDynComp", true)
             .unwrap();
         assert_ne!(first.component_id, other.component_id);
     }
@@ -2964,7 +2923,7 @@ mod test {
         let mut world = setup_world(|_, _| {});
         let guard = make_guard(&mut world);
         let registration = guard
-            .register_script_component("script.test", "MyDynComp", false, None)
+            .register_script_component("script.test", "MyDynComp", false)
             .unwrap();
         let entity = guard.spawn().unwrap();
 

@@ -30,7 +30,7 @@ function on_setup(scenario)
     W, H = scenario.arena[1], scenario.arena[2]
     cols, rows = math.ceil(W / s2.cell), math.ceil(H / s2.cell)
     spawn_cap_div = scenario.s1.spawn_cap_div
-    Memory = world.register_new_component("script.bench", "Memory", nil, { "i64", s2.memory_cap })
+    Memory = world.register_new_component("script.bench", "Memory")
 end
 
 function on_lifecycle(frame, target)

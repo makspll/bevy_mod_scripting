@@ -2,12 +2,11 @@
 
 use super::{InteropError, ScriptComponentRegistration, ScriptEventRegistration, ScriptValue};
 use crate::ScriptNamespaceAppExt;
-use crate::schema::{Schema, ScriptStruct};
 use ::{
     bevy_app::{App, Plugin},
     bevy_ecs::component::{Component, Mutable, StorageType},
 };
-use bevy_ecs::{component::ComponentId, entity::Entity, resource::Resource, world::World};
+use bevy_ecs::{entity::Entity, resource::Resource, world::World};
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_platform::collections::HashMap;
 use bevy_reflect::{Reflect, std_traits::ReflectDefault};
@@ -164,8 +163,6 @@ pub struct ScriptComponentRegistry {
     exports: HashMap<String, ScriptExport>,
     /// The scripts which registered each system set, by its full path, see [`crate::ScriptNamedSet`]
     system_sets: HashMap<String, ScriptAttachment>,
-    /// The schemas of schema'd components, by component id, see [`crate::schema`]
-    schemas: HashMap<ComponentId, Arc<Schema>>,
     generation: u64,
 }
 
@@ -173,17 +170,8 @@ pub struct ScriptComponentRegistry {
 impl ScriptComponentRegistry {
     /// Registers a dynamic script component, possibly overwriting an existing one
     pub fn register(&mut self, info: DynamicComponentInfo) {
-        if let Some(schema) = &info.registration.schema {
-            self.schemas
-                .insert(info.registration.component_id, schema.clone());
-        }
         self.components.insert(info.path(), info);
         self.generation += 1;
-    }
-
-    /// The schema of the script component `component_id`, if it has one.
-    pub fn schema(&self, component_id: ComponentId) -> Option<&Arc<Schema>> {
-        self.schemas.get(&component_id)
     }
 
     /// Gets a dynamic script component by its full path, i.e. `script.game.Enemy`
@@ -327,15 +315,7 @@ impl Plugin for DynamicScriptComponentPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AppScriptComponentRegistry>()
             .register_type::<DynamicComponent>()
-            .register_type::<ScriptStruct>()
             .override_script_namespace::<DynamicComponent>("bms");
-        // the built-in overlays: schema fields of these types, views on LuaJIT
-        bevy_mod_scripting_ffi::register_overlay_type_data(
-            &mut app
-                .world_mut()
-                .get_resource_or_init::<bevy_ecs::reflect::AppTypeRegistry>()
-                .write(),
-        );
     }
 }
 
@@ -357,7 +337,7 @@ mod test {
             let guard = WorldAccessGuard::new_exclusive(&mut world, cache);
 
             guard
-                .register_script_component("script.test", "ScriptTest", false, None)
+                .register_script_component("script.test", "ScriptTest", false)
                 .unwrap()
         };
 

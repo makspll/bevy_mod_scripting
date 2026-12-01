@@ -18,7 +18,6 @@ pub mod query;
 pub mod reference;
 pub mod reflection_extensions;
 pub mod schedule;
-pub mod schema;
 pub mod script_component;
 pub mod script_event;
 pub mod script_value;

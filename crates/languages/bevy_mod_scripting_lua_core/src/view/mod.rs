@@ -18,8 +18,7 @@
 //!
 //! Views are LuaJIT only: other Lua versions push references.
 //!
-//! Modules: `value` (copies of overlay types in Lua), `thunk` (C calls of registered functions), `schema` (views of
-//! schema'd script components).
+//! Modules: `value` (copies of overlay types in Lua), `thunk` (C calls of registered functions).
 #![allow(unsafe_code)]
 
 use std::{
@@ -29,15 +28,11 @@ use std::{
     ffi::c_void,
     os::raw::c_int,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Arc,
 };
 
 use bevy_ecs::{component::ComponentId, entity::Entity};
 use bevy_mod_scripting_bindings::{
-    ReflectBase, ReflectReference, ScriptValue, WorldExtensions,
-    error::InteropError,
-    path::ReferencePart,
-    schema::{Schema, ScriptStruct},
+    ReflectBase, ReflectReference, ScriptValue, error::InteropError, path::ReferencePart,
 };
 use bevy_mod_scripting_ffi::{OverlayInfo, ReflectFfiField, declarations};
 use bevy_mod_scripting_world::{
@@ -50,7 +45,6 @@ use mlua::{Function, LightUserData, Lua, Table, ffi};
 use super::native::{key, raw_get_p, raw_set_p, run};
 use crate::IntoInteropError;
 
-mod schema;
 mod thunk;
 mod value;
 
@@ -243,26 +237,6 @@ pub(crate) fn overlay_of(world: &WorldGuard, type_id: TypeId) -> Option<ReflectF
         .copied()
 }
 
-/// What a view of a component or resource is made from: its type's overlay, or its schema (script components, see
-/// [`bevy_mod_scripting_bindings::schema`]).
-pub(crate) enum ViewSource {
-    Overlay(ReflectFfiField),
-    Schema(Arc<Schema>),
-}
-
-/// What a view of `reference`'s base would be made from, if it may be one.
-pub(crate) fn view_source(world: &WorldGuard, reference: &ReflectReference) -> Option<ViewSource> {
-    if reference.is_schema_reference() {
-        let ReflectBase::Component(_, component_id) = reference.base.base_id() else {
-            return None;
-        };
-        let registry = world.component_registry();
-        let schema = registry.read().schema(*component_id).cloned();
-        return schema.map(ViewSource::Schema);
-    }
-    overlay_of(world, reference.base.type_id()).map(ViewSource::Overlay)
-}
-
 /// The view of `reference` if it's a component or resource root with an overlay, see the [module docs](self). `None`
 /// pushes it as a reference: other references, types without overlays, components which don't exist (the reference
 /// gives the error when used). Doesn't run Lua, but the first time a state sees an overlay (to declare it).
@@ -332,7 +306,7 @@ pub(crate) fn view_kind(
     let Some(base) = view_base(reference) else {
         return Ok(None);
     };
-    let Some(source) = view_source(world, reference) else {
+    let Some(overlay) = overlay_of(world, reference.base.type_id()) else {
         return Ok(None);
     };
     let Some(runtime) = lua.app_data_ref::<ViewRuntime>() else {
@@ -342,7 +316,7 @@ pub(crate) fn view_kind(
         ViewBase::Component(_, id) | ViewBase::Resource(id) => id,
     };
     Ok(Some(ViewKind {
-        c_name: declare(lua, &runtime, source)?,
+        c_name: declare(lua, &runtime, overlay)?,
         component,
         structural: structural_epoch().load(std::sync::atomic::Ordering::Relaxed),
         context: runtime.context_epoch.get(),
@@ -375,23 +349,17 @@ pub(crate) unsafe fn push_view(l: *mut ffi::lua_State, view: &PreparedView) {
     }
 }
 
-/// Declares an overlay or schema in this state the first time (see `define` in view.lua), returns its C name.
+/// Declares an overlay in this state the first time (see `define` in view.lua), returns its C name.
 fn declare(
     lua: &Lua,
     runtime: &ViewRuntime,
-    source: ViewSource,
+    overlay: ReflectFfiField,
 ) -> Result<&'static str, InteropError> {
-    let c_name = match &source {
-        ViewSource::Overlay(overlay) => (overlay.info)().c_decl.name,
-        ViewSource::Schema(schema) => schema.c_name,
-    };
+    let info = (overlay.info)();
+    let c_name = info.c_decl.name;
     if !runtime.declared.borrow().contains(c_name) {
         // declared while the app data is borrowed: `define` only runs `ffi.cdef` and builds tables
-        match source {
-            ViewSource::Overlay(overlay) => define(lua, &runtime.define, (overlay.info)()),
-            ViewSource::Schema(schema) => schema::define_schema(lua, &runtime.define, &schema),
-        }
-        .map_err(IntoInteropError::to_bms_error)?;
+        define(lua, &runtime.define, info).map_err(IntoInteropError::to_bms_error)?;
         runtime.declared.borrow_mut().insert(c_name);
     }
     Ok(c_name)
@@ -605,12 +573,6 @@ unsafe fn view_reference_from(
             .components()
             .get_info(component)
             .and_then(|info| info.type_id())
-            // schema'd script components have none, see `bevy_mod_scripting_bindings::schema`
-            .or_else(|| {
-                let registry = world.component_registry();
-                let schema = registry.read().schema(component).is_some();
-                schema.then(TypeId::of::<ScriptStruct>)
-            })
             .ok_or_else(|| InteropError::str("the component of this view has no Rust type"))?;
         // Safety: `type_id` is the type of the component with id `component`
         let mut reference = if bits == 0 {

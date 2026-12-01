@@ -78,23 +78,6 @@ local enemy = world.get_component(bms.current_entity(), Enemy)
 enemy.data = { hp = enemy.data.hp - 1 } -- `enemy.data.hp = 4` would not write through
 ```
 
-With a schema (the fourth argument), `data` is stored as a C struct instead, read and written in place, and on LuaJIT accessed without leaving compiled code:
-
-```lua
-local Enemy = world.register_new_component("script.game.ai", "Enemy", nil, {
-    hp = "i32",                -- "f32", "f64", "i32", "i64", "u32", "bool"
-    at = "glam::Vec3",         -- any registered type with an overlay
-    path = { "glam::Vec3", 8 }, -- up to 8 items
-    stats = { speed = "f64" }, -- nested structs
-})
-world.insert_component(e, Enemy, DynamicComponent.new({ data = { hp = 5 } })) -- missing fields are zero/default
-local enemy = world.get_component(e, Enemy)
-enemy.data.hp = enemy.data.hp - 1
-enemy.data.path[#enemy.data.path + 1] = Vec3.new(1, 2, 3) -- appending past 8 is an error
-```
-
-Unknown fields are an error. Assigning a table to a struct or array replaces it whole. Every write marks the component changed.
-
 ## Exporting functions
 
 `export_namespace(namespace, name, callback)` makes a callback of the calling script callable by other scripts, in any language:

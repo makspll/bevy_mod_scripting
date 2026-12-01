@@ -8,7 +8,7 @@ use bevy_mod_scripting_ffi::FfiField;
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use mlua::{Function, LightUserData, Lua, Table, ffi};
 
-use super::{ViewRuntime, ViewSource, declare, overlay_named, overlay_of, string_at};
+use super::{ViewRuntime, declare, overlay_named, overlay_of, string_at};
 use crate::{
     IntoInteropError,
     native::{Ready, native_function, run, with_raw},
@@ -60,8 +60,7 @@ pub(crate) fn c_function(
             Some(name) => (name, true),
             None => match overlay_of(&context.world, type_id) {
                 Some(overlay) => {
-                    let name = declare(lua, &runtime, ViewSource::Overlay(overlay))
-                        .map_err(mlua::Error::external)?;
+                    let name = declare(lua, &runtime, overlay).map_err(mlua::Error::external)?;
                     (name, false)
                 }
                 None => return Ok(None),

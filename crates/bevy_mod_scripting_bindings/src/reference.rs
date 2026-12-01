@@ -110,9 +110,6 @@ impl ReflectReference {
 
     /// If this is a reference to something with a length accessible via reflection, returns that length.
     pub fn len(&self, world: WorldGuard) -> Result<Option<usize>, InteropError> {
-        if let Some(len) = self.script_struct_len(world.clone())? {
-            return Ok(Some(len));
-        }
         self.with_reflect(world, |r| match r.reflect_ref() {
             ReflectRef::Struct(s) => Some(s.field_len()),
             ReflectRef::TupleStruct(ts) => Some(ts.field_len()),
@@ -473,11 +470,6 @@ impl ReflectReference {
         let type_registry = world.type_registry();
         let type_registry = type_registry.read();
 
-        // Safety: as this function
-        if let Some(value) = unsafe { self.schema_reflect(&world, &type_registry) }? {
-            return Ok(value);
-        }
-
         // all Reflect types should have this derived
         let from_ptr_data: &ReflectFromPtr = type_registry
             .get_type_data(self.base.type_id)
@@ -546,11 +538,6 @@ impl ReflectReference {
 
         let type_registry = world.type_registry();
         let type_registry = type_registry.read();
-
-        // Safety: as this function
-        if let Some(value) = unsafe { self.schema_reflect_mut(&world, &type_registry) }? {
-            return Ok(value);
-        }
 
         // all Reflect types should have this derived
         let from_ptr_data: &ReflectFromPtr = type_registry

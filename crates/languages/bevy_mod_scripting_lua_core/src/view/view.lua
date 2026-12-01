@@ -306,8 +306,6 @@ local function mutable_type(name)
     }))
 end
 
-local array_view_type
-
 -- the view type of a struct overlay, see `describe` in view.rs, and its mutable value type
 local function view_type(description)
     local name = description.name
@@ -354,49 +352,8 @@ local function view_type(description)
                     else
                         return false
                     end
-                    local to = cast(BYTES, address) + offset
-                    -- `c.data = c.data` copies nothing
-                    if to ~= cast(BYTES, from) then
-                        copy(to, from, size)
-                    end
+                    copy(cast(BYTES, address) + offset, from, size)
                 end
-            end
-        elseif field.kind == "array" then
-            local SUB, ARRAY = array_view_type(field.type), typeof(field.type.name .. " *")
-            local offset, size, capacity = offsetof(name, key), sizeof(field.type.name), field.type.capacity
-            local scalar_items = field.type.item.kind == "scalar"
-            local root_path = field_path(0, key)
-            getters[key] = function(view)
-                local child = sub_view(SUB, view, offset, root_path, key)
-                return child
-            end
-            -- copies another view of the same array, or a Lua list of numbers; anything else writes through references
-            setters[key] = function(address, value)
-                local to = cast(BYTES, address) + offset
-                if istype(SUB, value) then
-                    local from = cast(BYTES, (target(value, false)))
-                    if to ~= from then
-                        copy(to, from, size)
-                    end
-                    return
-                end
-                if not (scalar_items and type(value) == "table") then
-                    return false
-                end
-                local len = #value
-                if len > capacity then
-                    return false
-                end
-                for i = 1, len do
-                    if type(value[i]) ~= "number" then
-                        return false
-                    end
-                end
-                local array = cast(ARRAY, to)
-                for i = 1, len do
-                    array.items[i - 1] = value[i]
-                end
-                array.len = len
             end
         elseif field.kind == "option" then
             local NONE, payload = field.none_tag, field.payload
@@ -450,80 +407,9 @@ local function view_type(description)
     return VIEW
 end
 
--- the view type of an array of a schema'd component: `#a`, `a[i]` (nil past the length), `a[i] = v` within the length
--- or appending (`a[#a + 1] = v`) up to the capacity; struct items are views, anything else goes through references
-function array_view_type(description)
-    local name, capacity, item = description.name, description.capacity, description.item
-    if VIEWS[name] then
-        return VIEWS[name]
-    end
-    local VIEW = typeof(VIEW_STRUCT)
-    VIEWS[name] = VIEW
-    IS_VIEW[tonumber(VIEW)] = true
-    NAME_OF[tonumber(VIEW)] = name
-    local P = typeof(name .. " *")
-    local get_item, item_kind
-    if item.kind == "scalar" then
-        get_item = function(_, address, index)
-            local value = cast(P, address).items[index]
-            if type(value) == "cdata" then return tonumber(value) end
-            return value
-        end
-        local first = ffi.new(name).items[0]
-        item_kind = type(first) == "boolean" and "boolean" or "number"
-    elseif item.kind == "struct" then
-        local SUB = view_type(item.type)
-        local base, size = offsetof(name, "items"), sizeof(item.type.name)
-        get_item = function(view, _, index)
-            local child = sub_view(SUB, view, base + index * size, nil, "_" .. index)
-            return child
-        end
-    end
-
-    local metatable = {}
-    metatable.__index = function(view, key)
-        if get_item ~= nil and type(key) == "number" then
-            local address = target(view, false)
-            if key >= 1 and key <= cast(P, address).len and key % 1 == 0 then
-                local value = get_item(view, address, key - 1)
-                return value
-            end
-            return nil
-        end
-        return reference_of(view)[key]
-    end
-    metatable.__newindex = function(view, key, value)
-        if item_kind ~= nil and type(key) == "number" and type(value) == item_kind then
-            local address, changed_tick, this_run = target(view, true)
-            local array = cast(P, address)
-            local len = array.len
-            if changed_tick ~= 0 and key >= 1 and key <= len + 1 and key <= capacity and key % 1 == 0 then
-                array.items[key - 1] = value
-                if key > len then
-                    array.len = key
-                end
-                cast(TICK, changed_tick)[0] = this_run
-                return
-            end
-        end
-        -- errors past the capacity, like any other write it can't do
-        reference_of(view)[key] = unview(value)
-    end
-    with_operators(metatable)
-    metatable.__len = function(view)
-        local len = cast(P, (target(view, false))).len
-        return len
-    end
-    ffi.metatype(VIEW, metatable)
-    return VIEW
-end
-
--- declares the C types of an overlay or schema (each once) and builds its view and mutable value types
+-- declares the C types of an overlay (each once) and builds its view and mutable value types
 local function define(declarations, description)
     declare(declarations)
-    if description.size and sizeof(description.name) ~= description.size then
-        error(("the C layout of `%s` differs from Rust's"):format(description.name))
-    end
     view_type(description)
 end
 

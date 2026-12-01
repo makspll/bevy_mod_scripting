@@ -744,7 +744,6 @@ impl World {
     /// * `namespace`: The script namespace to register the component in, it must start with `script.`, i.e. `script.my_game`. Scripts cannot add to other namespaces.
     /// * `name`: The name of the component type, unique within the namespace. The component can later be found as `import_namespace(namespace).name`.
     /// * `allow_existing`: If true, returns the registration of the already registered component with this name instead of failing. Defaults to false.
-    /// * `schema`: If given, the type of `data`, stored as a C struct: a scalar (`"f32"`, `"f64"`, `"i32"`, `"i64"`, `"u32"`, `"bool"`) or registered type with an overlay (`"glam::Vec3"`), an array `{ item type, capacity }`, or a struct `{ field = type, .. }`. Missing fields of the data are zero or default, unknown ones are an error.
     /// Returns:
     /// * `registration`: The registration of the new component type if successful.
     fn register_new_component(
@@ -752,17 +751,11 @@ impl World {
         namespace: String,
         name: String,
         allow_existing: Option<bool>,
-        schema: Option<ScriptValue>,
     ) -> Result<V<ScriptComponentRegistration>, InteropError> {
         profiling::function_scope!("register_new_component");
         let world = ctxt.world()?;
         world
-            .register_script_component(
-                &namespace,
-                &name,
-                allow_existing.unwrap_or(false),
-                schema.as_ref(),
-            )
+            .register_script_component(&namespace, &name, allow_existing.unwrap_or(false))
             .map(V)
     }
 
@@ -907,16 +900,10 @@ impl ReflectReference {
     /// Returns:
     /// * `display`: The display string.
     fn display(
-        ctxt: FunctionCallContext,
+        _ctxt: FunctionCallContext,
         reference: ReflectReference,
     ) -> Result<String, InteropError> {
         profiling::function_scope!("display");
-        // structs and arrays of schema'd components display their values
-        if reference.is_schema_reference()
-            && let Ok(value) = reference.read_script_struct(ctxt.world()?)
-        {
-            return Ok(format!("{}", WithTypeInfo::new(&value)));
-        }
         Ok(format!("{}", WithTypeInfo::new(&reference)))
     }
 

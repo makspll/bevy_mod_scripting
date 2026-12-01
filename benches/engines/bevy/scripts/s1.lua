@@ -31,8 +31,8 @@ function on_setup(scenario)
     s1 = scenario.s1
     rng = scenario.seed
     W, H = scenario.arena[1], scenario.arena[2]
-    Bouncy = world.register_new_component("script.bench", "Bouncy", nil, { restitution = "f64", left = "i32" })
-    Trail = world.register_new_component("script.bench", "Trail", nil, { "f64", s1.trail_len * 2 })
+    Bouncy = world.register_new_component("script.bench", "Bouncy")
+    Trail = world.register_new_component("script.bench", "Trail")
 end
 
 function on_lifecycle(frame, target)
