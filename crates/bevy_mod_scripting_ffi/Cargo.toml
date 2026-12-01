@@ -18,7 +18,7 @@ bevy_math = ["dep:bevy_math"]
 ## Overlays over `bevy_shape` types (rays, bounding volumes, circles, spheres)
 bevy_shape = ["dep:bevy_shape", "bevy_math"]
 ## Overlays over `Transform` and `GlobalTransform`
-bevy_transform = ["dep:bevy_transform", "bevy_math"]
+bevy_transform = ["dep:bevy_transform", "bevy_transform/bevy_reflect", "bevy_math"]
 ## Overlays over the `bevy_color` colour spaces and `Color`
 bevy_color = ["dep:bevy_color"]
 
@@ -27,6 +27,7 @@ bevy_color = { workspace = true, optional = true }
 bevy_ecs = { workspace = true }
 bevy_math = { workspace = true, optional = true }
 bevy_mod_scripting_derive = { workspace = true }
+bevy_reflect = { workspace = true }
 bevy_shape = { workspace = true, optional = true }
 bevy_transform = { workspace = true, optional = true }
 const_format = { workspace = true }

@@ -319,6 +319,33 @@ note: required because it appears within the type `Mat3C`
    |                      ^^^^^
    = note: the return type of a function must have a statically known size
 
+error[E0277]: the trait bound `Vec3: FfiField` is not satisfied
+  --> tests/ui/fail/nested_without_overlay.rs:13:62
+   |
+13 |         #[probe = foreign::Vec3::new(1.1, 2.2, 3.3)] x_axis: foreign::Vec3,
+   |                                                              ^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `FfiField` is not implemented for `Vec3`
+  --> tests/ui/fail/../support/foreign.rs
+   |
+   | pub struct Vec3 {
+   | ^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `FfiField`:
+             Mat3
+             NonZero<i16>
+             NonZero<i32>
+             NonZero<i64>
+             NonZero<i8>
+             NonZero<isize>
+             NonZero<u16>
+             NonZero<u32>
+           and $N others
+note: required by a bound in `overlay_info`
+  --> src/info.rs
+   |
+   | pub const fn overlay_info<T: FfiField>() -> OverlayInfo {
+   |                              ^^^^^^^^ required by this bound in `overlay_info`
+
 error[E0277]: the trait bound `Vec3: FfiField` is not satisfied in `Mat3C`
   --> tests/ui/fail/nested_without_overlay.rs:6:1
    |

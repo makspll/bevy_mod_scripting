@@ -63,6 +63,12 @@ fn collect(roots: &[CDecl]) -> Result<Vec<CDecl>, CNameConflict> {
     Ok(out)
 }
 
+/// The declarations of `roots` and their field types, each once, dependencies first, without C scalars: for declaring
+/// them one at a time (LuaJIT can't declare a type twice).
+pub fn declarations(roots: &[CDecl]) -> Result<Vec<CDecl>, CNameConflict> {
+    collect(roots)
+}
+
 /// The LuaJIT `ffi.cdef` declaring `roots` and their field types.
 pub fn cdef(roots: &[CDecl]) -> Result<String, CNameConflict> {
     Ok(collect(roots)?.iter().map(|d| d.cdef).collect())

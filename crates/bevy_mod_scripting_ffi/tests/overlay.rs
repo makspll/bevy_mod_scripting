@@ -8,7 +8,9 @@ use core::num::{NonZeroU8, NonZeroU32};
 use bevy_color::{Color, Hsla};
 use bevy_ecs::entity::Entity;
 use bevy_math::{Dir3, Isometry3d, Rect};
-use bevy_mod_scripting_ffi::{CDecl, CNameConflict, FfiField, cdef, unsafe_c_overlay};
+use bevy_mod_scripting_ffi::{
+    CDecl, CNameConflict, FfiField, OverlayInfo, cdef, overlay_info, unsafe_c_overlay,
+};
 use bevy_shape::{BoundingSphere, Ray3d};
 use bevy_transform::components::{GlobalTransform, Transform};
 
@@ -510,6 +512,35 @@ fn generated_metadata() {
             .header
             .contains("_Static_assert(offsetof(GapNicheC, tag) == 2, \"GapNicheC.tag offset\");")
     );
+
+    // what scripts see: the fields they can name (no pads, no `#[opaque]` fields), the variants with their tags
+    let field_names = |info: OverlayInfo| {
+        info.fields
+            .iter()
+            .map(|field| field.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(field_names(overlay_info::<foreign::Foo>()), ["a", "b"]);
+    assert_eq!(
+        field_names(overlay_info::<foreign::FooPair>()),
+        ["first", "second"]
+    );
+    assert!(
+        overlay_info::<Entity>().fields.is_empty(),
+        "opaque fields are copied whole"
+    );
+    let option = overlay_info::<Option<NonZeroU32>>();
+    let variant = |name| option.variants.iter().find(|v| v.name == name).unwrap();
+    assert_eq!(
+        (variant("None").tag, variant("None").tag_offset),
+        (&[0u8; 4][..], 0)
+    );
+    assert!(
+        variant("Some").tag.is_empty(),
+        "the untagged variant has no tag"
+    );
+    assert_eq!(variant("Some").fields[0].name, "_0");
+    assert!((variant("Some").fields[0].info)().c_read_only);
 
     // niche-free: every bit pattern is valid, so the type can be an enum payload
     const {

@@ -216,10 +216,15 @@ extern crate self as bevy_mod_scripting_ffi;
 
 mod cdef;
 mod impls;
+mod info;
 pub mod layout;
 
 pub use bevy_mod_scripting_derive::unsafe_c_overlay;
-pub use cdef::{CDecl, CNameConflict, c_header, cdef};
+pub use cdef::{CDecl, CNameConflict, c_header, cdef, declarations};
+pub use info::{
+    OverlayField, OverlayInfo, OverlayVariant, ReflectFfiField, overlay_info,
+    register_overlay_type_data,
+};
 
 /// Helpers used by `unsafe_c_overlay!` output.
 #[doc(hidden)]
@@ -357,6 +362,11 @@ pub unsafe trait FfiField {
     /// A C write through the field's type can make an invalid value (a zero `NonZeroU32`) or break the type's
     /// invariants (a `#[read_only]` overlay, e.g. `Dir3` must stay unit length), so its C fields are `const`.
     const C_READ_ONLY: bool = false;
+    /// For struct overlays, the fields scripts can name, in order: not pads, not `#[opaque]` fields. Empty otherwise,
+    /// and for structs made only of opaque fields (copied whole, like `Entity`).
+    const FIELDS: &'static [OverlayField] = &[];
+    /// For enum overlays, every variant in declaration order, with the fields scripts can name. Empty otherwise.
+    const OVERLAY_VARIANTS: &'static [OverlayVariant] = &[];
 }
 
 macro_rules! impl_scalar_field {
