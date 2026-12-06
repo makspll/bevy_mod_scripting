@@ -678,11 +678,17 @@ return { add = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end }
   `+ - * /` and `sqrt` match f32 exactly when computed in double and rounded on store; fused and transcendental
   operations may not, so their tests matter most.
 - Built early (E1): it's small and removes the call from the hottest maths.
-- Bodies are trusted code: they run in `NATIVE_ENV`, which holds the raw ctypes. `set_native` is a Rust API only,
-  never a reflected function scripts can call.
-- `NATIVE_ENV` holds its own copies of `math` and `bit`, made in the prelude. Bodies look these up at call time, and a
-  script that patches the shared `math.sqrt` would otherwise make a validating `Dir3` constructor accept any
-  vector (a broken library invariant, not UB).
+- Bodies are trusted code with access to the raw ctypes. `set_native` is a Rust API only, never a reflected function
+  scripts can call.
+- Bodies read no globals: the runtime loads each file with an empty environment and a generated prologue, so every name
+  is a chunk local, i.e. an upvalue of the bodies. Scripts reach the bodies (`Vec3.length` is one), and with globals
+  `getfenv(Vec3.length)` would return the environment holding the raw ctypes (a zero-filled `NonZeroU32C()`), and
+  `setfenv` would swap `Vec3` or `math.sqrt` under a validating constructor (both verified).
+  ```lua
+  -- what the runtime loads for natives/vec3.lua (raw_load: text mode, empty env)
+  local Vec3, Dir3C, sqrt, band = ...      -- the ctypes and captured functions the file declares it needs
+  return { add = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end }
+  ```
 
 ---
 
@@ -700,11 +706,12 @@ globals: before any script runs, the runtime captures what it needs into locals 
 | `debug` | `_G`, `package.loaded` | `debug.getupvalue` reads the raw ctypes, `VIEW` and batches out of any wrapper |
 | `jit`, with `jit.util` | `_G`, `package.loaded`, `package.preload` | `jit.util.tracek` returns a trace's constants: a native `Dir3` constructor's trace hands out the raw ctype; `jit.attach` passes the functions being compiled, including the runtime's metamethods (both verified) |
 | binary chunks | `load`, `loadstring`, `dofile`, `loadfile` wrapped: text mode only; the Lua file searcher in `package.loaders` replaced by a text-mode one | LuaJIT doesn't verify bytecode: crafted bytecode reads and writes memory. With only `load` wrapped, a script writes `string.dump` output to a file with `io` and `require`s it: the bytecode runs (verified) |
+| `newproxy` | `_G` | its `__gc` runs script code at any allocation, including one inside a runtime metamethod between `current` and the store: a finaliser calling `world.despawn` frees the column the store then writes (verified: the epoch moved between check and store). Lua 5.1 tables have no `__gc`, so this is the only way scripts get finalisers |
 
 ```lua
 -- runtime prelude, before any script
 local ffi = require("ffi")                                           -- kept in a local of the runtime chunk
-_G.ffi, _G.debug, _G.jit = nil, nil, nil
+_G.ffi, _G.debug, _G.jit, _G.newproxy = nil, nil, nil, nil
 package.loaded.ffi, package.preload.ffi = nil, nil
 package.loaded.jit = nil
 for _, m in ipairs({ "jit.util", "jit.profile", "jit.opt" }) do package.loaded[m], package.preload[m] = nil, nil end
@@ -723,7 +730,7 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
 - **Runtime Lua reads no globals at call time.** Scripts share `bit`, `math`, `string` and `_G` with the runtime and can
   patch them: with `bit.band = function() return 0 end`, a `__newindex` that calls the global `bit.band` lets a script
   write through a `READ_ONLY` reference (verified). The prelude captures everything into locals first, which also
-  makes `setfenv` on a runtime function harmless:
+  makes `getfenv`/`setfenv` on a runtime function or native body harmless (E):
   ```lua
   local band, istype, cast, error, type = bit.band, ffi.istype, ffi.cast, error, type
   ```
@@ -734,10 +741,13 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
 - Defence in depth: every runtime function that casts its argument to a view starts with `ffi.istype` on it. With
   `jit.attach`, a script got the reference `__index` and called it with `0x10`: `ffi.cast(VIEW, 0x10)` read address
   0x10 (verified: a segfault). The guard folds away in traces, where the ctype is known.
+- **Erased calls convert every argument before claiming.** Converting a script table can run its `__index` or `__len`,
+  i.e. script code, which may call back into Rust; with a claim or a `&mut` held, that breaks I2 (reasoned). Today's
+  argument conversion already runs first; the rule keeps it so.
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Nine review rounds; every hole below was reproduced in LuaJIT unless marked.
+Ten review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -782,12 +792,16 @@ Nine review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 39 | `require` loads bytecode files: with `io`, a script writes `string.dump` output to disk and requires it | text-mode Lua searcher | SF3 |
 | 40 | the iterator read `batch.len`, `batch.structural` and `batch.context` from a buffer that may already be freed, to check whether it was freed (reasoned) | epochs copied into upvalues; checked before any read | C |
 | 41 | `__newindex` called `value_of`, possibly a C to Rust call, between its `current` check and the store (reasoned) | right-hand side resolved first | A.6 |
+| 42 | a `newproxy` finaliser runs script code at an allocation inside a metamethod, between `current` and the store: a despawn there frees the target | strip `newproxy` | SF3 |
+| 43 | `getfenv(Vec3.length)` returned the native environment with the raw ctypes; `setfenv` swapped a validating constructor's `Vec3` or `sqrt` (supersedes the `NATIVE_ENV` copies of 34) | bodies use chunk locals, empty env | E |
+| 44 | an erased call converting a table argument after claiming would run its metamethods, i.e. script code, under the claim (reasoned) | convert first | SF3 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
 
 ### Checked, sound
-- Typed loads and stores: `current` then the access, with no Rust in between (§0, the finaliser rule).
+- Typed loads and stores: `current` then the access, with no Rust and no script code in between (§0, the finaliser
+  rule; `newproxy` stripped).
 - Aliasing (I2): Rust borrows end before Lua resumes; a callback from Rust bumps `context`.
 - Output slots and `SCRATCH`: reachable only through wrapper upvalues; C thunks never re-enter Lua.
 - Counts: only `push_counted` builds a counted reference; scripts can't copy a cdata's bytes into a new one. `retain`
