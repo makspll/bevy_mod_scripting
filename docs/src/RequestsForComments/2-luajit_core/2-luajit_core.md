@@ -730,7 +730,8 @@ globals: before any script runs, the runtime captures what it needs into locals 
 | `ffi` | `_G`, `package.loaded`, **`package.preload`** | `ffi.cast`/`ffi.new` reach any address and ctype; with only `loaded` cleared, `require("ffi")` rebuilds it from `preload` (verified) |
 | `debug` | `_G`, `package.loaded` | `debug.getupvalue` reads the raw ctypes, `VIEW` and batches out of any wrapper |
 | `jit`, with `jit.util` | `_G`, `package.loaded`, `package.preload` | `jit.util.tracek` returns a trace's constants: a native `Dir3` constructor's trace hands out the raw ctype; `jit.attach` passes the functions being compiled, including the runtime's metamethods (both verified) |
-| binary chunks | `load`, `loadstring`, `dofile`, `loadfile` wrapped: text mode only; the Lua file searcher in `package.loaders` replaced by a text-mode one | LuaJIT doesn't verify bytecode: crafted bytecode reads and writes memory. With only `load` wrapped, a script writes `string.dump` output to a file with `io` and `require`s it: the bytecode runs (verified) |
+| binary chunks | `load`, `loadstring` wrapped: text mode only (`dofile`, `loadfile` stripped, SF4); the Lua file searcher in `package.loaders` replaced by a text-mode one | LuaJIT doesn't verify bytecode: crafted bytecode reads and writes memory. With only `load` wrapped, a script writes `string.dump` output to a file with `io` and `require`s it: the bytecode runs (verified) |
+| `io`; `os` except `time`, `clock`, `date`, `difftime` | `_G`, `package.loaded` | `io.open("/proc/self/mem", "r+b")` writes any address (verified); `io.popen` and `os.execute` run programs. Users opt back in per state and lose the guarantee (SF4) |
 | `newproxy` | `_G` | its `__gc` runs script code at any allocation, including one inside a runtime metamethod between `current` and the store: a finaliser calling `world.despawn` frees the column the store then writes (verified: the epoch moved between check and store). Lua 5.1 tables have no `__gc`, so this is the only way scripts get finalisers |
 
 ```lua
@@ -741,8 +742,14 @@ package.loaded.ffi, package.preload.ffi = nil, nil
 package.loaded.jit = nil
 for _, m in ipairs({ "jit.util", "jit.profile", "jit.opt" }) do package.loaded[m], package.preload[m] = nil, nil end
 local raw_load = load
-load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) end   -- likewise loadstring, dofile, loadfile
-package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_load(source, "@" .. path, "t")
+load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) end   -- likewise loadstring
+package.loaders[2] = text_only_lua_searcher        -- reads the file with the captured io.open, then raw_load(.., "t");
+                                                   -- only under the app's script roots: ignores package.path (scripts
+                                                   -- can rewrite it), rejects absolute paths and ".."
+_G.dofile, _G.loadfile = nil, nil                  -- SF4: no filesystem access beyond require
+_G.io, package.loaded.io = nil, nil
+_G.os = { time = os.time, clock = os.clock, date = os.date, difftime = os.difftime }
+package.loaded.os = _G.os                          -- then frozen with the other shared modules
 ```
 - Since globals hold nothing privileged, `getfenv(any_runtime_function)` and chunks `load`ed with the global environment
   find nothing either (both verified to see the runtime's globals).
@@ -760,8 +767,8 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
   local band, istype, cast, error, type = bit.band, ffi.istype, ffi.cast, error, type
   ```
 - **Shared modules are read-only to scripts.** Scripts in a shared state could otherwise patch `math` or `string` under
-  each other (a bug between scripts, not UB: the runtime holds the originals). `math`, `bit`, `string`, `table`, `os`,
-  `io` and `coroutine` become proxies, and `rawset` refuses them; it still works on scripts' own tables (verified).
+  each other (a bug between scripts, not UB: the runtime holds the originals). `math`, `bit`, `string`, `table`, `os`
+  and `coroutine` become proxies, and `rawset` refuses them; it still works on scripts' own tables (verified).
   A lookup through the proxy's `__index` table costs nothing measurable in traces (0.071 vs 0.073 s for 10⁸ calls).
   ```lua
   local FROZEN = setmetatable({}, { __mode = "k" })
@@ -791,9 +798,11 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
   i.e. script code, which may call back into Rust; with a claim or a `&mut` held, that breaks I2 (reasoned). Today's
   argument conversion already runs first; the rule keeps it so.
 - `unsafe_lua_modules` voids every guarantee here.
+- The guarantee is as strong as LuaJIT itself. LuaJIT isn't hardened as a sandbox: a JIT or parser bug is an escape this
+  design can't close. Shipping a pinned, patched `luajit-src` is the mitigation.
 
 ### Findings
-Seventeen review rounds; every hole below was reproduced in LuaJIT unless marked.
+Eighteen review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -852,7 +861,8 @@ Seventeen review rounds; every hole below was reproduced in LuaJIT unless marked
 | 53 | a C thunk's `&mut` argument checked `READ_ONLY` but not `ERASED_WRITES`: an asset written through a thunk never re-uploads (a bug, not UB) | both flags go erased | D.1 |
 | 54 | Lua held raw pointers to epochs stored inline: a `LuaState` moved by a growing `Vec`, or a removed `StructuralEpoch` resource, left them dangling (reasoned) | each in an `Arc` the state co-owns | §0 |
 | 55 | native values had no `__eq`: `e == target` compared cdata addresses, false for two copies of one entity (a bug, not UB) | generated `__eq` | B.1 |
-| 56 | `io` writes any memory: `io.open("/proc/self/mem", "r+b")`, seek to an address from `tostring(cdata)` or `/proc/self/maps`, write | open: see Decisions | SF3 |
+| 56 | `io` writes any memory: `io.open("/proc/self/mem", "r+b")`, seek to an address from `tostring(cdata)` or `/proc/self/maps`, write | strip `io` and the unsafe parts of `os` by default | SF3, SF4 |
+| 57 | with `io` gone, `require`, `dofile` and `loadfile` still read any file; a parse error quotes it (`package.path = "/home/u/.ssh/?"`): a leak, not UB | `dofile`/`loadfile` stripped; `require` only under script roots | SF3 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
@@ -1016,10 +1026,9 @@ C thunks alone barely help: their arguments were still userdata, converted on ev
 | SF1 | Rust reads the ctype id from LuaJIT's `GCcdata` header, offset checked at startup | A.2 |
 | SF2 | a structural change inside a query loop is an error; one `structural` counter | C |
 | SF3 | the runtime strips `ffi`, `debug`, `jit`, `newproxy` and binary chunks (including via `require`); nothing privileged in globals or native body environments; shared modules are read-only proxies, `rawset` wrapped to refuse them | Soundness |
+| SF4 | filesystem and process access (`io`, `os.execute`, ...) stripped by default; opting back in is per state and voids the no-UB guarantee. Other runtimes adopt the same default later | Soundness |
 
 **Open**
 - R8: deferred (A.8).
-- Finding 56: `io` (and `os.execute`, `io.popen`) make "scripts are untrusted" unreachable, since `/proc/self/mem` is a
-  file. Strip them by default, or scope the guarantee to states created without them.
 - Whether a change-tick store from Lua also needs Bevy's column summary tick.
 - How native constructors check library invariants (`Dir3`).
