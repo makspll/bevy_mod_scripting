@@ -306,7 +306,8 @@ mt.__index = function(r, k)
   if field ~= nil and current(v.cache) then
     check_guards(v, field)                  -- per guard: 1 load + 1 compare; wrong variant is an error
     if field.reference then                 -- a native struct field: a child reference (A.6)
-      return child(r, field)                -- cost: none once sunk; through push_counted if the parent is counted (R7)
+      return child(r, field)                -- cost: none once sunk; through push_counted if the parent is counted (R7);
+                                            -- copies base, flags (READ_ONLY, ERASED_WRITES) and the parent's guards
     end
     return ffi.cast(field.ptr_ct, v.cache.address + field.offset)[0]   -- cost: 1 load
   end
@@ -524,11 +525,12 @@ local function make_iter(batch)                            -- the batch is an up
     if CONTEXT[0] ~= batch.context then                     -- the batch's buffers live only for its callback
       error("query iterator used outside the callback that created it")
     end
+    local t = batch.rows == nil and row or batch.rows[row]  -- table row: archetype batches index through `rows`
     -- per term:
     local r = REF_CT(term.template)                         -- copy: sunk
     local v = cast(VIEW, r)
-    v.cache.address      = term.column + row * SIZE         -- cost: a multiply-add
-    v.cache.changed_tick = term.changed + row * TICK_SIZE
+    v.cache.address      = cast(UPTR, term.column + t * SIZE)   -- column is uint8_t*: byte arithmetic
+    v.cache.changed_tick = cast(UPTR, term.changed + t)         -- changed is Tick*: element arithmetic, no * size
     v.cache.structural   = batch.structural                 -- the batch's epoch, never STRUCTURAL[0]
     patch_entity(v, batch.entities[row])                    -- one store at a startup-checked offset in `identity`
     return batch.entities[row], r --[[, ...]]
@@ -543,7 +545,10 @@ can't spawn either. Stamping the batch's epoch makes references from earlier row
   Buffers are freed when the callback that made them ends (a nested callback frees only its own); an iterator stored in
   a global or a coroutine and resumed later hits the `context` check instead of reading them.
 - One C call per table (dense) or per archetype (any sparse term or filter; `rows` indexes the table).
-- `Changed`/`Added` compare `changed[row]` with the system's last run in Lua, with `u32` wrapping.
+- `Changed`/`Added` compare `changed[t]` with the system's last run in Lua, with `u32` wrapping.
+- LuaJIT won't store a pointer into a `uintptr_t` field ("cannot convert 'unsigned char *' to 'uint64_t'", verified),
+  hence `cast(UPTR, ...)`. Pointer arithmetic scales by the pointee: `term.changed + t * TICK_SIZE` on a `Tick*` would
+  point `TICK_SIZE` times too far, and the tick store would land outside the column.
 - Scripts only get the iterator: handing them columns would allow unguarded out-of-bounds access (C1).
 - `Children` and event buffers use the same batches internally.
 
@@ -554,6 +559,10 @@ can't spawn either. Stamping the batch's epoch makes references from earlier row
 A C thunk is generated for every registered function whose arguments and return value are native types. Its prototype
 is typed, generated from each argument's `CType` (D1). The runtime's own C functions (retain and release, epochs, batch
 fill, refresh) stay internal; a public C API is added only where it simplifies the code or moves logic into core (D3).
+
+A thunk gets no `lua_State`, so the world guard and the current context come from a thread-local that each script entry
+sets, and saves and restores alongside `state.context` on re-entry (§0). Without that, a thunk resolving a reference
+in a nested callback would stamp it with the outer callback's context.
 
 ### D.1 Naive: structs by pointer
 ```c
@@ -722,7 +731,7 @@ load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) 
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Seven review rounds; every hole below was reproduced in LuaJIT unless marked.
+Eight review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -760,6 +769,10 @@ Seven review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 32 | a nested callback's sweep freed the outer call's floating slots while Rust still held their pointers (reasoned) | sweep only at the outermost callback | A.4 |
 | 33 | a nested callback's end freed the outer callback's batch buffers (reasoned) | freed per callback | C |
 | 34 | native bodies read the shared `math` table, which scripts can patch: validation bypassed (a bug, not UB) (reasoned) | `NATIVE_ENV` copies | E |
+| 35 | the iterator advanced `changed: Tick*` by `row * TICK_SIZE` elements: tick stores outside the column (reasoned from LuaJIT's pointer arithmetic) | `term.changed + t` | C |
+| 36 | the iterator used the archetype row as the table row in sparse batches: another entity's component (reasoned) | `rows[row]` | C |
+| 37 | the iterator stored pointers into `uintptr_t` fields, which LuaJIT rejects | `cast(UPTR, ...)` | C |
+| 38 | thunks had no stated source for the world and context; on re-entry they would stamp the outer context (reasoned) | a thread-local, saved and restored | D |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
@@ -768,7 +781,9 @@ C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number
 - Typed loads and stores: `current` then the access, with no Rust in between (§0, the finaliser rule).
 - Aliasing (I2): Rust borrows end before Lua resumes; a callback from Rust bumps `context`.
 - Output slots and `SCRATCH`: reachable only through wrapper upvalues; C thunks never re-enter Lua.
-- Counts: only `push_counted` builds a counted reference; scripts can't copy a cdata's bytes into a new one.
+- Counts: only `push_counted` builds a counted reference; scripts can't copy a cdata's bytes into a new one. `retain`
+  aborts on overflow like `Arc`, and a slot whose generation reaches `u32::MAX` is retired rather than reused, so an
+  old id can never match a new value.
 - Guarded enum leaves: the guard checks and the access run in the same metamethod.
 - Loads through `const` pointers (the epochs) aren't treated as read-only by LuaJIT: no `READONLY` flag is emitted
   for them, and a loop with a C call that bumps the epoch sees every bump (verified).
