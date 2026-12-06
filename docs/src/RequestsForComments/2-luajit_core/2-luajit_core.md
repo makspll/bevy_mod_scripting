@@ -601,8 +601,9 @@ Vec3.scale = function(a, s)
 end
 ```
 - Struct arguments are a reference's cached address or a by-value cdata's own address. A reference is passed only when
-  `current` holds and its guards match, otherwise the call goes erased. As a `&mut` argument it must not be
-  `READ_ONLY`, and the wrapper writes its `changed_tick`.
+  `current` holds and its guards match, otherwise the call goes erased. As a `&mut` argument it must carry neither
+  `READ_ONLY` nor `ERASED_WRITES` (an asset: the write would skip `AssetEvent::Modified`), else the call goes erased;
+  the wrapper writes its `changed_tick`.
 - At most one `&mut` argument; the others are copied first, so a `&` and a `&mut` never alias.
 - On a status other than `C_DONE` the wrapper raises before returning `out`, so a half-written or zeroed `out` (an
   invalid `Dir3`) never reaches a script.
@@ -762,6 +763,12 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
     FROZEN[p] = true; return p
   end
   rawset = function(t, k, v) if FROZEN[t] then read_only_error() end return raw_rawset(t, k, v) end
+  for _, name in ipairs(SHARED) do                 -- the originals stay reachable two other ways (both verified):
+    local p = freeze(_G[name])
+    _G[name], package.loaded[name] = p, p          -- package.loaded.math.floor = f
+  end
+  local smt = getmetatable("")
+  smt.__index, smt.__metatable = string, false     -- getmetatable("").__index.rep = f patches ("a"):rep(2)
   ```
   Limits: `pairs(math)` is empty (LuaJIT has no `__pairs` without 5.2 compatibility); `table.insert(math, f)` still
   writes integer keys into the proxy, which shadow nothing; `_G` and `package` stay writable, since scripts define
@@ -779,7 +786,7 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Fourteen review rounds; every hole below was reproduced in LuaJIT unless marked.
+Fifteen review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -834,6 +841,8 @@ Fourteen review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 49 | Lua run outside a BMS entry (a user's `mlua` call from a system holding `&mut T`) kept the last callback's context: its caches passed `current` and stored into the borrowed component (reasoned) | fresh context on the outermost exit; thunks error without an entry | §0, D |
 | 50 | bodies were loaded through the global `load` when a type is imported, possibly after scripts ran: a script's `load` received the raw ctypes passed to the chunk | the prelude's `raw_load` | E, 03 |
 | 51 | the iterator returned `batch.entities[row]`: indexing a pointer gives an `Entity &` into the batch buffer; kept in a global, it read freed memory next frame | return a copy, `ENTITY_CT(...)` (sunk) | C |
+| 52 | read-only module proxies left the originals in `package.loaded` and as the string metatable's `__index`: both patchable (bugs between scripts, not UB) | proxies in both places; string metatable protected | SF3 |
+| 53 | a C thunk's `&mut` argument checked `READ_ONLY` but not `ERASED_WRITES`: an asset written through a thunk never re-uploads (a bug, not UB) | both flags go erased | D.1 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
