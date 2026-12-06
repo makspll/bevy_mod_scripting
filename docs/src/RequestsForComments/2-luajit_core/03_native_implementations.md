@@ -1,74 +1,73 @@
-# 03 Native implementations: per-language bodies for registered functions
+# 03 Native implementations
 
-Part of [the core design](2-luajit_core.md), concept E.
+Concept E of [the core design](2-luajit_core.md). A registered function can carry a hand-written Lua body; the
+metatable picks the cheapest implementation that exists: native → C thunk → erased.
 
-**Choice:** a registered function may carry a hand-written body in the script language. The binding picks the cheapest
-implementation that exists (native → C thunk → erased). Native bodies come early (E1): on their own they remove the
-call from hot maths.
-
-## Today vs new
+## Before and after
 ```rust
-// today: one implementation per registered function
-registry.register("add", |a: Val<Vec3>, b: Val<Vec3>| Val::new(*a + *b));   // stored as a DynamicScriptFunction
-// new: the same entry, plus optional faster implementations
-#[script_bindings(native(luajit = "natives/vec3.lua"))]   // E: bodies shipped with the bindings
-impl Vec3 { fn add(a: Vec3, b: Vec3) -> Vec3 { a + b } }  // erased + C thunk (D) generated
+// before: one implementation, called through the Lua C API
+registry.register("add", |a: Val<Vec3>, b: Val<Vec3>| Val::new(*a + *b));
+
+// after: erased + C thunk generated from the signature, native body shipped next to the binding
+#[script_bindings(native(luajit = "natives/vec3.lua"))]   // exact macro shape settled during implementation
+impl Vec3 { fn add(a: Vec3, b: Vec3) -> Vec3 { a + b } }
 ```
 ```lua
--- natives/vec3.lua, next to the bindings
-return { add = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end }
+-- natives/vec3.lua
+return {
+  add    = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end,   -- 3 adds, result sunk
+  length = function(v) return math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) end,
+}
+```
+```lua
+local d = (a + b):length()
+-- before: 2 C to Rust calls, a slot for a + b
+-- D.2:    2 C calls (~4 ns), no allocation
+-- E:      inlined: 3 adds, 3 multiplies, 2 adds, 1 sqrt; no call, no allocation
 ```
 
 ## Types
 ```rust
 pub struct FunctionEntry {
     pub erased: DynamicScriptFunction,            // always present
-    pub thunked: Option<CThunk>,                  // D
+    pub thunked: Option<CThunk>,                  // D: when every argument is native
     pub native: HashMap<LanguageId, NativeImpl>,  // E
 }
 
-pub struct NativeImpl { pub source: Cow<'static, str> }   // hand-written body
+pub struct NativeImpl { pub source: Cow<'static, str> }
 ```
 
-## Core methods
+## Methods
 ```rust
 impl FunctionBuilder {
-    /// Attach a native body for one language (used by the bindings macro). Rejected if any argument isn't native.
+    /// Used by the bindings macro. Rejected if any argument isn't a native type.
     pub fn native(self, language: LanguageId, body: NativeImpl) -> Self;
 }
 
 impl FunctionRegistry {
-    /// Add or replace a native body at runtime: how users override or extend the shipped ones (E2).
+    /// Add or replace a body at runtime: how users override or extend the shipped ones.
     pub fn set_native(&mut self, type_id: TypeId, name: &str, language: LanguageId, body: NativeImpl);
 }
 ```
 
-## Language side
+## Lua side
 ```lua
--- run once per type when its metatype is built
+-- once per type, when its metatable is built
 local function pick(entry)
-  if entry.native then return load(entry.native)() end            -- E: inlined by the JIT
-  if entry.thunked then return c_thunk_wrapper(entry.thunked) end -- D: one C call
-  return erased_call(entry.name)                                   -- C to Rust call
+  if entry.native  then return load(entry.native)() end             -- inlined by the JIT
+  if entry.thunked then return c_thunk_wrapper(entry.thunked) end   -- one C call (D.2)
+  return erased_call(entry.name)                                     -- one C to Rust call
 end
 mt.__add       = pick(ENTRIES.Vec3.add)
 methods.length = pick(ENTRIES.Vec3.length)
 ```
 
-## Testing
-No drift check and no generated bodies (E3, E4). Each native body gets a script test against a known result, in the
-existing suite. Basic float ops (`+ - * /`, `sqrt`) match f32 exactly; fused or transcendental ops may not, so tests
-should cover them.
-
-## Cases
-| function | native body? | why |
+## Which functions get a body
+| function | implementation | why |
 |---|---|---|
-| `Vec3 + Vec3`, `Vec3 * f32`, `length`, `normalize` | yes, hand-written | tiny and hot: the call would dominate |
-| `Quat * Quat`, `Mat4 * Vec3` | C thunk (D.2) | more maths per call; the flattened thunk is close enough |
-| anything taking `String`, `Vec`, references to non-native types | erased | not native (B) |
+| `Vec3 + Vec3`, `Vec3 * f32`, `length`, `normalize` | native | a few float ops; the call would dominate |
+| `Quat * Quat`, `Mat4 * Vec3` | C thunk (D.2) | more work per call; ~2 ns of call overhead is small next to it |
+| anything taking `String`, `Vec`, or a non-native reference | erased | not native (B) |
 
-## Decisions
-- **E1**: built early.
-- **E2**: shipped bodies live in the bindings crates (macro plus `.lua` files); the registry can add or replace them.
-- **E3**: no drift checks; script tests cover native bodies.
-- **E4**: no generated bodies.
+Each body gets a script test against a known result. `+ - * /` and `sqrt` match f32 exactly; fused and
+transcendental operations may not.

@@ -1,28 +1,26 @@
-# 01 Allocator: generational slots + strong counts
+# 01 Allocator
 
-Part of [the core design](2-luajit_core.md), concept A.4.
+Concept A.4 of [the core design](2-luajit_core.md). `ReflectReference` becomes `Copy`, so it can't own an `Arc`; the
+allocator owns values instead, in generational slots with a strong count.
 
-**Choice:** `ReflectReference` becomes `Copy`, so it can no longer own an `Arc`. Ownership moves into the allocator:
-each slot carries a generation (so a stale id is an error, not UB) and a strong count (so values die when the last
-holder lets go).
-
-## Today vs new
+## Before and after
 ```rust
-// today
-pub struct ReflectAllocationId { value: Arc<dyn AllocatedValue> }   // the id owns the value
-// new
+// before: the id owns the value; dropping the last reference drops it
+pub struct ReflectAllocationId { value: Arc<dyn AllocatedValue> }
+
+// after: the id is plain data; a stale id is an error (I5)
 #[repr(C)] #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct AllocationId { index: u32, generation: u32 }             // plain data, fits in cdata
+pub struct AllocationId { index: u32, generation: u32 }
 ```
 
-## Structs
+## Types
 ```rust
 struct Slot {
-    generation: u32,
-    strong: AtomicU32,                       // atomic: scripts can run in parallel systems
-    born: u64,                               // sweep tick when allocated
+    generation: u32,                         // bumped on free: invalidates every copy of the old id
+    strong: AtomicU32,                       // atomic: script systems can run in parallel
+    born: u64,                               // sweep tick at allocation
     claims: SharedClaims,                    // access claims, as today
-    value: Option<Box<dyn PartialReflect>>,  // None = free
+    value: Option<Box<dyn PartialReflect>>,  // an owned value, or a ParsedPath for a dynamic path (R2)
 }
 
 pub struct ReflectAllocator {
@@ -32,69 +30,60 @@ pub struct ReflectAllocator {
 }
 ```
 
-## Core methods
+## Methods
 ```rust
 impl ReflectAllocator {
-    /// New value, strong == 0 ("floating"). Someone must retain it before the next sweep.
+    /// strong == 0 ("floating"): freed by the next sweep unless something retains it.
     pub fn allocate(&mut self, value: Box<dyn PartialReflect>) -> AllocationId;
 
-    pub fn retain(&self, id: AllocationId);          // strong += 1
-    pub fn release(&self, id: AllocationId);         // strong -= 1; at 0 → free(id)
+    pub fn retain(&self, id: AllocationId);    // strong += 1
+    pub fn release(&self, id: AllocationId);   // strong -= 1; at 0 → free(id)
 
-    /// Stale generation → InteropError::GarbageCollectedAllocation (invariant I5)
+    /// A stale generation is InteropError::GarbageCollectedAllocation.
     pub fn get_ptr(&self, id: AllocationId) -> Result<*mut dyn PartialReflect, InteropError>;
 
-    /// Frees floating slots: strong == 0 && born < sweep_mark. Then sweep_mark = now.
+    /// At the end of each callback (R4): frees slots with strong == 0 && born < sweep_mark.
     pub fn sweep(&mut self);
 
     fn free(&mut self, id: AllocationId) {
         let slot = &mut self.slots[id.index as usize];
         slot.value = None;
-        slot.generation += 1;                        // every outstanding copy of `id` is now stale
+        slot.generation += 1;
         self.free.push(id.index);
     }
 }
 ```
-`born` keeps the sweep from freeing a value created in the current call that hasn't reached its holder yet.
 
-## Holders: one count each
+## Holders
 ```rust
 pub enum ScriptValue { .., Reference(StrongRef), .. }
 
+/// Retains and releases whatever the reference holds: an Owned slot, a Dynamic path slot,
+/// or an asset's strong handle in the handle table (R3).
 pub struct StrongRef(ReflectReference);
-// retains/releases whatever the reference holds: an Owned base, a Dynamic path slot, an asset's strong handle (R3)
 impl Clone for StrongRef { fn clone(&self) -> Self { retain_all(&self.0); Self(self.0) } }
 impl Drop  for StrongRef { fn drop(&mut self)      { release_all(&self.0) } }
-impl StrongRef { pub fn get(&self) -> ReflectReference { self.0 } }   // Copy, valid for this call
+impl StrongRef { pub fn get(&self) -> ReflectReference { self.0 } }   // a Copy, valid for this call
 ```
 ```lua
--- every reference with an Owned base or a Dynamic path pushed into Lua, including derived ones (v.inner)
+-- every reference with an Owned base or a Dynamic path, including derived ones (R7)
 local function push_counted(bytes)
-  local ref = ffi.new(REF_CT, bytes)           -- the only constructor of this ctype; never exposed to scripts
-  C.bms_retain_ref(ref)                        -- base slot and/or path slot
-  return ffi.gc(ref, C.bms_release_ref)        -- C function as finaliser
+  local ref = REF_CT(bytes)                -- the only way to build this ctype; scripts can't
+  C.bms_retain_ref(ref)                    -- cost: a C call
+  return ffi.gc(ref, C.bms_release_ref)    -- cost: a finaliser; the cdata can no longer be sunk
 end
 ```
-Component, resource and asset references with static paths have no count and no finaliser: the world owns them.
-Derived references always count (R7), so none fails because the GC collected its root. Only owned values of non-native
-types and dynamic paths pay, both on the erased path already; native values are by-value cdata, never slots.
+Component, resource and query references with static paths skip both: the world owns their values.
 
-Dynamic paths (`list[i]`, `map["k"]`) use the same slots: a `ParsedPath` stored as the slot's value (R2).
-
-## Lifecycle
-```lua
-local v = Thing.new()   -- allocate (0, floating) → push_counted retains → 1
-local w = v.inner       -- derived cdata, same id → 2
-v = nil; collectgarbage()  -- → 1, w keeps it alive
-w = nil; collectgarbage()  -- → 0 → free, generation += 1
-```
 ```rust
-// Rust → Lua: move the count instead of retain + release
+// Rust → Lua moves the count instead of retain + release
 fn push(value: StrongRef) -> Cdata { let r = ManuallyDrop::new(value).0; new_cdata_with_gc(r) }
 ```
 
-## Decisions
-- **R2**: dynamic paths live in counted slots.
-- **R3**: asset references are weak; a `StrongRef` retains a strong handle in a counted handle table.
-- **R4**: `sweep` runs at the end of each callback.
-- **R7**: derived references from owned values take a count each.
+## Lifecycle
+```lua
+local v = Thing.new()       -- allocate: count 0 → push_counted → 1
+local w = v.inner           -- derived, same slot → 2
+v = nil; collectgarbage()   -- → 1
+w = nil; collectgarbage()   -- → 0: freed, generation + 1; any id copy left in Rust now errors
+```
