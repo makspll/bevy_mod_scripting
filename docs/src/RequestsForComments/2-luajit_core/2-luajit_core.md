@@ -556,16 +556,19 @@ What scripts may do follows from `FfiField`, with no extra marker trait (L1):
 
 | `FfiField` | example | stores from Lua | constructed by scripts through |
 |---|---|---|---|
-| `NICHE_FREE`, not `C_READ_ONLY` | `f32`, `Vec3`, `Quat` | yes | a generated constructor function: `Vec3(1, 2, 3)` |
+| `NICHE_FREE`, not `C_READ_ONLY` | `f32`, `Vec3`, `Quat` | yes | the generated `Vec3.new(1, 2, 3)` (LAD), or the `Vec3(1, 2, 3)` shorthand |
 | `C_READ_ONLY` | `NonZeroU32`, `Dir3` (`#[read_only]`) | no: the fields are `const` | a Rust constructor (C thunk) or a validating native constructor |
 | has niches | `bool`, `Entity` | `bool` only: LuaJIT stores 0 or 1; niche fields (`NonZero`, `Entity`'s row) are `const` | a Rust constructor |
 | enum overlay (`#[tag]`, `#[untagged]`) | `Option<Vec3>` | payload only, with the matching guards (B.1) | a Rust constructor |
 
-Scripts never hold a ctype object (L6). The type table they import is a callable table whose `__call` builds the value:
+Scripts never hold a ctype object (L6). The constructor is the LAD-declared `Vec3.new`, generated with the ctype as an
+upvalue; `__call` on the type table is a shorthand the RFC's samples use, not part of the LAD:
 ```lua
 -- generated per NICHE_FREE type; VEC3_CT stays an upvalue
-ns.Vec3 = setmetatable(methods, { __call = function(_, x, y, z) return VEC3_CT(x or 0, y or 0, z or 0) end })
-local v = Vec3(1, 2, 3)   -- same speed as the raw ctype: 2.11–2.23 vs 2.08–2.25 ns/iter, 0 bytes (measured)
+methods.new = function(x, y, z) return VEC3_CT(x or 0, y or 0, z or 0) end       -- typed and documented in the LAD
+ns.Vec3 = setmetatable(methods, { __call = function(_, ...) return methods.new(...) end })   -- shorthand
+local v = Vec3.new(1, 2, 3)   -- same speed as the raw ctype (measured, 0 bytes/iter):
+local w = Vec3(1, 2, 3)       -- Vec3.new 2.11–2.16, __call 2.11–2.12, raw ctype 2.07–2.10 ns/iter
 ```
 A held ctype object passes `istype(Vec3, Vec3)` (`ffi.typeof(ct)` is `ct`), casts to a pointer equal to its ctype id,
 and builds `Vec3(Vec3)` with `x = 102` (verified); the only check that rejects it, `rawequal`, stops the trace. With no
@@ -1145,7 +1148,7 @@ C thunks alone barely help: their arguments were still userdata, converted on ev
 | D5 | C thunks are opt-in (`#[script_bindings(thunk)]`) and only for world-free functions; world functions stay erased | D |
 | L5 | every store into world memory is generated leaf by leaf from `flat_fields`: one scalar type per byte | B.1 |
 | C2 | sparse-set terms: Rust fills per-row addresses and tick pointers | C |
-| L6 | scripts construct native values through generated constructor functions (a `__call` type table); they never hold a ctype object | B.2 |
+| L6 | scripts construct native values through the generated, LAD-declared `T.new`; `T(...)` is an undocumented shorthand; scripts never hold a ctype object | B.2 |
 
 **Open**
 - R8: deferred (A.8).
