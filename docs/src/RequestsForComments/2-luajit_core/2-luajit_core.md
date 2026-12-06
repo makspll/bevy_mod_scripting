@@ -304,7 +304,8 @@ mt.__index = function(r, k)
   if not istype(REF_CT, r) then error("not a reference") end   -- folds away in traces
   local v = cast(VIEW, r)
   local field = FIELDS[v.type_index][k]     -- { offset, ptr_ct, reference, guards }; folds when k is a constant;
-                                            -- built from flat_fields: each path prefix ("x_axis") is a `reference` entry
+                                            -- built from flat_fields: each path prefix ("x_axis") is a `reference` entry;
+                                            -- every type_index has a table, empty for non-native types
   if field ~= nil and current(v.cache) then
     check_guards(v, field)                  -- per guard: 1 load + 1 compare; wrong variant is an error
     if field.reference then                 -- a native struct field: a child reference (A.6)
@@ -402,7 +403,10 @@ world.insert_component(e, Transform, t)          -- Lua → Rust: FromScript rea
 | 2. namespace global | the `NamespaceValue` maker | empty; stale again every callback (one refresh per callback) |
 | 3. walking | `push_path` from the parent | parent + offset, or the parent's prefix |
 | 4. callback arguments | Rust, which just resolved them | filled |
-| Lua → Rust | `FromScript` | whatever Lua holds; Rust skips the world lookup when it's current |
+| Lua → Rust | `FromScript` | whatever Lua holds; Rust skips the world lookup when it's current, never the claim |
+
+The claim is still taken: Lua's cache outlives the claim its resolve took (I2), and `f(&mut t.translation,
+&t.translation)` would otherwise hand Rust two aliasing references.
 
 `bms.world` is a `ScriptValue::Type`, not a reference.
 
@@ -452,7 +456,7 @@ fn flat_fields(prefix: &str, base: usize, out: &mut Vec<FlatField>);
 | `Vec3`, `Quat`, `Dir3` (scalar fields) | unchanged: `{ float x, y, z; }` (`const float` for `Dir3`) | built in: 1 load or store |
 | `Mat3`, `Affine3A`, `Transform` (nested) | flattened: `{ float x_axis_x, ..., z_axis_z; }` | `__index`: `m.x_axis` builds a copy |
 | enum overlays (`Option<Vec3>`) | `const` scalars over the whole layout | `__index`/`__newindex` check the leaf's guards |
-| types with `[T; N]` fields | flattened: `data_0 .. data_N` | `m.data` builds a `const` copy of a scalar-only `{ _0 .. _N }` ctype whose `__index` maps `[i]`; never an array cdata, which allows pointer arithmetic even when `const` |
+| types with `[T; N]` fields | flattened: `data_0 .. data_N` | `m.data` builds a `const` copy of a scalar-only `{ _0 .. _N }` ctype whose `__index` maps `[i]` through a name table (`NAMES[i]`: nil for any other key, an error); never an array cdata, which allows pointer arithmetic even when `const`, nor `cast(ptr, a)[i]`, which reads `a[1e5]` (verified) |
 
 ```lua
 local CONST_VEC3 = ffi.typeof("const Vec3")    -- same struct and metatable; stores through it are errors
@@ -532,6 +536,8 @@ local function make_iter(batch)                            -- the batch is an up
     if row >= batch.len then return nil end                 -- (moving to the next batch omitted)
     local t = batch.rows == nil and row or batch.rows[row]  -- table row: archetype batches index through `rows`
     -- per term:
+    if term.column == nil then return batch.entities[row], nil end   -- absent Option<&T>: NULL + t * SIZE is a
+                                                            -- non-zero address that would pass `current` (verified)
     local r = REF_CT(term.template)                         -- copy: sunk
     local v = cast(VIEW, r)
     v.cache.address      = cast(UPTR, term.column + t * SIZE)   -- column is uint8_t*: byte arithmetic
@@ -747,7 +753,7 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Ten review rounds; every hole below was reproduced in LuaJIT unless marked.
+Eleven review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -795,6 +801,10 @@ Ten review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 42 | a `newproxy` finaliser runs script code at an allocation inside a metamethod, between `current` and the store: a despawn there frees the target | strip `newproxy` | SF3 |
 | 43 | `getfenv(Vec3.length)` returned the native environment with the raw ctypes; `setfenv` swapped a validating constructor's `Vec3` or `sqrt` (supersedes the `NATIVE_ENV` copies of 34) | bodies use chunk locals, empty env | E |
 | 44 | an erased call converting a table argument after claiming would run its metamethods, i.e. script code, under the claim (reasoned) | convert first | SF3 |
+| 45 | an absent `Option<&T>` term (NULL column) still built a reference: `NULL + t * SIZE` is non-zero, passes `current`, and loads from a low address | `nil` for absent terms | C |
+| 46 | `FromScript` skipped the world lookup for a current cache, and with it the claim: `f(&mut t.translation, &t.translation)` aliases (reasoned) | skip the lookup, never the claim | A.7 |
+| 47 | an array copy's `[i]` implemented as `cast(ptr, a)[i]` reads `a[1e5]` | name table | B.1 |
+| 48 | `FIELDS[type_index][k]` indexed nil for non-native types instead of going erased (a bug, not UB) | an empty table per type | A.5 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
