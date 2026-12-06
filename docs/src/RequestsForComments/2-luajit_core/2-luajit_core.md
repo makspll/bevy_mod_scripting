@@ -541,15 +541,17 @@ local function make_iter(batch)                            -- the batch is an up
     if row >= batch.len then return nil end                 -- (moving to the next batch omitted)
     local t = batch.rows == nil and row or batch.rows[row]  -- table row: archetype batches index through `rows`
     -- per term:
-    if term.column == nil then return batch.entities[row], nil end   -- absent Option<&T>: NULL + t * SIZE is a
+    if term.column == nil then return ENTITY_CT(batch.entities[row]), nil end   -- absent Option<&T>: NULL + t * SIZE is a
                                                             -- non-zero address that would pass `current` (verified)
     local r = REF_CT(term.template)                         -- copy: sunk
     local v = cast(VIEW, r)
     v.cache.address      = cast(UPTR, term.column + t * SIZE)   -- column is uint8_t*: byte arithmetic
     v.cache.changed_tick = cast(UPTR, term.changed + t)         -- changed is Tick*: element arithmetic, no * size
     v.cache.structural   = structural                       -- the batch's epoch, never STRUCTURAL[0]
-    patch_entity(v, batch.entities[row])                    -- one store at a startup-checked offset in `identity`
-    return batch.entities[row], r --[[, ...]]
+    local e = ENTITY_CT(batch.entities[row])                -- a copy: indexing a pointer gives `Entity &` into the
+                                                            -- buffer, which a script could keep past its free (verified)
+    patch_entity(v, e)                                      -- one store at a startup-checked offset in `identity`
+    return e, r --[[, ...]]
   end
 end
 ```
@@ -762,7 +764,7 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Thirteen review rounds; every hole below was reproduced in LuaJIT unless marked.
+Fourteen review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -816,6 +818,7 @@ Thirteen review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 48 | `FIELDS[type_index][k]` indexed nil for non-native types instead of going erased (a bug, not UB) | an empty table per type | A.5 |
 | 49 | Lua run outside a BMS entry (a user's `mlua` call from a system holding `&mut T`) kept the last callback's context: its caches passed `current` and stored into the borrowed component (reasoned) | fresh context on the outermost exit; thunks error without an entry | §0, D |
 | 50 | bodies were loaded through the global `load` when a type is imported, possibly after scripts ran: a script's `load` received the raw ctypes passed to the chunk | the prelude's `raw_load` | E, 03 |
+| 51 | the iterator returned `batch.entities[row]`: indexing a pointer gives an `Entity &` into the batch buffer; kept in a global, it read freed memory next frame | return a copy, `ENTITY_CT(...)` (sunk) | C |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
