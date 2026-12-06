@@ -17,8 +17,7 @@ pub struct AllocationId { index: u32, generation: u32 }
 ```rust
 struct Slot {
     generation: u32,                         // bumped on free: invalidates every copy of the old id
-    strong: AtomicU32,                       // atomic: retains from parallel script systems (decrements: the sweep)
-    born: u64,                               // sweep tick at allocation
+    strong: AtomicU32,                       // atomic: retains from parallel script systems (decrements: the queue drain)
     claims: SharedClaims,                    // access claims, as today
     value: Option<Box<dyn PartialReflect>>,  // an owned value, or a ParsedPath for a dynamic path (R2)
 }
@@ -26,15 +25,14 @@ struct Slot {
 pub struct ReflectAllocator {
     slots: Vec<Slot>,
     free: Vec<u32>,
-    sweep_mark: u64,
 }
 ```
 
 ## Methods
 ```rust
 impl ReflectAllocator {
-    /// strong == 0 ("floating"): freed by the next sweep unless something retains it.
-    pub fn allocate(&mut self, value: Box<dyn PartialReflect>) -> AllocationId;
+    /// strong == 0 ("floating"): recorded in the current EntryFrame, which frees it on drop unless something retained it.
+    pub fn allocate(&mut self, frame: &mut EntryFrame, value: Box<dyn PartialReflect>) -> AllocationId;
 
     pub fn retain(&self, id: AllocationId);    // strong += 1, under the read lock; never from a finaliser
     /// Pushes `id` onto a lock-free queue and touches nothing else: called from `ffi.gc` finalisers, which run inside
@@ -44,9 +42,12 @@ impl ReflectAllocator {
     /// A stale generation is InteropError::GarbageCollectedAllocation.
     pub fn get_ptr(&self, id: AllocationId) -> Result<*mut dyn PartialReflect, InteropError>;
 
-    /// When the outermost callback ends (R4; never in a nested one): applies queued releases, then frees slots with
-    /// strong == 0 && born < sweep_mark.
-    pub fn sweep(&mut self);
+    /// Applies queued releases; frees retained slots whose count reached 0. Called with `&mut self` outside Lua,
+    /// e.g. when an EntryFrame drops. Never frees a floating slot: those belong to their frame (R4).
+    pub fn drain_releases(&mut self);
+
+    /// EntryFrame::drop: frees each id still at strong == 0; skips ids whose generation moved (already freed).
+    pub fn free_if_unretained(&mut self, ids: &[AllocationId]);
 
     fn free(&mut self, id: AllocationId) {
         let slot = &mut self.slots[id.index as usize];
@@ -87,7 +88,7 @@ fn push(value: StrongRef) -> Cdata { let r = ManuallyDrop::new(value).0; new_cda
 ```lua
 local v = Thing.new()       -- allocate: count 0 → push_counted → 1
 local w = v.inner           -- derived, same slot → 2
-v = nil; collectgarbage()   -- release queued; at the sweep → 1
-w = nil; collectgarbage()   -- release queued; at the sweep → 0: freed, generation + 1; any id copy left in Rust now errors
+v = nil; collectgarbage()   -- release queued; at the next drain → 1
+w = nil; collectgarbage()   -- release queued; at the next drain → 0: freed, generation + 1; any id copy left in Rust now errors
 ```
 Owned values are written in place (`try_apply`), never re-boxed: Lua caches hold the `Box`'s address.

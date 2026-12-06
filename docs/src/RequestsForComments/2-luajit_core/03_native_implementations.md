@@ -8,8 +8,8 @@ metatable picks the cheapest implementation that exists: native → C thunk → 
 // before: one implementation, called through the Lua C API
 registry.register("add", |a: Val<Vec3>, b: Val<Vec3>| Val::new(*a + *b));
 
-// after: erased + C thunk generated from the signature, native body shipped next to the binding
-#[script_bindings(native(luajit = "natives/vec3.lua"))]   // exact macro shape settled during implementation
+// after: erased, plus an opt-in C thunk (world-free functions only, D5), plus a native body shipped next to the binding
+#[script_bindings(thunk, native(luajit = "natives/vec3.lua"))]   // exact macro shape settled during implementation
 impl Vec3 { fn add(a: Vec3, b: Vec3) -> Vec3 { a + b } }
 ```
 ```lua
@@ -30,7 +30,7 @@ local d = (a + b):length()
 ```rust
 pub struct FunctionEntry {
     pub erased: DynamicScriptFunction,            // always present
-    pub thunked: Option<CThunk>,                  // D: when every argument is native
+    pub thunked: Option<CThunk>,                  // D: opt-in; every argument native, no world access
     pub native: HashMap<LanguageId, NativeImpl>,  // E
 }
 

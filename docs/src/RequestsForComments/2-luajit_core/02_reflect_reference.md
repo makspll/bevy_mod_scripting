@@ -14,7 +14,7 @@ pub struct ReflectReference { base: ReflectBaseType, reflect_path: ParsedPath }
 pub struct ReflectReference {
     pub cache: AddressCache,   // read by Lua; ignored by Eq and Hash
     pub type_index: u32,       // read by Lua
-    pub flags: u32,            // read by Lua: READ_ONLY
+    pub flags: u32,            // read by Lua: TYPED_READ, TYPED_WRITE (granted by the resolve, F1)
     pub base: ReflectBase,     // opaque to Lua
     pub path: PathRef,         // opaque to Lua
 }
@@ -25,7 +25,7 @@ pub struct ReflectReference {
 #[repr(C)] #[derive(Clone, Copy)]
 pub struct AddressCache {
     address: usize,        // 0 = empty; end of the stable prefix of `path`
-    changed_tick: usize,   // &mut Tick written on stores; owned values: a per-state dummy tick, never 0
+    changed_tick: usize,   // &mut Tick written on typed stores; only references with TYPED_WRITE have one
     structural: u64,       // epochs when resolved
     context: u64,
 }                          // enum guards are part of the interned path, not the cache
@@ -88,8 +88,10 @@ arithmetic (`(r.__bms + 1e5)[0]`). See [A.2](2-luajit_core.md#a2-the-new-reflect
 ```lua
 local t = world.get_component(e, Transform)
 local x = t.translation.x   -- current(t.cache): 3 loads + 3 compares (hoisted in call-free loops); then 1 load
-t.scale.y = 2               -- same check, READ_ONLY check, 1 store + 1 tick store
+t.scale.y = 2               -- same check, TYPED_WRITE check, 1 store + 1 tick store
 local n = player.name       -- String is not native: erased_get, a C to Rust call
 ```
 `__index` and `__newindex` are in the main RFC (A.5, A.6). Rust reads a reference back without decoding, once the
-ctype id in LuaJIT's cdata header matches (SF1, A.2): `*(lua_topointer(l, idx) as *const ReflectReference)`.
+ctype id in LuaJIT's cdata header matches the state's table (SF1, A.2): it copies it out,
+`*(lua_topointer(l, idx) as *const ReflectReference)`, and writes a refreshed cache back once at the end; it never
+holds `&mut` into the cdata.
