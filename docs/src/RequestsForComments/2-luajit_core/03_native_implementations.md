@@ -56,7 +56,7 @@ impl FunctionRegistry {
 -- once per type, when its metatable is built
 local function pick(entry)
   if entry.native  then return load(entry.native)() end             -- inlined by the JIT
-  if entry.thunked then return c_thunk_wrapper(entry.thunked) end   -- one C call (D.2)
+  if entry.thunked then return c_thunk_wrapper(entry.thunked) end   -- one C call (D.2); args guarded (D4)
   return erased_call(entry.name)                                     -- one C to Rust call
 end
 mt.__add       = pick(ENTRIES.Vec3.add)

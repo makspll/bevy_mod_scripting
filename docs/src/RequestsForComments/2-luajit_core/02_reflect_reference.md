@@ -28,8 +28,7 @@ pub struct AddressCache {
     changed_tick: usize,   // &mut Tick written on stores; 0 for owned values
     structural: u64,       // epochs when resolved
     context: u64,
-    variant: u32,          // expected enum tag at `address`, NO_GUARD otherwise
-}
+}                          // enum guards are part of the interned path, not the cache
 
 #[repr(C, u8)] #[derive(Clone, Copy)]
 pub enum ReflectBase {
@@ -47,7 +46,7 @@ pub enum PathRef {
 
 #[derive(Clone, Copy)] pub struct PathId(u32);
 pub struct PathTable { paths: Vec<Interned>, lookup: HashMap<(PathId, Access), PathId> }   // static paths only
-struct Interned { parsed: ParsedPath, stable_prefix: u16, stable_offset: usize, guard: Option<Guard> }
+struct Interned { parsed: ParsedPath, stable_prefix: u16, stable_offset: usize, guards: Vec<Guard> }   // Guard: B.1
 ```
 `stable_prefix` and `stable_offset` are computed once per static path: how many steps the cache covers and the byte
 offset they add.
@@ -63,7 +62,7 @@ impl ReflectReference {
         if self.cache.is_current(world) { Ok(self.cache.address as _) } else { self.resolve(world) }
     }
 
-    /// Child reference: stable step → cache = parent + offset; guarded step → variant set;
+    /// Child reference: stable or guarded step → cache = parent + offset, guards appended to the interned path;
     /// dynamic step → PathRef::Dynamic with the parent's prefix.
     pub fn push_path(self, access: Access, paths: &mut PathTable, allocator: &ReflectAllocator) -> ReflectReference;
 
@@ -77,13 +76,14 @@ impl ReflectReference {
 ```lua
 ffi.cdef[[
 typedef struct { uintptr_t address, changed_tick; uint64_t structural, context; uint32_t variant; } AddressCache;
-typedef struct { const uint64_t __bms[W]; } ReflectReference;          // public: opaque, nothing writable
+typedef struct { const uint64_t __b0, __b1, /* ... */ __bW; } ReflectReference;   // public: const scalars only
 typedef struct { AddressCache cache; uint32_t type_index, flags; uint8_t identity[N]; } ReflectReferenceView;
 ]]  -- W, N and every offset checked against Rust at startup
 local VIEW   = ffi.typeof("ReflectReferenceView*")   -- runtime upvalue; ffi.cast(VIEW, r) costs nothing
 local REF_CT = ffi.metatype("ReflectReference", { __index = index, __newindex = newindex })
 ```
-Public named fields would shadow the metamethods: a script could write `r.cache.address` directly. See
+Public named fields would bypass the metamethods (`r.cache.address = 0xdead`), and a public array allows pointer
+arithmetic (`(r.__bms + 1e5)[0]`). See [A.2](2-luajit_core.md#a2-the-new-reflectreference) and
 [Soundness](2-luajit_core.md#soundness).
 ```lua
 local t = world.get_component(e, Transform)
@@ -92,4 +92,4 @@ t.scale.y = 2               -- same check, READ_ONLY check, 1 store + 1 tick sto
 local n = player.name       -- String is not native: erased_get, a C to Rust call
 ```
 `__index` and `__newindex` are in the main RFC (A.5, A.6). Rust reads a reference back without decoding, once the
-cdata's ctype is checked (SF1): `*(lua_topointer(l, idx) as *const ReflectReference)`.
+ctype id in LuaJIT's cdata header matches (SF1, A.2): `*(lua_topointer(l, idx) as *const ReflectReference)`.
