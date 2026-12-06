@@ -77,15 +77,19 @@ impl ReflectReference {
 ```lua
 ffi.cdef[[
 typedef struct { uintptr_t address, changed_tick; uint64_t structural, context; uint32_t variant; } AddressCache;
-typedef struct { AddressCache cache; uint32_t type_index, flags; uint8_t identity[N]; } ReflectReference;
-]]  -- N and every offset checked against Rust at startup
+typedef struct { const uint64_t __bms[W]; } ReflectReference;          // public: opaque, nothing writable
+typedef struct { AddressCache cache; uint32_t type_index, flags; uint8_t identity[N]; } ReflectReferenceView;
+]]  -- W, N and every offset checked against Rust at startup
+local VIEW   = ffi.typeof("ReflectReferenceView*")   -- runtime upvalue; ffi.cast(VIEW, r) costs nothing
 local REF_CT = ffi.metatype("ReflectReference", { __index = index, __newindex = newindex })
 ```
+Public named fields would shadow the metamethods: a script could write `r.cache.address` directly. See
+[Soundness](2-luajit_core.md#soundness).
 ```lua
 local t = world.get_component(e, Transform)
 local x = t.translation.x   -- current(t.cache): 3 loads + 3 compares (hoisted in call-free loops); then 1 load
 t.scale.y = 2               -- same check, READ_ONLY check, 1 store + 1 tick store
 local n = player.name       -- String is not native: erased_get, a C to Rust call
 ```
-`__index` and `__newindex` are in the main RFC (A.5, A.6). Rust reads a reference back without decoding:
-`*(lua_topointer(l, idx) as *const ReflectReference)`.
+`__index` and `__newindex` are in the main RFC (A.5, A.6). Rust reads a reference back without decoding, once the
+cdata's ctype is checked (SF1): `*(lua_topointer(l, idx) as *const ReflectReference)`.

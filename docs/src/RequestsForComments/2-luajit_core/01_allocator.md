@@ -37,12 +37,14 @@ impl ReflectAllocator {
     pub fn allocate(&mut self, value: Box<dyn PartialReflect>) -> AllocationId;
 
     pub fn retain(&self, id: AllocationId);    // strong += 1
-    pub fn release(&self, id: AllocationId);   // strong -= 1; at 0 → free(id)
+    /// strong -= 1; at 0 → pushed to a lock-free queue the sweep frees. Called from `ffi.gc` finalisers, which
+    /// run inside any Lua allocation, possibly while Rust holds `&mut self`: so never frees directly.
+    pub fn release(&self, id: AllocationId);
 
     /// A stale generation is InteropError::GarbageCollectedAllocation.
     pub fn get_ptr(&self, id: AllocationId) -> Result<*mut dyn PartialReflect, InteropError>;
 
-    /// At the end of each callback (R4): frees slots with strong == 0 && born < sweep_mark.
+    /// At the end of each callback (R4): frees queued slots still at 0, and slots with strong == 0 && born < sweep_mark.
     pub fn sweep(&mut self);
 
     fn free(&mut self, id: AllocationId) {
@@ -85,5 +87,6 @@ fn push(value: StrongRef) -> Cdata { let r = ManuallyDrop::new(value).0; new_cda
 local v = Thing.new()       -- allocate: count 0 → push_counted → 1
 local w = v.inner           -- derived, same slot → 2
 v = nil; collectgarbage()   -- → 1
-w = nil; collectgarbage()   -- → 0: freed, generation + 1; any id copy left in Rust now errors
+w = nil; collectgarbage()   -- → 0: queued; the sweep frees it, generation + 1; any id copy left in Rust now errors
 ```
+Owned values are written in place (`try_apply`), never re-boxed: Lua caches hold the `Box`'s address.

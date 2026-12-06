@@ -46,6 +46,7 @@ impl FunctionBuilder {
 
 impl FunctionRegistry {
     /// Add or replace a body at runtime: how users override or extend the shipped ones.
+    /// Bodies are trusted (they see the raw ctypes): Rust API only, never exposed to scripts.
     pub fn set_native(&mut self, type_id: TypeId, name: &str, language: LanguageId, body: NativeImpl);
 }
 ```
