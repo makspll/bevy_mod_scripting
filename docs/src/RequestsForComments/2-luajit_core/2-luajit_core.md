@@ -76,6 +76,16 @@ end
   loop fail with a spurious SF2 error. A per-world counter is never bumped while that world's scripts run.
 - `context` covers everything else Rust might do between two script entries: a reference resolved in one callback is
   re-resolved, and re-claimed, in the next.
+- Re-entry saves and restores: a callback run inside a C to Rust call (`world.trigger` running a script observer)
+  takes a fresh context, and the outer one is put back when it returns. Without the restore, the outer callback's
+  references would all go stale and its query iterators would fail the `context` check (C). Restoring is as sound as
+  any other C to Rust call: Rust holds no borrow once it returns, and structural changes moved `structural`.
+  ```rust
+  let outer = state.context;
+  state.context = NEXT_CONTEXT.fetch_add(1, Relaxed);
+  let result = call_script(..);
+  state.context = outer;
+  ```
 - Context values come from one global counter, never a per-state one. With per-state counters, a `StrongRef` cached in
   state A's callback 5 and pushed into state B during B's callback 5 would pass `current` and skip B's access checks.
 - A loop that makes a C call reloads the epochs every iteration: LuaJIT assumes the call may have written them.
@@ -236,7 +246,7 @@ Three kinds of holder take a count:
 |---|---|---|
 | a Lua cdata with an `Owned` base or a `Dynamic` path | when pushed: a C call | its `ffi.gc` finaliser |
 | `ScriptValue::Reference(StrongRef)` | `Clone` | `Drop` |
-| nobody yet (just allocated) | — | the sweep, at the end of each callback (R4) |
+| nobody yet (just allocated) | — | the sweep, at the end of each outermost callback (R4) |
 
 ```lua
 local v = Thing.new()       -- Rust allocates (count 0) → pushed, retained → 1
@@ -255,6 +265,9 @@ pub struct StrongRef(ReflectReference);   // Clone retains, Drop releases: the O
 - Assets are weak: an unloaded asset is an access error. A `StrongRef` to an asset retains a strong `UntypedHandle` in a
   counted handle table, so a stored reference keeps its asset loaded (R3).
 - `born` keeps the sweep from freeing a value allocated during the current call before it reaches a holder.
+- The sweep runs only when the outermost callback ends. A nested callback's sweep would free the outer call's floating
+  slots: an erased function that allocates, triggers a script observer, then writes through its `get_ptr` pointer would
+  write freed memory.
 - A release only pushes the id onto a lock-free queue; the sweep applies the decrements and frees slots at 0. A release
   never touches `slots`: the GC runs finalisers inside any Lua allocation, including while Rust holds
   `&mut ReflectAllocator` mid C to Rust call, and a `StrongRef` can drop on another thread while `slots` reallocates.
@@ -527,8 +540,8 @@ A structural change in the loop body (`world.spawn`, `world.despawn`, and with o
 next row rather than read them, which is cheaper than snapshotting entities to continue, and mirrors Bevy: a `Query`
 can't spawn either. Stamping the batch's epoch makes references from earlier rows stale, so they re-resolve.
 - Each iterator owns its batch buffer, so a query nested in another query's body doesn't overwrite the outer batch.
-  Buffers are freed at the end of the callback; an iterator stored in a global or a coroutine and resumed later hits
-  the `context` check instead of reading them.
+  Buffers are freed when the callback that made them ends (a nested callback frees only its own); an iterator stored in
+  a global or a coroutine and resumed later hits the `context` check instead of reading them.
 - One C call per table (dense) or per archetype (any sparse term or filter; `rows` indexes the table).
 - `Changed`/`Added` compare `changed[row]` with the system's last run in Lua, with `u32` wrapping.
 - Scripts only get the iterator: handing them columns would allow unguarded out-of-bounds access (C1).
@@ -653,6 +666,9 @@ return { add = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end }
 - Built early (E1): it's small and removes the call from the hottest maths.
 - Bodies are trusted code: they run in `NATIVE_ENV`, which holds the raw ctypes. `set_native` is a Rust API only,
   never a reflected function scripts can call.
+- `NATIVE_ENV` holds its own copies of `math` and `bit`, made in the prelude. Bodies look these up at call time, and a
+  script that patches the shared `math.sqrt` would otherwise make a validating `Dir3` constructor accept any
+  vector (a broken library invariant, not UB).
 
 ---
 
@@ -706,7 +722,7 @@ load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) 
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Six review rounds; every hole below was reproduced in LuaJIT unless marked.
+Seven review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -740,6 +756,10 @@ Six review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 28 | a query iterator trusted its control variable: `iter(nil, -1e6)` read out of bounds | position in an upvalue, bounds-checked | C |
 | 29 | a global `STRUCTURAL` is bumped by the render world in parallel: spurious SF2 errors in every query loop (reasoned) | one counter per `World` | §0 |
 | 30 | `value_of` checked the source's type but not its enum guards (reasoned) | guards checked too | A.6 |
+| 31 | a re-entrant callback overwrote the outer `context`: every outer reference went stale and outer query loops failed (reasoned) | save and restore around each entry | §0 |
+| 32 | a nested callback's sweep freed the outer call's floating slots while Rust still held their pointers (reasoned) | sweep only at the outermost callback | A.4 |
+| 33 | a nested callback's end freed the outer callback's batch buffers (reasoned) | freed per callback | C |
+| 34 | native bodies read the shared `math` table, which scripts can patch: validation bypassed (a bug, not UB) (reasoned) | `NATIVE_ENV` copies | E |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
@@ -880,7 +900,7 @@ C thunks alone barely help: their arguments were still userdata, converted on ev
 | R1 | native values are by-value cdata, one representation; erased returns use output slots | A.4 |
 | R2 | static paths interned; dynamic paths in counted slots | A.3 |
 | R3 | weak asset ids; a `StrongRef` keeps a strong handle | A.4 |
-| R4 | floating slots swept at the end of each callback | A.4 |
+| R4 | floating slots swept at the end of each outermost callback | A.4 |
 | R5 | one generic `ReflectReference` ctype, dispatching on `type_index` | A.2 |
 | R6 | caches filled lazily | A.5 |
 | R7 | derived references from owned values take a count | A.4 |

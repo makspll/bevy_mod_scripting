@@ -44,7 +44,8 @@ impl ReflectAllocator {
     /// A stale generation is InteropError::GarbageCollectedAllocation.
     pub fn get_ptr(&self, id: AllocationId) -> Result<*mut dyn PartialReflect, InteropError>;
 
-    /// At the end of each callback (R4): applies queued releases, then frees slots with strong == 0 && born < sweep_mark.
+    /// When the outermost callback ends (R4; never in a nested one): applies queued releases, then frees slots with
+    /// strong == 0 && born < sweep_mark.
     pub fn sweep(&mut self);
 
     fn free(&mut self, id: AllocationId) {
