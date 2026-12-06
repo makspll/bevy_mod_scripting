@@ -299,8 +299,10 @@ end
 ### A.5 Reads
 Each field picks its tier on the same reference:
 ```lua
+-- runtime code uses only locals captured in the prelude (Soundness): cast, istype, band, error
 mt.__index = function(r, k)
-  local v = ffi.cast(VIEW, r)
+  if not istype(REF_CT, r) then error("not a reference") end   -- folds away in traces
+  local v = cast(VIEW, r)
   local field = FIELDS[v.type_index][k]     -- { offset, ptr_ct, reference, guards }; folds when k is a constant;
                                             -- built from flat_fields: each path prefix ("x_axis") is a `reference` entry
   if field ~= nil and current(v.cache) then
@@ -309,7 +311,7 @@ mt.__index = function(r, k)
       return child(r, field)                -- cost: none once sunk; through push_counted if the parent is counted (R7);
                                             -- copies base, flags (READ_ONLY, ERASED_WRITES) and the parent's guards
     end
-    return ffi.cast(field.ptr_ct, v.cache.address + field.offset)[0]   -- cost: 1 load
+    return cast(field.ptr_ct, v.cache.address + field.offset)[0]   -- cost: 1 load
   end
   return erased_get(r, k)                   -- C to Rust call; refreshes the cache in place
 end
@@ -337,23 +339,25 @@ other.translation = t.translation  -- assignment copies the bytes
 ```
 ```lua
 mt.__newindex = function(r, k, x)
-  local v = ffi.cast(VIEW, r)
+  if not istype(REF_CT, r) then error("not a reference") end
+  local v = cast(VIEW, r)
   local field = FIELDS[v.type_index][k]
-  if field == nil or bit.band(v.flags, READ_ONLY + ERASED_WRITES) ~= 0 or not current(v.cache) then
+  if field ~= nil and istype(REF_CT, x) then                        -- other.translation = t.translation: the source's
+    x = value_of(x, field)                                          -- type_index and guards must match; loads its value,
+  end                                                               -- or reads it erased (a C to Rust call) if stale.
+                                                                    -- First, so no Rust runs between `current` and the store
+  if field == nil or band(v.flags, READ_ONLY + ERASED_WRITES) ~= 0 or not current(v.cache) then
     return erased_set(r, k, x)                                      -- C to Rust call: claims, checks, refreshes
   end
   check_guards(v, field)
-  if ffi.istype(REF_CT, x) then x = value_of(x, field) end         -- other.translation = t.translation: the source's
-                                                                    -- type_index must equal the field's and its guards
-                                                                    -- match; then its value is loaded (erased if stale)
   local at = v.cache.address + field.offset
   if field.const_struct then                                        -- e.g. a Dir3 field: LuaJIT rejects the store
-    if not ffi.istype(field.ct, x) then return type_error(k, x) end -- only validated constructors make this ctype
-    ffi.cast(field.mut_ptr_ct, at)[0] = ffi.cast(field.mut_ptr_ct, x)[0]   -- copy through a mutable view
+    if not istype(field.ct, x) then return type_error(k, x) end     -- only validated constructors make this ctype
+    cast(field.mut_ptr_ct, at)[0] = cast(field.mut_ptr_ct, x)[0]   -- copy through a mutable view
   else
-    ffi.cast(field.ptr_ct, at)[0] = x                               -- cost: 1 store; LuaJIT checks the type
+    cast(field.ptr_ct, at)[0] = x                                   -- cost: 1 store; LuaJIT checks the type
   end
-  ffi.cast(TICK_PTR, v.cache.changed_tick)[0] = THIS_RUN[0]         -- cost: 1 store; keeps Changed<T> working
+  cast(TICK_PTR, v.cache.changed_tick)[0] = THIS_RUN[0]             -- cost: 1 store; keeps Changed<T> working
 end
 ```
 Why a typed store is sound:
@@ -516,22 +520,23 @@ for e, t, v in query(Transform, Velocity) do ... end
 ```lua
 local function make_iter(batch)                            -- the batch is an upvalue scripts can't reach (I3)
   local row = -1                                            -- position in an upvalue: arguments are ignored, since
+  local structural, context = batch.structural, batch.context   -- copied while the buffer is known to be alive
   return function()                                         -- a script can call the iterator directly
-    row = row + 1
-    if row >= batch.len then return nil end                 -- (moving to the next batch omitted)
-    if STRUCTURAL[0] ~= batch.structural then               -- SF2; 1 load + 1 compare, hoisted if the body makes no C call
+    if CONTEXT[0] ~= context then                           -- first: after its callback the buffer may be freed, so
+      error("query iterator used outside the callback that created it")   -- nothing in it may be read
+    end
+    if STRUCTURAL[0] ~= structural then                     -- SF2; 1 load + 1 compare, hoisted if the body makes no C call
       error("structural change during query iteration: use commands")
     end
-    if CONTEXT[0] ~= batch.context then                     -- the batch's buffers live only for its callback
-      error("query iterator used outside the callback that created it")
-    end
+    row = row + 1
+    if row >= batch.len then return nil end                 -- (moving to the next batch omitted)
     local t = batch.rows == nil and row or batch.rows[row]  -- table row: archetype batches index through `rows`
     -- per term:
     local r = REF_CT(term.template)                         -- copy: sunk
     local v = cast(VIEW, r)
     v.cache.address      = cast(UPTR, term.column + t * SIZE)   -- column is uint8_t*: byte arithmetic
     v.cache.changed_tick = cast(UPTR, term.changed + t)         -- changed is Tick*: element arithmetic, no * size
-    v.cache.structural   = batch.structural                 -- the batch's epoch, never STRUCTURAL[0]
+    v.cache.structural   = structural                       -- the batch's epoch, never STRUCTURAL[0]
     patch_entity(v, batch.entities[row])                    -- one store at a startup-checked offset in `identity`
     return batch.entities[row], r --[[, ...]]
   end
@@ -694,7 +699,7 @@ globals: before any script runs, the runtime captures what it needs into locals 
 | `ffi` | `_G`, `package.loaded`, **`package.preload`** | `ffi.cast`/`ffi.new` reach any address and ctype; with only `loaded` cleared, `require("ffi")` rebuilds it from `preload` (verified) |
 | `debug` | `_G`, `package.loaded` | `debug.getupvalue` reads the raw ctypes, `VIEW` and batches out of any wrapper |
 | `jit`, with `jit.util` | `_G`, `package.loaded`, `package.preload` | `jit.util.tracek` returns a trace's constants: a native `Dir3` constructor's trace hands out the raw ctype; `jit.attach` passes the functions being compiled, including the runtime's metamethods (both verified) |
-| binary chunks | `load`, `loadstring`, `dofile`, `loadfile` wrapped: text mode only | LuaJIT doesn't verify bytecode: crafted bytecode reads and writes memory |
+| binary chunks | `load`, `loadstring`, `dofile`, `loadfile` wrapped: text mode only; the Lua file searcher in `package.loaders` replaced by a text-mode one | LuaJIT doesn't verify bytecode: crafted bytecode reads and writes memory. With only `load` wrapped, a script writes `string.dump` output to a file with `io` and `require`s it: the bytecode runs (verified) |
 
 ```lua
 -- runtime prelude, before any script
@@ -705,6 +710,7 @@ package.loaded.jit = nil
 for _, m in ipairs({ "jit.util", "jit.profile", "jit.opt" }) do package.loaded[m], package.preload[m] = nil, nil end
 local raw_load = load
 load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) end   -- likewise loadstring, dofile, loadfile
+package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_load(source, "@" .. path, "t")
 ```
 - Since globals hold nothing privileged, `getfenv(any_runtime_function)` and chunks `load`ed with the global environment
   find nothing either (both verified to see the runtime's globals).
@@ -731,7 +737,7 @@ load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) 
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Eight review rounds; every hole below was reproduced in LuaJIT unless marked.
+Nine review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -773,6 +779,9 @@ Eight review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 36 | the iterator used the archetype row as the table row in sparse batches: another entity's component (reasoned) | `rows[row]` | C |
 | 37 | the iterator stored pointers into `uintptr_t` fields, which LuaJIT rejects | `cast(UPTR, ...)` | C |
 | 38 | thunks had no stated source for the world and context; on re-entry they would stamp the outer context (reasoned) | a thread-local, saved and restored | D |
+| 39 | `require` loads bytecode files: with `io`, a script writes `string.dump` output to disk and requires it | text-mode Lua searcher | SF3 |
+| 40 | the iterator read `batch.len`, `batch.structural` and `batch.context` from a buffer that may already be freed, to check whether it was freed (reasoned) | epochs copied into upvalues; checked before any read | C |
+| 41 | `__newindex` called `value_of`, possibly a C to Rust call, between its `current` check and the store (reasoned) | right-hand side resolved first | A.6 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.

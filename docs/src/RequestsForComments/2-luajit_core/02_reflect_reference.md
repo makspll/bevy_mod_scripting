@@ -75,7 +75,7 @@ impl ReflectReference {
 ## Lua side
 ```lua
 ffi.cdef[[
-typedef struct { uintptr_t address, changed_tick; uint64_t structural, context; uint32_t variant; } AddressCache;
+typedef struct { uintptr_t address, changed_tick; uint64_t structural, context; } AddressCache;
 typedef struct { const uint64_t __b0, __b1, /* ... */ __bW; } ReflectReference;   // public: const scalars only
 typedef struct { AddressCache cache; uint32_t type_index, flags; uint8_t identity[N]; } ReflectReferenceView;
 ]]  -- W, N and every offset checked against Rust at startup
