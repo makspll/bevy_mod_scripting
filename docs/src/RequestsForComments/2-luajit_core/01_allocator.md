@@ -62,23 +62,28 @@ impl ReflectAllocator {
 pub enum ScriptValue { .., Reference(StrongRef), .. }
 
 pub struct StrongRef(ReflectReference);
-impl Clone for StrongRef { fn clone(&self) -> Self { retain_if_owned(&self.0); Self(self.0) } }
-impl Drop  for StrongRef { fn drop(&mut self)      { release_if_owned(&self.0) } }
+// retains/releases whatever the reference holds: an Owned base, a Dynamic path slot, an asset's strong handle (R3)
+impl Clone for StrongRef { fn clone(&self) -> Self { retain_all(&self.0); Self(self.0) } }
+impl Drop  for StrongRef { fn drop(&mut self)      { release_all(&self.0) } }
 impl StrongRef { pub fn get(&self) -> ReflectReference { self.0 } }   // Copy, valid for this call
 ```
 ```lua
--- every Owned reference pushed into Lua, including derived ones (v.inner)
-local function push_owned(bytes)
+-- every reference with an Owned base or a Dynamic path pushed into Lua, including derived ones (v.inner)
+local function push_counted(bytes)
   local ref = ffi.new(REF_CT, bytes)           -- the only constructor of this ctype; never exposed to scripts
-  C.bms_retain(ref.base.owned)
-  return ffi.gc(ref, C.bms_release)            -- C function as finaliser
+  C.bms_retain_ref(ref)                        -- base slot and/or path slot
+  return ffi.gc(ref, C.bms_release_ref)        -- C function as finaliser
 end
 ```
-Component, resource and asset references have no count and no finaliser: the world owns them.
+Component, resource and asset references with static paths have no count and no finaliser: the world owns them.
+Derived references always count (R7), so none fails because the GC collected its root. Only owned values of non-native
+types and dynamic paths pay, both on the erased path already; native values are by-value cdata, never slots.
+
+Dynamic paths (`list[i]`, `map["k"]`) use the same slots: a `ParsedPath` stored as the slot's value (R2).
 
 ## Lifecycle
 ```lua
-local v = Thing.new()   -- allocate (0, floating) → push_owned retains → 1
+local v = Thing.new()   -- allocate (0, floating) → push_counted retains → 1
 local w = v.inner       -- derived cdata, same id → 2
 v = nil; collectgarbage()  -- → 1, w keeps it alive
 w = nil; collectgarbage()  -- → 0 → free, generation += 1
@@ -88,7 +93,8 @@ w = nil; collectgarbage()  -- → 0 → free, generation += 1
 fn push(value: StrongRef) -> Cdata { let r = ManuallyDrop::new(value).0; new_cdata_with_gc(r) }
 ```
 
-## Open
-- **R4**: when `sweep` runs (after each callback, or each frame).
-- **R7**: whether derived references from owned values (`owned.x.y`) take a count (safe, costs a retain and a finaliser
-  per object) or borrow from the root (cheap, unchecked).
+## Decisions
+- **R2**: dynamic paths live in counted slots.
+- **R3**: asset references are weak; a `StrongRef` retains a strong handle in a counted handle table.
+- **R4**: `sweep` runs at the end of each callback.
+- **R7**: derived references from owned values take a count each.

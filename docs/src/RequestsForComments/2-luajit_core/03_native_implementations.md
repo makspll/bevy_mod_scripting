@@ -2,16 +2,21 @@
 
 Part of [the core design](2-luajit_core.md), concept E.
 
-**Choice:** a registered function may carry a body written in the script language. The binding picks the cheapest
-implementation that exists (native → C thunk → erased), and a drift check keeps every native body equal to its Rust one.
+**Choice:** a registered function may carry a hand-written body in the script language. The binding picks the cheapest
+implementation that exists (native → C thunk → erased). Native bodies come early (E1): on their own they remove the
+call from hot maths.
 
 ## Today vs new
 ```rust
 // today: one implementation per registered function
 registry.register("add", |a: Val<Vec3>, b: Val<Vec3>| Val::new(*a + *b));   // stored as a DynamicScriptFunction
 // new: the same entry, plus optional faster implementations
-registry.register("add", |a: Vec3, b: Vec3| a + b)                    // erased + C thunk (D) generated
-        .native(LUAJIT, NativeImpl::Generated(componentwise("+")));   // E: opt-in
+#[script_bindings(native(luajit = "natives/vec3.lua"))]   // E: bodies shipped with the bindings
+impl Vec3 { fn add(a: Vec3, b: Vec3) -> Vec3 { a + b } }  // erased + C thunk (D) generated
+```
+```lua
+-- natives/vec3.lua, next to the bindings
+return { add = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end }
 ```
 
 ## Types
@@ -22,28 +27,19 @@ pub struct FunctionEntry {
     pub native: HashMap<LanguageId, NativeImpl>,  // E
 }
 
-pub enum NativeImpl {
-    Source(&'static str),                         // hand-written: "function(a, b) return Vec3(a.x+b.x, a.y+b.y, a.z+b.z) end"
-    Generated(fn(&TypeLayout) -> String),         // produced from the type's layout (B)
-}
-
-pub struct TypeLayout { pub c_name: &'static str, pub fields: Vec<FieldLayout> }   // from concept B
+pub struct NativeImpl { pub source: Cow<'static, str> }   // hand-written body
 ```
 
 ## Core methods
 ```rust
 impl FunctionBuilder {
-    /// Attach a native body for one language. Rejected if the signature isn't admitted by B.
+    /// Attach a native body for one language (used by the bindings macro). Rejected if any argument isn't native.
     pub fn native(self, language: LanguageId, body: NativeImpl) -> Self;
 }
 
-/// Generator for ops that are per-field arithmetic on any-bit fields.
-pub fn componentwise(op: &'static str) -> fn(&TypeLayout) -> String;
-// componentwise("+") on Vec3 → "function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end"
-
 impl FunctionRegistry {
-    /// Every native body for a language: used by the binding and by the drift check.
-    pub fn natives(&self, language: LanguageId) -> impl Iterator<Item = (TypeId, &str, &NativeImpl)>;
+    /// Add or replace a native body at runtime: how users override or extend the shipped ones (E2).
+    pub fn set_native(&mut self, type_id: TypeId, name: &str, language: LanguageId, body: NativeImpl);
 }
 ```
 
@@ -51,36 +47,28 @@ impl FunctionRegistry {
 ```lua
 -- run once per type when its metatype is built
 local function pick(entry)
-  if entry.native then return load(entry.native)() end          -- E: inlined by the JIT
-  if entry.thunked then return c_thunk_wrapper(entry.thunked) end   -- D: one C call
-  return erased_call(entry.name)                                 -- C to Rust call
+  if entry.native then return load(entry.native)() end            -- E: inlined by the JIT
+  if entry.thunked then return c_thunk_wrapper(entry.thunked) end -- D: one C call
+  return erased_call(entry.name)                                   -- C to Rust call
 end
 mt.__add       = pick(ENTRIES.Vec3.add)
 methods.length = pick(ENTRIES.Vec3.length)
 ```
 
-## Drift check
-```rust
-#[test]
-fn native_matches_rust() {
-    for (type_id, name, native) in registry.natives(LUAJIT) {
-        for args in arbitrary_inputs(type_id, 1000) {
-            assert_eq!(call_native(native, &args), call_thunked(type_id, name, &args));   // bitwise for floats
-        }
-    }
-}
-```
+## Testing
+No drift check and no generated bodies (E3, E4). Each native body gets a script test against a known result, in the
+existing suite. Basic float ops (`+ - * /`, `sqrt`) match f32 exactly; fused or transcendental ops may not, so tests
+should cover them.
 
 ## Cases
 | function | native body? | why |
 |---|---|---|
-| `Vec3 + Vec3`, `Vec3 * f32` | generated (`componentwise`) | per-field arithmetic is the whole meaning |
-| `Vec3::length`, `normalize` | hand-written, if E2 allows | `sqrt` matches f32; worth it in hot loops |
-| `Quat * Quat`, `Mat4 * Vec3` | C thunk | not per-field; hand-writing invites drift |
-| anything taking `String`, `Vec`, references | erased | not admitted by B |
+| `Vec3 + Vec3`, `Vec3 * f32`, `length`, `normalize` | yes, hand-written | tiny and hot: the call would dominate |
+| `Quat * Quat`, `Mat4 * Vec3` | C thunk (D.2) | more maths per call; the flattened thunk is close enough |
+| anything taking `String`, `Vec`, references to non-native types | erased | not native (B) |
 
-## Open
-- **E1**: part of the clean slate, or after A–D work.
-- **E2**: where bodies live (per-type bindings, a file per language, user-provided).
-- **E3**: drift check enforced at registration, or a CI convention.
-- **E4**: generated component-wise ops count as native implementations, or hand-written only.
+## Decisions
+- **E1**: built early.
+- **E2**: shipped bodies live in the bindings crates (macro plus `.lua` files); the registry can add or replace them.
+- **E3**: no drift checks; script tests cover native bodies.
+- **E4**: no generated bodies.

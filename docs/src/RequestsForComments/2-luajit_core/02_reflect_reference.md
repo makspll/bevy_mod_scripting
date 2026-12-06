@@ -16,7 +16,8 @@ pub struct ReflectReference {
     pub cache: AddressCache,   // first: the only part Lua reads. Ignored by Eq/Hash
     pub base: ReflectBase,     // identity: opaque bytes to Lua
     pub type_index: u32,       // interned TypeId of the value at the end of the path
-    pub path: PathId,          // interned ParsedPath
+    pub flags: u32,            // READ_ONLY: resolved under read-only access; writes go to the erased path
+    pub path: PathRef,         // static (interned) or dynamic (counted slot)
 }
 ```
 
@@ -36,14 +37,21 @@ pub enum ReflectBase {
     Component(Entity, ComponentId),
     Resource(ComponentId),
     Owned(AllocationId),                 // was Arc
-    Asset(UntypedAssetId, ComponentId),  // was a strong handle
+    Asset(UntypedAssetId, ComponentId),  // was a strong handle; now weak, a StrongRef upgrades it
 }
 
+#[derive(Clone, Copy)]
+pub enum PathRef {
+    Static(PathId),          // struct-shaped: interned forever, bounded by the shapes of types
+    Dynamic(AllocationId),   // has a runtime key: a ParsedPath in a counted allocator slot
+}
 #[derive(Clone, Copy)] pub struct PathId(u32);
-pub struct PathTable { paths: Vec<Interned>, lookup: HashMap<(PathId, Access), PathId> }
+pub struct PathTable { paths: Vec<Interned>, lookup: HashMap<(PathId, Access), PathId> }   // static paths only
 struct Interned { parsed: ParsedPath, stable_prefix: u16, stable_offset: usize, guard: Option<Guard> }
 ```
 `stable_prefix` / `stable_offset` are computed once per path: how many steps the cache covers and the byte offset they add.
+A dynamic step (`list[i]`, `map["k"]`) turns the path into a `PathRef::Dynamic`; the slot is held like an owned value
+(retained by every Lua cdata and `StrongRef` holding it) and freed with the last one.
 
 ## Core methods
 ```rust
@@ -89,8 +97,9 @@ Rust reads one back with no decoding: `*(lua_topointer(l, idx) as *const Reflect
 | enum payload, enum has an overlay | stops at the enum, `variant = tag`; each access compares the tag (mismatch → error) |
 | `Vec` index, map key, `Box`, enum without overlay | stops; rest walked by reflection each access |
 
-## Open
-- **R2**: dynamic keys (`list[i]`, map keys): a few inline keys in `PathId`, or intern everything per callback.
-- **R3**: weak asset ids (an unloaded asset becomes an access error).
-- **R5** (decided): one generic ctype dispatching on `type_index`, as above.
-- **R6**: fill the cache eagerly on push, or lazily on first access.
+## Decisions
+- **R2**: static paths interned, dynamic paths in counted slots.
+- **R3**: weak asset ids; an unloaded asset is an access error unless a `StrongRef` keeps it.
+- **R5**: one generic ctype dispatching on `type_index`, as above; read-only is the `READ_ONLY` flag.
+- **R6**: caches are filled lazily, on first access.
+- **D2**: write-through: reading a native field through a reference gives a reference (see the main RFC, A.7).

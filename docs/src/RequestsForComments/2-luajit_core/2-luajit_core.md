@@ -11,7 +11,7 @@ This covers LuaJIT only; other languages come later, but concept A changes BMS-w
 | **B. Layouts** | which types Lua may read and write as raw memory, and how |
 | **C. Batched iteration** | Rust lays out many references at once, Lua walks them |
 | **D. C thunks** | calling Rust functions with C calls to C thunks, instead of C to Rust calls |
-| **E. Native implementations** | opt-in per-language bodies for registered functions, checked against Rust; no crossing at all |
+| **E. Native implementations** | hand-written per-language bodies for registered functions; no crossing at all |
 
 What scripts get out of it: [Use cases](#use-cases). Code sketches per design choice: [01 Allocator](01_allocator.md),
 [02 ReflectReference](02_reflect_reference.md), [03 Native implementations](03_native_implementations.md).
@@ -85,7 +85,8 @@ pub struct ReflectReference {
     pub cache: AddressCache,     // first, at fixed offsets: the only part Lua reads. Ignored by Eq and Hash
     pub base: ReflectBase,       // plain ids, opaque bytes to Lua
     pub type_index: u32,         // interned TypeId of the value at the end of the path
-    pub path: PathId,            // interned path (A.3)
+    pub flags: u32,              // READ_ONLY: set when the access that resolved it was read-only (D2)
+    pub path: PathRef,           // static or dynamic path (A.3)
 }
 #[repr(C)] #[derive(Clone, Copy)]
 pub struct AddressCache { address: usize /* 0 = none */, changed_tick: usize, structural: u64, context: u64 }
@@ -95,11 +96,18 @@ pub enum ReflectBase {
     Component(Entity, ComponentId),
     Resource(ComponentId),
     Owned(AllocationId),                  // was Arc: now { index, generation } (A.4)
-    Asset(UntypedAssetId, ComponentId),   // was UntypedHandle: weak (decision R3)
+    Asset(UntypedAssetId, ComponentId),   // was UntypedHandle: weak; a StrongRef keeps the asset alive (R3)
+}
+
+#[derive(Clone, Copy)]
+pub enum PathRef {
+    Static(PathId),          // struct-shaped paths: interned forever, bounded by the shapes of types
+    Dynamic(AllocationId),   // a path with a runtime key (list[i], map["k"]): a ParsedPath in a counted slot (R2)
 }
 ```
 - In LuaJIT it is **cdata of the same bytes**. The cdef declares the cache fields and the total size and alignment; the
   identity is an opaque `uint8_t[N]`, with sizes and offsets checked against Rust at startup.
+- One generic ctype for every reference; its metamethods dispatch on `type_index` (R5).
 - Rust reads a reference from a cdata with no decoding: `*(lua_topointer(l, idx) as *const ReflectReference)`.
 - A C call can return one (it's plain data), and the JIT can sink it in a loop.
 - Bytewise copies are correct, because the Rust type is `Copy` too.
@@ -121,7 +129,11 @@ An address can only be cached through steps whose offset depends on the type alo
 - The cache holds the address at the end of the **stable prefix**. The **unstable suffix** is walked through reflection
   from there on every access, so references into `Option` payloads stay correct by construction.
 - `push_path` derives a child's cache from its parent: a stable step gives `address + offset`; an unstable step clears it.
-- Struct-shaped paths intern to a bounded set. Dynamic keys (`list[i]`, map keys) need decision R2.
+- Struct-shaped paths intern to a bounded set (`PathRef::Static`). A path with a runtime key (`list[i]`, `map["k"]`)
+  lives in a counted allocator slot (`PathRef::Dynamic`), held like an owned value (A.4) and freed when the last
+  reference to it dies. Interning those forever would leak (~150 B per distinct path, unbounded for growing `Vec`s or
+  generated keys); the count only costs on erased paths, which already pay a C to Rust call (R2).
+- Native types (B) never have dynamic steps: they hold no `Vec` or map, and fixed arrays are `base + i * size`.
 
 ### A.4 Ownership
 `ReflectReference` is `Copy`, so it can't own anything. Ownership moves to three places:
@@ -139,21 +151,27 @@ struct Slot { generation: u32, strong: u32, born: u64, claims: SharedClaims, val
 callback messages and their responses, `DynamicComponent.data`, `ScriptEvent.payload`, curried receivers, user resources.
 ```rust
 pub enum ScriptValue { .., Reference(StrongRef), .. }
-pub struct StrongRef(ReflectReference);   // Clone retains, Drop releases: a no-op branch for non-Owned bases
+pub struct StrongRef(ReflectReference);   // Clone retains, Drop releases: the Owned base, a Dynamic path slot, an asset handle
 impl StrongRef { pub fn get(&self) -> ReflectReference { self.0 } }   // a Copy, valid for this call
 ```
 
-**Language objects hold one count each.** Every Lua cdata whose base is `Owned`, *including references derived from
-it*, retains when pushed and releases in its finalizer:
+**Language objects hold one count each.** Every Lua cdata whose base is `Owned` or whose path is `Dynamic`, *including
+references derived from it*, retains when pushed and releases in its finalizer (R7):
 ```lua
 local v = Thing.new()       -- Rust allocates (strong 0, floating); the push retains → 1; ffi.gc(v, release)
 local w = v.inner           -- a derived reference, same AllocationId: retain → 2, ffi.gc(w, release)
 v = nil; collectgarbage()   -- → 1: w keeps the allocation alive, so it can't dangle
 ```
-Component and resource references carry no finalizer: they're plain, and the world owns their values.
+Component and resource references carry no finalizer: they're plain, and the world owns their values. Only owned
+values of non-native types and dynamic paths pay for counts, and both are on the erased path already; native values are
+by-value cdata (R1) and never counted. A derived reference never fails because the GC collected its root.
+
+**Assets are weak, with a strong upgrade (R3).** `ReflectBase::Asset` holds an `UntypedAssetId`, so an unloaded asset
+is an access error. A `StrongRef` to an asset retains a strong `UntypedHandle` in a counted handle table, so storing the
+reference in a `ScriptValue` keeps the asset loaded.
 
 **Floating allocations are swept.** A Rust function that allocates (`construct`, a non-primitive return value) produces
-`strong == 0`. If it never reaches a language object or a `ScriptValue`, the sweep frees it (decision R4 sets when). This is
+`strong == 0`. If it never reaches a language object or a `ScriptValue`, the sweep frees it at the end of each callback (R4). This is
 the autorelease-pool pattern, and Rust functions don't change.
 
 **Plain types aren't allocations.** For types admitted by B (`Vec3`, `Quat`, `Transform`), `Vec3.new` returns a by-value
@@ -207,7 +225,8 @@ fn erased_get(r: &mut ReflectReference, key: ScriptValue) -> Result<ScriptValue,
     // else resolves fully and refreshes r.cache in place; then walks the unstable suffix and runs into_script_erased
 }
 ```
-A stale reference never fails: it falls back to a full resolve and comes back with a fresh cache.
+A stale reference never fails: it falls back to a full resolve and comes back with a fresh cache. Caches are filled
+lazily, on first access (R6); crossings that resolve anyway (C thunks, query rows, callback arguments) arrive filled.
 
 ### A.6 Crossings
 Every reference reaches Lua in one of four ways, plus the way back. All of them meet at one point: pushing a reference into
@@ -218,7 +237,7 @@ Lua, which is where the cache gets attached.
 local t = world.get_component(e, Transform)
 ```
 - Today: the registry function builds the identity only, then it's pushed as a userdata.
-- New, as an erased call: pushed with an empty cache, filled on first access (decision R6).
+- New, as an erased call: pushed with an empty cache, filled on first access (R6).
 - New, as a C thunk (D): a C call that resolves and writes a ready `ReflectReference` with a filled cache.
 
 **2. Namespace global**
@@ -258,54 +277,96 @@ t.rotation = other.rotation
 | 4. callback arguments | script system params, events | pre-filled |
 | Lua → Rust | `FromScript` | whatever Lua holds |
 
-### A.7 Mixed operations
+### A.7 Write-through (D2)
+One rule for every read:
+
+> **Reading through a reference gives a reference. Reading through a value gives a value. Leaf scalars are numbers.**
+> Values come only from constructors, arithmetic and explicit copies.
+
+```lua
+local t = world.get_component(e, Transform)
+t.translation.x = 5                -- t.translation: a reference (parent + offset, sunk); .x = 5: a typed store + tick
+local p = t.translation; p.y = 1   -- writes the component: hoisting a reference is safe
+local v = t.translation * 2        -- arithmetic: a value (by-value cdata)
+local c = t.translation:copy()     -- an explicit value
+other.translation = t.translation  -- assignment copies the bytes
+```
+The store, step by step:
+```lua
+mt.__newindex = function(r, k, v)
+  local field = FIELDS[r.type_index][k]
+  if field == nil or bit.band(r.flags, READ_ONLY) ~= 0 or not current(r.cache) then
+    return erased_set(r, k, v)                       -- C to Rust call: claims, checks, refreshes the cache
+  end
+  ffi.cast(field.ptr, r.cache.address + field.offset)[0] = v    -- const fields (C_READ_ONLY) are rejected by LuaJIT
+  ffi.cast(TICK_PTR, r.cache.changed_tick)[0] = THIS_RUN[0]      -- Changed<T>
+end
+```
+Safety:
+- **Stale addresses (I1):** the epochs are checked before every load and store; a stale cache refreshes through Rust.
+- **Claims:** a cache is only filled by a resolve that took the claim, as today, and only lives until `context` moves.
+  Rust re-entering script code bumps `context`, so a reference can't keep an address across a Rust holder's borrow:
+  the next access re-resolves and re-claims, and fails if the access conflicts.
+- **Aliasing (I2):** no Rust reference is alive while Lua runs; C calls and C to Rust calls that borrow the same value
+  run while Lua is suspended.
+- **Read-only access:** references from read-only access (`query(&T)`, a read-only resource) carry `READ_ONLY`; every
+  write goes to the erased path, which rejects it.
+- **Valid bytes (I4):** typed stores only go through field types; fields whose writes could break validity or invariants
+  are `const` in C (`FfiField::C_READ_ONLY`, B).
+- **Change ticks:** every typed store writes `changed_tick`; the column summary tick is still the open item.
+
 `get_component(e, T).x = new(V).x`, for different field types of `x`:
 
 | type of `x` | reading the right-hand side | writing the left-hand side |
 |---|---|---|
 | `f32` | typed load → a Lua number | typed store + change tick |
-| `Vec3` (admitted) | typed load → by-value cdata copy | typed store (`memcpy`) + change tick |
-| `String` (not admitted) | erased tier → `ScriptValue::Reference` | erased tier: `from_script_erased` clones it, then `try_apply` |
-| `Vec3`, left-hand side stale | typed load | erased tier: re-resolve, then store |
+| `Vec3` (native) | a reference (parent + offset) | typed store (bytes copied) + change tick |
+| `String` (not native) | erased tier → `ScriptValue::Reference` | erased tier: `from_script_erased` clones it, then `try_apply` |
+| `Vec3`, left-hand side stale | a reference | refresh through Rust, then the typed store |
 
 The base kinds never meet: each side resolves its own base, and values cross as Lua numbers, by-value cdata or
 `ScriptValue`s.
 
 ### A.8 Decisions for references
-- **R1 (decided):** plain types are by-value cdata, one representation, with output slots for erased returns (A.4).
-- **R7:** derived references from owned values (`owned.x.y`): take a count each (safe, a retain and a finaliser per
-  object), or borrow from the root (cheap, unchecked)?
-- **R8:** carry plain arguments of erased calls as bytes in a `ScriptValue::Plain` variant instead of floating
-  allocations? Deferred until a microbench (`insert_component` with a plain value) shows the slot matters.
-- **R9:** with R8, read the ctype id from LuaJIT's `GCcdata` header, or tag plain arguments in the Lua wrapper?
-- **R2:** dynamic path keys: a few inline keys in `PathId` (`[u32; 2]` for `list[i].x`), or intern everything with a
-  per-callback scratch table?
-- **R3:** are weak asset references (`UntypedAssetId`) acceptable? An unloaded asset becomes an access error.
-- **R4:** the floating sweep: end of callback, or end of frame?
-- **R5 (decided):** one generic `ReflectReference` ctype; metamethods dispatch on `type_index`, and read-only is a flag
-  checked in `__newindex`.
-- **R6:** fill the cache eagerly when pushing (a lookup for every reference, read or not), or lazily on first access?
+- **R1:** plain types are by-value cdata, one representation, with output slots for erased returns (A.4).
+- **R2:** static paths are interned; dynamic paths live in counted allocator slots (A.3).
+- **R3:** asset references are weak; a `StrongRef` keeps a strong handle (A.4).
+- **R4:** floating allocations are swept at the end of each callback.
+- **R5:** one generic `ReflectReference` ctype; metamethods dispatch on `type_index`, read-only is a flag.
+- **R6:** caches are filled lazily, on first access.
+- **R7:** derived references from owned values take a count each; only owned non-native values and dynamic paths pay.
+- **D2:** write-through (A.7).
+- **Deferred, R8:** carry plain arguments of erased calls as bytes in a `ScriptValue::Plain` variant instead of floating
+  allocations, once a microbench (`insert_component` with a plain value) shows the slot matters.
+- **Deferred, R9:** with R8, read the ctype id from LuaJIT's `GCcdata` header, or tag plain arguments in the Lua wrapper.
 
 ---
 
 ## B. Layouts
 
-A type gets a C layout (`ffi.cdef`) only if:
-- it is `Copy` with no `Drop`;
-- it has no pointer fields: C may copy a pointer Rust gave it, but never make one from an integer;
-- every field either accepts any bit pattern or is written only through a check.
+Only **explicitly registered native types** get a C layout (L2). Their overlays come from the ffi crate
+(`unsafe_c_overlay!`, `FfiField`): `#[repr(C)]` mirrors checked against the Rust layout at compile time. There are no
+measured offsets. A native type:
+- is `Copy` with no `Drop`;
+- has no pointer fields: C may copy a pointer Rust gave it, but never make one from an integer;
+- describes what C may do with it through `FfiField`'s constants.
 
-| field kind | C-side writes and construction |
-|---|---|
-| any-bit (ints, floats, glam types) | free: setters, `ffi.new`, `Vec3(1, 2, 3)` |
-| niche (`Entity`, `NonZero*`, `char`, `bool`, enums, `Option`) | no raw setters; construct through Rust, or a Lua check that rejects the invalid pattern |
-| library invariants (`Dir3`) | not UB, just a logic bug unless unsafe code relies on it; prefer Rust constructors |
-| enums with an overlay (`unsafe_c_overlay!`: `#[tag]`, `#[untagged]` niches) | the tag is `const` in C and verified against real values at compile time; reading the tag and payload are loads; writing a payload field requires the matching tag; changing the variant means writing a whole value built by a constructor |
+Construction and writes follow from those constants, with no extra marker trait (L1):
 
-- Zero-fill (`ffi.new`) must be a valid value; `Entity` is not (zero index bits are the `None` niche).
+| `FfiField` says | C-side writes | construction from scripts |
+|---|---|---|
+| `NICHE_FREE`, not `C_READ_ONLY` (`f32`, `Vec3`, `Quat` fields) | free | the raw ctype constructor: `Vec3(1, 2, 3)`, sunk by the JIT |
+| `C_READ_ONLY` (`NonZero*`, `#[read_only]` overlays such as `Dir3`) | none: fields are `const`, LuaJIT rejects stores | Rust constructors only: a C thunk, or a native constructor that validates |
+| has niches (`Entity`, `bool`, `char`) | only through the field's own type | Rust constructors only |
+| enum overlay (`#[tag]`, `#[untagged]` niches) | the tag is `const`; payload fields need the matching tag | a whole value built by a constructor |
+
+- `const` blocks assignment but not initialisation: `ffi.new` of a `C_READ_ONLY` type, or zero-filling a niche type
+  (`Entity`'s zero index is the `None` niche), would make an invalid value. That's why scripts only get the raw
+  constructor for niche-free, writable types. Generated wrappers (D.2, A.4 output slots) still initialise overlays from
+  bytes Rust wrote, which are valid by construction.
+- Library invariants (`Dir3` stays unit length) are kept by Rust constructors; how native constructors check them is
+  left to implementation.
 - Nested struct fields of by-value cdata return copies, never `T &`: LuaJIT doesn't anchor the parent.
-- Only any-bit fields are writable on by-value cdata: cdata fields are found before `__index`.
-- Field offsets: measured once per type via reflection, or required `#[repr(C)]` (decision L2).
 
 ## C. Batched iteration
 
@@ -316,17 +377,21 @@ Rust keeps the matching (`QueryState`) and the access claims, and fills one batc
 #[repr(C)] struct Batch { len: u32, entities: *const Entity, rows: *const u32 /* null: dense */, terms: [TermSlot; 0] }
 #[repr(C)] struct TermSlot { base: *mut u8 /* null: Option<&T> absent */, changed: *mut Tick, added: *mut Tick }
 ```
-- **Scripts never see `batch` or `row`.** The batch lives in an upvalue (I3).
+- **Scripts only get the iterator** (`for e, t, v in query(T, V)`), never `batch`, `row` or a column pointer: raw
+  arrays would allow unguarded segfaults. The batch lives in an upvalue (I3) (C1).
 - Dense queries go per table. Any sparse term or filter goes per archetype (`rows` indexes the table), with Rust filling
   per-entity addresses for sparse terms.
 - `Changed`/`Added`: per-row tick comparisons in Lua, with u32 wrapping.
-- The same guarded slice covers `Children`, event buffers and `Vec<T>` fields with a layout.
+- The same internal batching covers `Children` and event buffers.
 
 ## D. C thunks
 
 A C thunk is an `extern "C"` function generated per registered function whose arguments and return are all native
 types. Lua calls it with a C call: compiled into the trace, no `lua_State`, no `ScriptValue`. Prototypes are typed,
 one per signature, generated from each argument's `CType` (D1).
+
+The runtime's own C functions (retain and release, the epochs, batch fill, refresh) stay internal. A public C API
+is only introduced where it simplifies the code or moves logic into core (D3).
 
 JIT constraints ([`lj_crecord.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_crecord.c#L1179-L1181),
 [`lj_opt_sink.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_opt_sink.c#L121-L126)):
@@ -387,18 +452,15 @@ sunk and D.1's are not.
 ## E. Native implementations
 
 A registered function can carry a body written in the script language itself. It's a third implementation next to the
-erased one (always there) and the C thunk (D), opt-in per function and per language. This is the only concept that
-duplicates Rust semantics, so it is fenced by a drift check.
+erased one (always there) and the C thunk (D), opt-in per function and per language, and it's built early: on its own
+it removes the call from hot maths (E1).
 ```rust
 struct FunctionEntry {
     erased: DynamicScriptFunction,               // always present
-    thunked: Option<CThunk>,                     // D: generated when every argument is admitted by B
+    thunked: Option<CThunk>,                     // D: generated when every argument is a native type
     native: HashMap<LanguageId, NativeImpl>,     // E: opt-in
 }
-enum NativeImpl {
-    Source(&'static str),                        // hand-written body
-    Generated(fn(&TypeLayout) -> String),        // derived from a marker, e.g. component-wise add (E4)
-}
+struct NativeImpl { source: Cow<'static, str> }  // a hand-written body
 ```
 ```lua
 -- metatype built once per type: the best implementation wins, scripts can't tell which
@@ -409,29 +471,28 @@ methods.length = native.length or c_thunk_wrapper(thunked.length) or erased_call
 |---|---|---|---|---|
 | erased | today | always | C to Rust call | Rust |
 | thunked | D | generated | C call to a C thunk | Rust |
-| native | E | opt-in, per language | inline: no call, temporaries sunk | a copy, checked against Rust |
+| native | E | hand-written, per language | inline: no call, temporaries sunk | a hand-written copy |
 
+Where bodies live (E2):
+- the important ones ship in the bindings crates, declared through the bindings macro and written in `.lua` files next
+  to them;
+- anyone can add or replace a body at runtime through the registry.
+```rust
+#[script_bindings(native(luajit = "natives/vec3.lua"))]   // exact macro shape settled during implementation
+impl Vec3 { fn add(a: Vec3, b: Vec3) -> Vec3 { a + b } }
+```
+```lua
+-- natives/vec3.lua
+return { add = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end }
+```
 Rules a native body follows:
 - it obeys the JIT rule (plain Lua, no varargs, no C to Rust calls);
-- it touches only fields admitted by B, and builds values only through constructors that respect B;
+- it touches only native fields, and builds values only through constructors B allows;
 - it never creates references (A): it works on by-value cdata or through field loads of existing references.
 
-**Drift check.** Every native body is run against its Rust implementation on generated inputs:
-```rust
-for (type_id, name, native) in registry.natives(LUAJIT) {
-    for args in arbitrary_inputs(type_id, 1000) {
-        assert_eq!(call_native(native, &args), call_thunked(type_id, name, &args));   // bitwise for floats
-    }
-}
-```
-Basic float ops (`+ - * /`, `sqrt`) match f32 bitwise when computed in double and rounded on store; fused or
-transcendental ops may not, which the check catches.
-
-### E.1 Decisions for native implementations
-- **E1:** part of the clean slate, or after A–D work?
-- **E2:** where bodies live: next to each type's generated bindings, one file per language, or also user-provided?
-- **E3:** drift check enforced by the abstraction (no test, no registration) or a CI convention?
-- **E4:** do generated component-wise ops (`Componentwise` marker) count as native implementations, or hand-written only?
+Bodies are written by hand; there's no generated variant (E4) and no separate drift check (E3). The test suite covers
+them: each native body gets a script test against a known result. Basic float ops (`+ - * /`, `sqrt`) match f32
+exactly when computed in double and rounded on store; fused or transcendental ops may not, so tests should cover them.
 
 ---
 
@@ -512,8 +573,9 @@ inv.items[3].count = 5     -- Vec index: unstable step
 player.name = "bob"        -- String: not admitted by B
 ```
 - The cache stops at the stable prefix (`&inv.items`); the rest walks through reflection in the erased tier.
+- `inv.items[3]` has a dynamic path: a counted slot, released when the Lua reference dies (R2).
 - Gain: only the world lookup is skipped. Speed is roughly today's; correctness is unchanged. A guarded `Vec` step is
-  the next candidate if this shows up in profiles (R2).
+  the next candidate if this shows up in profiles.
 
 ### U8 Script-created non-plain values
 ```lua
@@ -555,12 +617,29 @@ gains.
 | + batched iteration | 2.2 | 4.0 |
 | C thunks without cached references | 14.1 | 20.6 |
 
-## All open decisions
-- **R2–R4, R6–R9:** references (A.8); R1 and R5 are decided.
-- **L1:** gate C-side construction and setters with a marker trait (`AnyBitPattern`-like), or per-field checks only?
-- **L2:** measured offsets, or require `#[repr(C)]`?
-- **D1 (decided):** typed prototypes, naive first (D.1), then flattened arguments with a result scratch (D.2).
-- **D2:** writes to a value read through a reference: copy semantics, or write-back?
-- **E1–E4:** native implementations (E.1).
-- **C1:** iteration API: hidden batches behind references (as above), or per-system batch callbacks?
+## Decisions
+| id | decision | where |
+|---|---|---|
+| R1 | plain types are by-value cdata, one representation; erased returns use output slots | A.4 |
+| R2 | static paths interned; dynamic paths in counted allocator slots | A.3 |
+| R3 | weak asset ids; a `StrongRef` keeps a strong handle | A.4 |
+| R4 | floating allocations swept at the end of each callback | A.4 |
+| R5 | one generic `ReflectReference` ctype, dispatching on `type_index` | A.2 |
+| R6 | caches filled lazily | A.5 |
+| R7 | derived references from owned values take a count | A.4 |
+| D2 | write-through: references stay references, values come from constructors, arithmetic and copies | A.7 |
+| L1 | construction and writes follow `FfiField` (`NICHE_FREE`, `C_READ_ONLY`); no marker trait | B |
+| L2 | only explicitly registered native types get layouts; no measured offsets | B |
+| C1 | scripts get iterators only, never raw arrays | C |
+| D1 | typed prototypes: naive first, then flattened arguments with a result scratch | D |
+| D3 | no public C API unless it simplifies the code or moves logic into core | D |
+| E1 | native implementations come early | E |
+| E2 | bodies in the bindings crates via the macro and `.lua` files; the registry can add or replace them | E |
+| E3 | no drift checks; script tests cover native bodies | E |
+| E4 | no generated bodies; written by hand | E |
+
+## Still open
+- **Deferred, R8/R9:** `ScriptValue::Plain` for plain arguments of erased calls, and how Rust reads the ctype id
+  (A.8). Waiting on a microbench.
 - **Open item:** does a change-tick write from Lua also need Bevy's column summary tick updated?
+- **Later:** how native constructors check library invariants such as `Dir3`'s unit length (B).
