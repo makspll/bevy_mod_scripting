@@ -49,7 +49,7 @@ Hot code must stay inside a compiled trace:
 |---|---|---|
 | I1 | a cached address is used only while its epochs are current | an epoch check before every typed load and store |
 | I2 | no Rust reference is alive while Lua runs | Rust claims, reads the address, releases; only the address escapes |
-| I3 | scripts never hold raw pointers, view ctypes, or constructors that skip validation | every ctype scripts see has only scalar fields (A.2, B.1); scripts get constructors only for `NICHE_FREE`, non-`C_READ_ONLY` types (B.2); batches and other ctypes live in upvalues; the script boundary ([Soundness](#soundness)) |
+| I3 | scripts never hold a ctype, a raw pointer, or a constructor that skips validation | every ctype scripts' values have only scalar fields (A.2, B.1); scripts construct values through constructor functions, never ctype objects (B.2); batches and ctypes live in upvalues; the script boundary ([Soundness](#soundness)) |
 | I4 | Rust never reads an invalid bit pattern | stores only through scalar leaf types, each byte of world memory through exactly one scalar type (B.1); `const` fields for types that could break (B) |
 | I5 | a reference to a freed allocation is an error, never UB | generational allocation ids (A.4) |
 
@@ -556,11 +556,20 @@ What scripts may do follows from `FfiField`, with no extra marker trait (L1):
 
 | `FfiField` | example | stores from Lua | constructed by scripts through |
 |---|---|---|---|
-| `NICHE_FREE`, not `C_READ_ONLY` | `f32`, `Vec3`, `Quat` | yes | the raw ctype: `Vec3(1, 2, 3)` (open: a constructor function instead, see Decisions) |
+| `NICHE_FREE`, not `C_READ_ONLY` | `f32`, `Vec3`, `Quat` | yes | a generated constructor function: `Vec3(1, 2, 3)` |
 | `C_READ_ONLY` | `NonZeroU32`, `Dir3` (`#[read_only]`) | no: the fields are `const` | a Rust constructor (C thunk) or a validating native constructor |
 | has niches | `bool`, `Entity` | `bool` only: LuaJIT stores 0 or 1; niche fields (`NonZero`, `Entity`'s row) are `const` | a Rust constructor |
 | enum overlay (`#[tag]`, `#[untagged]`) | `Option<Vec3>` | payload only, with the matching guards (B.1) | a Rust constructor |
 
+Scripts never hold a ctype object (L6). The type table they import is a callable table whose `__call` builds the value:
+```lua
+-- generated per NICHE_FREE type; VEC3_CT stays an upvalue
+ns.Vec3 = setmetatable(methods, { __call = function(_, x, y, z) return VEC3_CT(x or 0, y or 0, z or 0) end })
+local v = Vec3(1, 2, 3)   -- same speed as the raw ctype: 2.11–2.23 vs 2.08–2.25 ns/iter, 0 bytes (measured)
+```
+A held ctype object passes `istype(Vec3, Vec3)` (`ffi.typeof(ct)` is `ct`), casts to a pointer equal to its ctype id,
+and builds `Vec3(Vec3)` with `x = 102` (verified); the only check that rejects it, `rawequal`, stops the trace. With no
+ctype objects in script hands, `check` (D.2) needs no such case.
 ```lua
 d.x = 5                             -- Dir3: LuaJIT error "attempt to write to constant location"
 local d = Dir3C(0, 0, 5)            -- not exposed: const blocks stores, not initialisation (a non-unit Dir3)
@@ -722,10 +731,8 @@ end
   end
   ```
   Never `a ~= nil`: with an `__eq` metamethod (B.1), comparing cdata with `nil` calls `__eq(a, nil)` (verified).
-- `istype(Vec3, Vec3)` is also true for the ctype object itself: `ffi.typeof(ct)` returns `ct`, so no `istype` can
-  tell them apart, and `cast(ptr_ct, Vec3)` gives a pointer equal to the ctype id (verified: `0x00000066`). Nothing
-  casts after `check` today, but scripts hold ctype objects for `NICHE_FREE` types (B.2). `rawequal(a, ct)` rejects it
-  but stops the trace: 19.6 vs 0.70 ns/iter (measured). Open: constructor functions instead of ctypes (Decisions).
+- `istype(Vec3, Vec3)` is also true for the ctype object itself, and no `istype` can tell them apart; scripts never
+  hold one (L6, B.2), so `check` doesn't need to.
 - Scalar results (`length() -> f32`) are returned directly.
 
 Micro benchmark, LuaJIT 2.1 as vendored by `luajit-src`, x86-64, 2·10⁷ iterations of:
@@ -962,7 +969,7 @@ Twenty review rounds plus one external review (findings 60–73); every hole bel
 | 67 | `nil` becomes NULL for a struct pointer parameter: `Vec3.scale(nil, 2)` dereferences NULL; the old "pointer arguments need no guard" note was wrong | `check` on every wrapper, D.1 included | D.1, D.2 |
 | 68 | `erased_get(&mut ReflectReference)` into the cdata: `r.f = r` or a table argument touching `r` during conversion aliases it (reasoned) | copy out, write the cache back once | A.2, A.5, A.7 |
 | 69 | one global ctype-id table: ids differ per state with declaration order and lazy imports (reasoned) | per state | A.2 |
-| 70 | `istype(Vec3, Vec3)` is true for the ctype object; `cast` of it gives a pointer equal to its id; `rawequal` rejects it but stops the trace | open: constructor functions instead of ctypes | D.2, B.2 |
+| 70 | `istype(Vec3, Vec3)` is true for the ctype object; `cast` of it gives a pointer equal to its id; `rawequal` rejects it but stops the trace | scripts get constructor functions, never ctypes (no measured cost) | B.2, D.2 |
 | 71 | immutable components got typed stores, which `reflect_mut` refuses today (a bug, not UB) (reasoned) | no `TYPED_WRITE` | A.6, C |
 | 72 | nested coroutines overflow the C stack: `local function f() return coroutine.wrap(f)() end f()` segfaults (exists today) | `resume`/`wrap` with a nesting limit | SF3 |
 | 73 | with a generated `__eq`, `v == nil` calls `__eq(v, nil)`, and guards written `a ~= nil` do too | `__eq` returns false for other types; guards use `istype` alone | B.1, D.2 |
@@ -984,8 +991,8 @@ Twenty review rounds plus one external review (findings 60–73); every hole bel
 - Guarded enum leaves: the guard checks and the access run in the same metamethod.
 - Loads through `const` pointers (the epochs) aren't treated as read-only by LuaJIT: no `READONLY` flag is emitted
   for them, and a loop with a C call that bumps the epoch sees every bump (verified).
-- Scripts can call public constructors of `NICHE_FREE` types only; every bit pattern they can produce is valid. Enum
-  and `C_READ_ONLY` public ctypes are never handed to scripts as constructors (B.2).
+- Scripts can call generated constructors of `NICHE_FREE` types only; every bit pattern they can produce is valid. No
+  ctype object, raw or `const`, enum or `C_READ_ONLY`, is ever handed to scripts (B.2, L6).
 - `Dir3`'s unit length is a library invariant, not a validity one (B.2).
 
 ---
@@ -1138,11 +1145,9 @@ C thunks alone barely help: their arguments were still userdata, converted on ev
 | D5 | C thunks are opt-in (`#[script_bindings(thunk)]`) and only for world-free functions; world functions stay erased | D |
 | L5 | every store into world memory is generated leaf by leaf from `flat_fields`: one scalar type per byte | B.1 |
 | C2 | sparse-set terms: Rust fills per-row addresses and tick pointers | C |
+| L6 | scripts construct native values through generated constructor functions (a `__call` type table); they never hold a ctype object | B.2 |
 
 **Open**
 - R8: deferred (A.8).
-- Constructor functions instead of raw ctypes for `NICHE_FREE` types (finding 70): measured no cost (2.08–2.14 vs
-  2.08–2.25 ns/iter, 0 bytes, with a fixed-arity function or a `__call` table), and it would make I3 "scripts hold no
-  ctype" and remove the ctype-object case from `check`.
 - Whether a change-tick store from Lua also needs Bevy's column summary tick.
 - How native constructors check library invariants (`Dir3`).
