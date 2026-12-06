@@ -21,7 +21,7 @@ script can never turn that power into undefined behaviour.
 |---|---|
 | **A. References** | `ReflectReference` becomes `Copy` plain data with its resolved address cached inline; LuaJIT holds it as cdata |
 | **B. Native types** | explicitly registered types get a C layout from the ffi crate, so Lua reads and writes them as memory |
-| **C. Batched iteration** | one C call per table fills a batch; Lua turns rows into references |
+| **C. Batched iteration** | one C call per table fills a batch of per-row pointers; Lua turns rows into references |
 | **D. C thunks** | registered functions over native types are called through the FFI, not the Lua C API |
 | **E. Native implementations** | hand-written Lua bodies for small hot functions, inlined by the JIT |
 
@@ -62,8 +62,8 @@ entity, and the loop never compiles.
    fresh value, so any address cached during an earlier callback is now stale. It also takes ownership of
    anything this entry allocates. ([§0 Epochs](#epochs))
 3. **`query(Transform)`** makes one C call into Rust per table. Rust claims access and fills a batch: the entity list,
-   a pointer to the `Transform` column, a pointer to its change ticks, and a template reference holding the base and
-   the type. The batch belongs to the entry's frame. The script only gets an iterator closure, never the batch.
+   each row's `Transform` address and change-tick pointer, and a template reference holding the base and the
+   type. The batch belongs to the entry's frame. The script only gets an iterator closure, never the batch.
    ([C](#c-batched-iteration))
 4. **Each loop step** calls the iterator. It checks the state's epoch against the batch's: still the callback that filled it,
    and no entity has moved since. Then it copies the template into a new reference
@@ -105,7 +105,7 @@ access with a fact Lua cached earlier. The rest of the document is about keeping
 ## 0. Foundation
 
 This section fixes the vocabulary used everywhere else: what each kind of call from Lua into Rust costs, what keeps
-LuaJIT compiling, who is trusted, the invariants no section may break, and the two epochs that decide whether a cached
+LuaJIT compiling, who is trusted, the invariants no section may break, and the epoch that decides whether a cached
 address may be used.
 
 ### Crossings
@@ -158,15 +158,31 @@ Throughout, **(verified)** means the behaviour was reproduced in LuaJIT 2.1; **(
 source code or from Rust's rules without a reproduction.
 
 ### Invariants
-Every section must uphold these five. Each later rule names the one it serves.
+The invariants aren't new rules. They're Rust's own safety rules, restated for a world where Lua holds raw addresses.
+Rust lists what is undefined behaviour in the
+[Reference](https://doc.rust-lang.org/reference/behavior-considered-undefined.html); three entries matter here:
+- **Dangling access**: loading from or storing to memory that was freed or reused. A `&T` must point at a live `T`
+  ([Book ch. 4.2, dangling references](https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html#dangling-references)).
+- **Breaking the aliasing rules**: while a `&mut T` is alive, nothing else may read or write that `T`; while a `&T`
+  is alive, nothing may write it ([Book ch. 4.2](https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html#mutable-references),
+  [Rustonomicon: aliasing](https://doc.rust-lang.org/nomicon/aliasing.html)).
+- **Producing an invalid value**: a `bool` other than 0 or 1, an enum tag that names no variant, a zero `NonZeroU32`.
+  It's UB the moment Rust reads it, even if nothing looks at the value
+  ([Rustonomicon: what unsafe can do](https://doc.rust-lang.org/nomicon/what-unsafe-does.html)).
 
-| # | invariant | enforced by |
-|---|---|---|
-| I1 | a cached address is used only while its epochs are current | an epoch check before every typed load and store |
-| I2 | no Rust reference is alive while Lua runs | every resolve claims, reads the address and releases; only the address reaches Lua |
-| I3 | scripts never hold a ctype, a raw pointer, or a constructor that skips validation | scalar-only ctypes, constructor functions, upvalues, the script boundary |
-| I4 | Rust never reads an invalid bit pattern | stores through scalar leaves, one scalar type per byte; `const` fields; ctype checks |
-| I5 | a reference to a freed allocation is an error, never UB | generational allocation ids |
+The fourth rule is how Rust stays safe at all: **safe code must not be able to cause UB**, however it's written; only
+`unsafe` code is trusted to uphold the rules, and it must do so for every input safe code can give it
+([Rustonomicon: safe and unsafe](https://doc.rust-lang.org/nomicon/safe-unsafe-meaning.html)). Here scripts play
+safe code, and the prelude plus Rust play `unsafe` code. Every section upholds these five invariants; each later
+rule names the one it serves.
+
+| # | invariant | Rust rule it upholds | enforced by |
+|---|---|---|---|
+| I1 | a cached address is used only while its epoch is current | dangling access | an epoch check before every typed load and store |
+| I2 | no Rust reference is alive while Lua runs | aliasing | every resolve claims, reads the address and releases; only the address reaches Lua |
+| I3 | scripts never hold a ctype, a raw pointer, or a constructor that skips validation | safe code can't cause UB | scalar-only ctypes, constructor functions, upvalues, the script boundary |
+| I4 | Rust never reads an invalid bit pattern | invalid values | stores through scalar leaves, one scalar type per byte; `const` fields; ctype checks |
+| I5 | a reference to a freed allocation is an error, never UB | dangling access | generational allocation ids |
 
 **I1: cached addresses go stale.** An address is a fact about the world at one moment. A despawn moves the table's
 last row into the freed row, so a cached address now points at another entity's `Transform`. A column that grows
@@ -307,9 +323,9 @@ system's change tick, written by typed stores, A.6). So each lives in an `Arc<At
 inline in a struct that can move: a `LuaState` in a `Vec` of contexts moves when the `Vec` grows, and would leave the
 prelude's pointer dangling (reasoned).
 
-**Hoisting cuts both ways.** In a compiled loop whose body makes no call, LuaJIT loads the epochs once, before the
-loop. A body that makes a C call (a C thunk) reloads them every iteration, because LuaJIT assumes the call may have
-written them. The converse is a rule: Rust that runs during a trace without appearing in it as a call must never move
+**Hoisting cuts both ways.** In a compiled loop whose body makes no call, LuaJIT loads the epoch once, before the
+loop. A body that makes a C call (a C thunk) reloads it every iteration, because LuaJIT assumes the call may have
+written it. The converse is a rule: Rust that runs during a trace without appearing in it as a call must never move
 rows, free slots or bump an epoch, because a hoisted check would miss it. That covers `ffi.gc` finalisers
 (`bms_release_ref`, run by the GC at any allocation), mlua userdata `Drop` and debug hooks. It also rules out script
 code that runs that way: a `newproxy` finaliser runs script code at an allocation inside a metamethod, between
@@ -450,7 +466,7 @@ let out = erased_get(&mut r, key)?;                          // may refresh r.ca
 write_cache(payload as *mut ReflectReference, r.cache);      // the only write into a cdata
 ```
 A nested call may already have written a newer cache, and the outer write-back can replace it with an older one.
-That's safe: the cache carries its epochs, so an outdated one fails `current` and re-resolves.
+That's safe: the cache carries its epoch, so an outdated one fails `current` and re-resolves.
 
 ### A.3 Paths
 A reference's path (`translation.x`, `items[3].count`) decides how far its cached address can reach. An address is
@@ -1425,7 +1441,7 @@ These were examined in review and need no further rule:
   aborts on overflow like `Arc`.
 - Guarded enum leaves, tagged and niche: the guard checks and the access run in the same metamethod; the sparse and
   absent iterator branches.
-- Loads through `const` pointers (the epochs) aren't treated as read-only by LuaJIT: no `READONLY` flag is emitted
+- Loads through `const` pointers (the epoch) aren't treated as read-only by LuaJIT: no `READONLY` flag is emitted
   for them, and a loop with a C call that bumps the epoch sees every bump (verified).
 - Scripts can call generated constructors of `NICHE_FREE` types and tagged variants only, and every bit pattern they
   can produce is valid; odd arguments (`1LL`, tables, references) only raise. No ctype object, raw or `const`, enum or
@@ -1456,7 +1472,7 @@ for e, t, v in query(Transform, Velocity) do              -- one C call per tabl
   t.translation = t.translation + v.linear * dt          -- 2 Vec3 loads (sunk), maths (E), 3 leaf stores + tick
 end
 ```
-No call per entity. A C thunk in the body would cost its call and reload the epochs every iteration; native bodies
+No call per entity. A C thunk in the body would cost its call and reload the epoch every iteration; native bodies
 avoid both.
 
 **U2: one entity**
