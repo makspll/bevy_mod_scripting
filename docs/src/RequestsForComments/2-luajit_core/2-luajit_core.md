@@ -35,7 +35,9 @@ with a C layout (B).
 
 ### JIT rule
 Hot code must stay inside a compiled trace:
-- metamethods are Lua functions doing only FFI loads and stores, C calls and Lua calls: no C to Rust calls, no varargs;
+- the runtime's metamethods on references and native values (`__index`, `__newindex`, operators: A.5, A.6, B.1) are
+  Lua functions doing only FFI loads and stores, C calls and Lua calls on their fast path: no C to Rust calls, no
+  varargs. Their slow path (`erased_get`, `erased_set`) is a C to Rust call and ends the trace;
 - C thunks never touch the `lua_State`, the world or script code: they are opt-in, for world-free functions only (D).
   A thunk that reached the world could run hooks and observers, i.e. script code, inside an FFI call: re-entering the
   `lua_State` from an FFI call crashes LuaJIT (verified, JIT on and off), and a Lua error would unwind over Rust frames;
@@ -48,7 +50,7 @@ Hot code must stay inside a compiled trace:
 | # | invariant | enforced by |
 |---|---|---|
 | I1 | a cached address is used only while its epochs are current | an epoch check before every typed load and store |
-| I2 | no Rust reference is alive while Lua runs | Rust claims, reads the address, releases; only the address escapes |
+| I2 | no Rust reference is alive while Lua runs | every resolve (in `erased_get`/`erased_set`, `FromScript`, batch fills) claims, reads the address, releases; only the address reaches Lua |
 | I3 | scripts never hold a ctype, a raw pointer, or a constructor that skips validation | every ctype scripts' values have only scalar fields (A.2, B.1); scripts construct values through constructor functions, never ctype objects (B.2); batches and ctypes live in upvalues; the script boundary ([Soundness](#soundness)) |
 | I4 | Rust never reads an invalid bit pattern | stores only through scalar leaf types, each byte of world memory through exactly one scalar type (B.1); `const` fields for types that could break (B) |
 | I5 | a reference to a freed allocation is an error, never UB | generational allocation ids (A.4) |
@@ -69,8 +71,10 @@ local function current(c)   -- cost: 3 loads + 3 compares; hoisted out of loops 
   return c.address ~= 0 and c.structural == STRUCTURAL[0] and c.context == CONTEXT[0]
 end
 ```
-- `structural` covers what the world does to rows. Structural changes reachable from scripts go through a global write
-  claim; `as_unsafe_world_cell` bypasses that, so CI runs a mode that re-resolves every cached address.
+- `structural` covers what the world does to rows. Structural changes a script can cause (`world.spawn`, `despawn`,
+  `insert_component` through BMS' world functions) take a global write claim, which is where BMS bumps the counter.
+  Rust code reaching the world through `as_unsafe_world_cell` (user bindings, BMS internals) skips that claim and could
+  move rows without a bump, so CI runs a mode in which `current` always fails and every access re-resolves.
 - One counter for rows and resources (SF2): resource inserts are rare, so the false invalidations they cause in
   component caches don't matter. Assets need no bump: asset references never cache an address (A.6), since
   `Assets::add` needs only `&mut Assets<T>`, a resource write claim BMS can't hook.
@@ -122,9 +126,11 @@ end
   contexts moves when the `Vec` grows; `world.remove_resource::<StructuralEpoch>()` frees the resource's storage.
   Either leaves the prelude's pointer dangling (reasoned). Replacing the resource leaves the pointer valid but unwatched:
   `EntryFrame::new` checks `Arc::ptr_eq`.
-- A loop that makes a C call reloads the epochs every iteration: LuaJIT assumes the call may have written them.
-- The converse: Rust that runs inside Lua without a call in the trace (`ffi.gc` finalisers, mlua userdata `Drop`,
-  hooks) must never move rows, free slots or bump an epoch, since a hoisted check would miss it.
+- In a compiled script loop, LuaJIT hoists the `current` loads out of the loop when the body makes no call. A loop body
+  that makes a C call (a C thunk) reloads the epochs every iteration: LuaJIT assumes the call may have written them.
+- The converse: Rust that runs while a trace executes without appearing in it as a call must never move rows, free
+  slots or bump an epoch, since a hoisted check would miss it. That's `ffi.gc` finalisers (`bms_release_ref`, run by
+  the GC at any allocation), mlua userdata `Drop`, and debug hooks.
 
 ---
 
@@ -200,7 +206,8 @@ Why, by what a cdata does before any metamethod runs (all verified):
 - The view is private because the ctypes are unreachable from scripts (Soundness); its `identity[N]` array is never
   handed out.
 - One generic ctype for every reference; its metamethods dispatch on `type_index` (R5).
-- Copies are bytewise on both sides, and a reference built inside a trace is allocation-sunk.
+- Copying a reference is a byte copy, both in Lua (`REF_CT(other)`, as the iterator does with `term.template`) and in
+  Rust (`Copy`); a reference built inside a trace is allocation-sunk.
 
 **Rust checks a cdata's ctype before reading it (SF1).** An erased call receives cdata as a bare pointer, so Rust reads
 the ctype id LuaJIT keeps in front of every cdata:
@@ -327,8 +334,11 @@ pub struct StrongRef(ReflectReference);   // Clone retains, Drop releases: the O
   retained slot, whose holders are gone, never a floating one. A release
   never touches `slots`: the GC runs finalisers inside any Lua allocation, including while Rust holds
   `&mut ReflectAllocator` mid C to Rust call, and a `StrongRef` can drop on another thread while `slots` reallocates.
-  `retain` takes the allocator's read lock and is never called from a finaliser.
-- An owned value is written in place (`try_apply`), never re-boxed: caches hold the `Box`'s address.
+  `retain` (called by `push_counted` and `StrongRef::clone`) takes the allocator's read lock and is never called from a
+  finaliser.
+- When `erased_set` or an erased function replaces a whole owned value, Rust writes it into the existing `Box`
+  (`try_apply`), never a new one: references derived from it (`v.inner`) cache addresses inside that `Box`, and a new
+  `Box` would leave them pointing at freed memory while their epochs still look current.
 
 **Native values aren't allocations (R1).** `Vec3(1, 2, 3)` is a by-value cdata owned by the Lua GC: no slot, no
 count, sunk inside traces. When Rust needs one:
@@ -349,8 +359,10 @@ end
 ```
 - One output slot per native value in the return; numbers and strings are pushed as usual, references by `push_ref`.
 - `rust_fn` is only reachable through the wrapper's upvalue: a script passing a string would make Rust write into it.
-- Rust writes the result last, just before returning. Types known only at runtime use a per-state `RET` buffer and
-  `ffi.copy`.
+- Return types known only at runtime (a reflected function returning a `ScriptValue` that turns out native) have no
+  generated slot: Rust writes them into a per-state `RET` buffer and the wrapper `ffi.copy`s them out. The erased
+  function writes `RET` as its last step, after its body: the body can run script code (an observer) that makes its own
+  erased calls, which use the same `RET`.
 - A startup check reads a known `Vec3` through `lua_topointer`; LuaJIT 2.0 returned the object header instead.
 
 ### A.5 Reads
@@ -417,7 +429,8 @@ Why a typed store is sound:
 - **Claims:** only a resolve that took the claim fills a cache, and the cache dies with the callback (`context`).
   Rust code that borrows the value and calls back into Lua bumps `context`, so the reference re-resolves and re-claims,
   and fails if the access conflicts.
-- **Aliasing (I2):** Rust borrows only during C calls and C to Rust calls, while Lua is suspended.
+- **Aliasing (I2):** a typed store happens in Lua, and Rust borrows world memory only inside C calls and C to Rust
+  calls, while Lua is suspended, so the store never overlaps a Rust borrow.
 - **Typed access is granted, never revoked.** A reference gets `TYPED_READ` / `TYPED_WRITE` only from the resolve
   that proved them; everything else goes erased, where Rust checks as today:
 
@@ -668,7 +681,8 @@ can't spawn either. Stamping the batch's epoch makes references from earlier row
   hence `cast(UPTR, ...)`. Pointer arithmetic scales by the pointee: `term.changed + t * TICK_SIZE` on a `Tick*` would
   point `TICK_SIZE` times too far, and the tick store would land outside the column.
 - Scripts only get the iterator: handing them columns would allow unguarded out-of-bounds access (C1).
-- `Children` and event buffers use the same batches internally.
+- Iterating `Children` (`for child in children(e)`) and the events a callback reads (`for ev in events(Damaged)`) use
+  the same batch buffers and iterator checks internally.
 
 ---
 
@@ -710,11 +724,14 @@ end
 - Struct arguments are a reference's cached address or a by-value cdata's own address. A reference is passed only when
   `current` holds, its guards match and it has `TYPED_READ` (`TYPED_WRITE` for `&mut`), otherwise the call goes
   erased; for `&mut` the wrapper writes its `changed_tick`.
-- At most one `&mut` argument; the others are copied first, so a `&` and a `&mut` never alias.
+- A thunk takes at most one `&mut` parameter. The wrapper passes every other reference argument as a by-value copy, so
+  in `a:add_assign(a)` the `&mut self` points into the world and the `&` operand points at a copy: the thunk never gets
+  a `&` and a `&mut` to the same bytes.
 - On a status other than `C_DONE` the wrapper raises before returning `out`, so a half-written or zeroed `out` (an
   invalid `Dir3`) never reaches a script.
 - Every `extern "C"` function Lua calls (thunks, `bms_retain_ref`, `bms_release_ref` as a finaliser, epoch getters)
-  catches panics: unwinding into LuaJIT is UB. `EntryFrame`'s `Drop` still runs for panics in erased calls.
+  catches panics: unwinding into LuaJIT is UB. Erased calls are mlua callbacks, which already turn a panic into a Lua
+  error; when that error ends the entry, the unwinding Rust code that started it drops its `EntryFrame` (§0) as usual.
 - A `const` copy (B.1) is refused as a `&mut` argument: LuaJIT passes a `const V3` cdata to a `V3*` parameter without
   complaint (verified), and the write would be lost.
 - A function with any non-native argument stays erased; a native implementation (E) is preferred over the C thunk.
@@ -795,8 +812,9 @@ impl Vec3 { fn add(a: Vec3, b: Vec3) -> Vec3 { a + b } }
 -- natives/vec3.lua
 return { add = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end }
 ```
-- A body follows the JIT rule, touches only native fields, builds values only through constructors B allows, and never
-  creates references. Its arguments get the same guards as C thunk wrappers (D4).
+- A body follows the JIT rule and touches only native fields. It gets the raw ctypes through its prologue, but calls
+  one directly only for `NICHE_FREE` types, where every bit pattern is valid; `Dir3`, niche and enum values it builds
+  through a validating constructor (B.2). It never creates references. Its arguments get the same guards as C thunk wrappers (D4).
 - Bodies are written by hand (E4) and covered by script tests against known results, with no separate drift check (E3).
   `+ - * /` and `sqrt` match f32 exactly when computed in double and rounded on store; fused and transcendental
   operations may not, so their tests matter most.
@@ -898,13 +916,14 @@ getmetatable("").__metatable = false   -- its __index is the host's string table
   ordinary functions a script can call with anything. An iterator that took its row from the generic `for` control
   variable read `column[-1e6]` when called as `iter(nil, -1e6)` (verified: a segfault); iterators keep their position
   in an upvalue and bounds-check it (C).
-- Defence in depth: every runtime function that casts its argument to a view starts with `ffi.istype` on it. With
-  `jit.attach`, a script got the reference `__index` and called it with `0x10`: `ffi.cast(VIEW, 0x10)` read address
+- Defence in depth: every runtime function that casts its argument to a view starts with `ffi.istype` on it. Scripts
+  can't reach the metamethods today, but when `jit` was reachable, a script got them from `jit.attach`: it got the reference `__index` and called it with `0x10`: `ffi.cast(VIEW, 0x10)` read address
   0x10 (verified: a segfault). The guard folds away in traces, where the ctype is known.
 - **Erased calls convert every argument before claiming.** Converting a script table can run its `__index` or `__len`,
   i.e. script code, which may call back into Rust; with a claim or a `&mut` held, that breaks I2 (reasoned). Today's
   argument conversion already runs first; the rule keeps it so.
-- `unsafe_lua_modules` voids every guarantee here.
+- BMS' `unsafe_lua_modules` feature, which lets scripts load C modules and the unsafe standard libraries, voids every
+  guarantee here: a C module can do anything.
 - The guarantee is as strong as LuaJIT itself. LuaJIT isn't hardened as a sandbox: a JIT or parser bug is an escape this
   design can't close. Shipping a pinned, patched `luajit-src` is the mitigation.
 
