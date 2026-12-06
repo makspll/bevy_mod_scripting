@@ -193,7 +193,7 @@ let reference = value.as_reference()?.get();                // erased → typed:
 Accessing a field picks the tier per field, on the same reference:
 ```lua
 mt.__index = function(r, k)
-  local field = FIELDS[r.type_index][k]     -- { offset, ctype } for fields admitted by B, else nil (decision R5)
+  local field = FIELDS[r.type_index][k]     -- { offset, ctype } for fields admitted by B, else nil
   if field ~= nil and r.cache.address ~= 0
      and r.cache.structural == STRUCTURAL[0] and r.cache.context == CONTEXT[0] then
     return load(r, field)                   -- typed tier: compiled to a load
@@ -282,7 +282,8 @@ The base kinds never meet: each side resolves its own base, and values cross as 
   per-callback scratch table?
 - **R3:** are weak asset references (`UntypedAssetId`) acceptable? An unloaded asset becomes an access error.
 - **R4:** the floating sweep: end of callback, or end of frame?
-- **R5:** metatype dispatch: one generic ctype dispatching on `type_index`, or one ctype per Rust type?
+- **R5 (decided):** one generic `ReflectReference` ctype; metamethods dispatch on `type_index`, and read-only is a flag
+  checked in `__newindex`.
 - **R6:** fill the cache eagerly when pushing (a lookup for every reference, read or not), or lazily on first access?
 
 ---
@@ -323,20 +324,65 @@ Rust keeps the matching (`QueryState`) and the access claims, and fills one batc
 
 ## D. C thunks
 
-One generic `extern "C"` shim per registered function, generated from its argument types:
+A C thunk is an `extern "C"` function generated per registered function whose arguments and return are all native
+types. Lua calls it with a C call: compiled into the trace, no `lua_State`, no `ScriptValue`. Prototypes are typed,
+one per signature, generated from each argument's `CType` (D1).
+
+JIT constraints ([`lj_crecord.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_crecord.c#L1179-L1181),
+[`lj_opt_sink.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_opt_sink.c#L121-L126)):
+- a C call compiles only if every argument and the return are numbers, pointers or enums: structs by value abort the
+  trace (`NYICALL`);
+- any cdata whose pointer is passed to a C call can't be sunk: it becomes a real GC allocation.
+
+### D.1 Naive: structs by pointer
+```c
+int bms_vec3_scale(const Vec3C* a, float s, Vec3C* out);
+```
 ```rust
-unsafe extern "C" fn c_thunk<F: Fn(Vec3, f32) -> Vec3>(args: *const *const c_void, out: *mut c_void) -> i32 {
-    let a = *(*args.add(0) as *const Vec3);       // a typed read: I4 must hold
-    out.cast::<Vec3>().write(F::conjure()(a, *(*args.add(1) as *const f32)));
-    C_DONE
+#[no_mangle] unsafe extern "C" fn bms_vec3_scale(a: *const Vec3, s: f32, out: *mut Vec3) -> i32 {
+    out.write(Vec3::scale(*a, s));     // a typed read: I4 must hold
+    C_DONE                             // status code; panics are caught and returned as an error code
 }
 ```
-- Arguments are typed-tier addresses: a reference's current cached address, or a by-value cdata's own address.
+```lua
+Vec3.scale = function(a, s) local out = Vec3(); C.bms_vec3_scale(a, s, out); return out end
+```
+- Scalars go in registers; struct arguments are a reference's cached address or a by-value cdata's own address.
+- Every call allocates `out`, and every by-value argument passed by pointer is materialised: neither can be sunk.
 - At most one `&mut` argument; the others are copied first, so nothing aliases it.
-- The Lua wrapper has fixed arity and writes results into fresh by-value cdata, or a `ReflectReference` for functions
-  that return one.
-- Functions with any non-admitted argument use the erased tier.
-- A native implementation (E), when one exists, is picked over the C thunk.
+- Functions with any non-native argument use the erased tier; a native implementation (E) is picked over the C thunk.
+
+### D.2 Upgrade: flattened arguments and a result scratch
+Struct arguments are passed field by field as scalars, and the result goes into a scratch allocated once per wrapper.
+The wrapper then copies it into a fresh value, which the JIT can sink:
+```c
+int bms_vec3_scale(float a_x, float a_y, float a_z, float s, Vec3C* scratch);
+```
+```lua
+local SCRATCH = Vec3()                                -- allocated once; escapes, never freed
+Vec3.scale = function(a, s)
+  C.bms_vec3_scale(a.x, a.y, a.z, s, SCRATCH)         -- nothing points at `a`: it stays sinkable
+  return Vec3(SCRATCH)                                -- copy-construct from loads: sinkable
+end
+```
+- Reusing `SCRATCH` is safe: a C thunk never runs Lua code, so nothing re-enters the wrapper before the copy.
+- The wrapper constructs the overlay, scripts don't: the bytes come from Rust, and initialisation may fill `const`
+  fields.
+- Flattening is generated from the layout's field list. Kept by pointer: `&mut` arguments, references (an address into
+  the world, not an allocation), enum overlays, and types too large for the C call's argument limit.
+- Scalar returns (`length() -> f32`) need no scratch.
+
+Micro benchmark (two chained `Vec3` scales per iteration, LuaJIT 2.1 as vendored by `luajit-src`, x86-64):
+
+| variant | ns/iter | bytes allocated/iter |
+|---|---|---|
+| generic `(void**, void*)` ABI, new `out` | 41.5 | 56 |
+| D.1 typed, structs by pointer, new `out` | 39.6 | 56 |
+| D.2 typed, flattened, scratch | 4.3 | 0 |
+| native body (E) | 2.3 | 0 |
+
+The allocation was nearly all of the cost; the typed ABI alone barely helps. IR dumps confirm D.2's allocations are
+sunk and D.1's are not.
 
 ## E. Native implementations
 
@@ -510,10 +556,10 @@ gains.
 | C thunks without cached references | 14.1 | 20.6 |
 
 ## All open decisions
-- **R2–R9:** references (A.8); R1 is decided.
+- **R2–R4, R6–R9:** references (A.8); R1 and R5 are decided.
 - **L1:** gate C-side construction and setters with a marker trait (`AnyBitPattern`-like), or per-field checks only?
 - **L2:** measured offsets, or require `#[repr(C)]`?
-- **D1:** C thunk ABI: the generic `(void**, void*)` signature, or typed prototypes?
+- **D1 (decided):** typed prototypes, naive first (D.1), then flattened arguments with a result scratch (D.2).
 - **D2:** writes to a value read through a reference: copy semantics, or write-back?
 - **E1–E4:** native implementations (E.1).
 - **C1:** iteration API: hidden batches behind references (as above), or per-system batch callbacks?

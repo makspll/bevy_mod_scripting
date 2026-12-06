@@ -92,5 +92,5 @@ Rust reads one back with no decoding: `*(lua_topointer(l, idx) as *const Reflect
 ## Open
 - **R2**: dynamic keys (`list[i]`, map keys): a few inline keys in `PathId`, or intern everything per callback.
 - **R3**: weak asset ids (an unloaded asset becomes an access error).
-- **R5**: one generic ctype dispatching on `type_index` (as above), or one ctype per Rust type.
+- **R5** (decided): one generic ctype dispatching on `type_index`, as above.
 - **R6**: fill the cache eagerly on push, or lazily on first access.
