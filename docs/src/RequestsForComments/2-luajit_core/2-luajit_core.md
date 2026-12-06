@@ -684,8 +684,8 @@ C thunks alone barely help: their arguments were still userdata, converted on ev
 - R8, R9: deferred (A.8).
 - Whether a change-tick store from Lua also needs Bevy's column summary tick.
 - How native constructors check library invariants (`Dir3`).
-- SF1: how Rust checks a cdata's ctype before reading it. (a) read `ctypeid` from LuaJIT's `GCcdata` header, the
-  two bytes before the payload, layout checked at startup (R9); (b) the Lua wrapper passes `ffi.istype` results.
+- SF1: how Rust checks a cdata's ctype before reading it. (a) read `ctypeid` from LuaJIT's private `GCcdata` header
+  (6 bytes before the payload with GC64, 2 without), offset checked at startup (R9); (b) the Lua wrapper passes `ffi.istype` results.
 - SF2: what a query loop does after a structural change in its body. (a) error: "structural change during iteration,
   use commands"; (b) fetch a fresh batch and continue by entity, skipping visited ones; (c) defer script structural
   changes into commands while an iterator is live.
