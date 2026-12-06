@@ -29,7 +29,7 @@ pub struct FunctionEntry {
 
 pub struct CThunk {
     pub symbol: *const c_void,                    // extern "C", catches panics, returns a status
-    pub signature: ThunkSignature,                // per argument: flattened leaves or by pointer, &mut or not
+    pub signature: ThunkSignature,                // per argument: flattened leaves or a scratch pointer, &mut or not
 }
 
 pub struct NativeImpl {
@@ -70,25 +70,26 @@ Upholds I3: the chunk sees no globals, its names are upvalues, and it's loaded w
 script function receives the ctypes passed to it.
 
 ## C thunk wrappers
-Generated per thunk from its `ThunkSignature`:
+Generated per thunk from its `ThunkSignature`. A thunk only ever sees Lua-owned memory (D6):
 ```lua
-local SCRATCH = Vec3()                              -- one per wrapper; reachable only as an upvalue
-local function scale(a, s)
-  a = check(VEC3_CT, a)                             -- D4
-  local st = C.bms_vec3_scale(a.x, a.y, a.z, s, SCRATCH)
-  if st ~= C_DONE then raise(st) end                -- before anything is returned
-  return Vec3(SCRATCH)
+local SCRATCH_Q = Quat()                            -- one per wrapper; reachable only as an upvalue
+local function rotate_x(r, angle)                   -- &mut self
+  r = check_mut(QUAT_CT, r)                         -- a non-const value, or a reference to a Quat
+  local st = C.bms_quat_rotate_x(r.x, r.y, r.z, r.w, angle, SCRATCH_Q)   -- reference fields: typed or erased loads
+  if st ~= C_DONE then raise(st) end                -- before anything is read
+  store_self(r, SCRATCH_Q)                          -- value: leaf stores; reference: __newindex's path
 end
 ```
 What the generator guarantees:
-- every argument goes through `check(ct, a)`, which accepts a value of `ct` (`const` or not) or a reference whose
-  `type_index` is `ct`'s, using `istype` alone (I4);
-- a reference argument passed by address requires `current`, matching guards and `TYPED_READ`, or `TYPED_WRITE` for
-  `&mut`; otherwise the call goes erased (I1, F1);
-- at most one `&mut`; other reference arguments are copied to values first (I2);
-- a `const` copy is refused as `&mut`;
-- `&mut` arguments get their `changed_tick` written;
-- a non-`C_DONE` status raises before the result is read.
+- every argument goes through `check(ct, a)` (`check_mut` for `&mut`, which also refuses `const` copies): a value of
+  `ct` or a reference whose `type_index` is `ct`'s, tested with `istype` alone (D4, I4);
+- `&` arguments are flattened scalars, or, past the C call's argument limit and for enum overlays, a pointer to a
+  per-wrapper argument scratch filled by leaf loads;
+- `&mut` arguments go through their own scratch and are written back with `store_self`, so every pointer a thunk
+  gets is distinct and Lua-owned (I2);
+- a reference argument is read through `value_of` and written through `store_self`, so `current`/`writable`, guards
+  and the tick come from the same code as `__index`/`__newindex` (I1, F1);
+- a non-`C_DONE` status raises before any result is read.
 
 ## Which functions get a body
 | function | implementation | why |
