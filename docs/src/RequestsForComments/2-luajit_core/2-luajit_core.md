@@ -216,14 +216,24 @@ let r = *(payload as *const ReflectReference);               // a copy (Copy), o
 ```
 - The table is per `lua_State`: ctype ids depend on declaration order, and types are imported lazily, so id 102 can be
   `Vec3` in one state and `Quat` in another (reasoned).
-- Rust copies the reference out and never holds `&mut ReflectReference` into a cdata. A refreshed cache is written back
-  once, through the raw pointer, at the end of the call. With `&mut` into the cdata, `r.f = r`, or a table argument whose
-  `__index` touches `r` during conversion, would create a second live reference to the same bytes (reasoned).
+- **In every C to Rust call that receives a reference cdata** (`erased_get` and `erased_set` from the metamethods, and
+  `FromScript` for arguments of erased functions), Rust copies the reference out of the cdata instead of taking
+  `&mut ReflectReference` to its bytes. During such a call Lua can hand Rust the same cdata again, and a `&mut` must
+  be the only live reference to its bytes (reasoned):
+  ```lua
+  r.f = r                    -- __newindex(r, "f", r) → erased_set: the target and the value are the same cdata
+  r:apply(setmetatable({}, { __index = function() return r.health end }))
+                             -- converting the argument runs __index → erased_get(r) nested inside the outer call
+  ```
+  The copy is cheap (`ReflectReference` is `Copy`). If the call refreshed the cache, it is written back once, through
+  the raw pointer, as the call's last step, so later accesses in Lua start from the new address:
   ```rust
-  let mut r = *(payload as *const ReflectReference);          // copy out
-  let out = erased_get(&mut r, key)?;                          // may refresh r.cache
+  let mut r = *(payload as *const ReflectReference);          // copy out: these bytes belong to this call
+  let out = erased_get(&mut r, key)?;                          // may refresh r.cache; nested calls copy out their own
   write_cache(payload as *mut ReflectReference, r.cache);      // the only write into a cdata
   ```
+  If a nested call already wrote a newer cache, the outer write-back can replace it with an older one. That's safe:
+  the cache carries its epochs, so an outdated one fails `current` and re-resolves.
 A `const` copy (B.1) has its own ctype id (verified: 102 vs 111), so Rust refuses it as a `&mut` argument: the write
 would land in a throwaway copy.
 - At startup a probe cdata's id is compared with `tonumber(ffi.typeof(probe))`; a mismatch refuses to start, so a LuaJIT
