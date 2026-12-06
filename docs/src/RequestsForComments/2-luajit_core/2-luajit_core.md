@@ -47,7 +47,7 @@ Hot code must stay inside a compiled trace:
 |---|---|---|
 | I1 | a cached address is used only while its epochs are current | an epoch check before every typed load and store |
 | I2 | no Rust reference is alive while Lua runs | Rust claims, reads the address, releases; only the address escapes |
-| I3 | scripts never hold raw pointers or raw ctypes | every ctype scripts see has only scalar fields (A.2, B); batches and ctypes live in upvalues; the script boundary ([Soundness](#soundness)) |
+| I3 | scripts never hold raw pointers, view ctypes, or constructors that skip validation | every ctype scripts see has only scalar fields (A.2, B.1); scripts get constructors only for `NICHE_FREE`, non-`C_READ_ONLY` types (B.2); batches and other ctypes live in upvalues; the script boundary ([Soundness](#soundness)) |
 | I4 | Rust never reads an invalid bit pattern | stores only through field types; `const` fields for types that could break (B) |
 | I5 | a reference to a freed allocation is an error, never UB | generational allocation ids (A.4) |
 
@@ -57,7 +57,8 @@ Two counters decide whether a cached address may be used:
 static STRUCTURAL: AtomicU64;     // bumped under exclusive access by anything that can move or free memory a
                                   // base points into: archetype moves, despawns, column reallocation,
                                   // resource insert/remove, Assets<T> insert/remove
-struct LuaState { context: u64 }  // bumped every time Rust enters script code; starts at 0, nothing is cached at 0
+static NEXT_CONTEXT: AtomicU64;   // starts at 1; 0 means "never resolved"
+struct LuaState { context: u64 }  // = NEXT_CONTEXT.fetch_add(1) every time Rust enters script code
 ```
 ```lua
 local STRUCTURAL = ffi.cast("const uint64_t*", C.bms_structural_epoch())   -- read once at startup
@@ -72,6 +73,8 @@ end
   they cause in component caches don't matter.
 - `context` covers everything else Rust might do between two script entries: a reference resolved in one callback is
   re-resolved, and re-claimed, in the next.
+- Context values come from one global counter, never a per-state one. With per-state counters, a `StrongRef` cached in
+  state A's callback 5 and pushed into state B during B's callback 5 would pass `current` and skip B's access checks.
 - A loop that makes a C call reloads the epochs every iteration: LuaJIT assumes the call may have written them.
 - The converse: Rust that runs inside Lua without a call in the trace (`ffi.gc` finalisers, mlua userdata `Drop`,
   hooks) must never move rows, free slots or bump an epoch, since a hoisted check would miss it.
@@ -161,9 +164,11 @@ typedef struct GCcdata { GCRef nextgc; uint8_t marked, gct; uint16_t ctypeid; } 
 if lua_type(l, idx) != LUA_TCDATA { return Err(..) }        // lua_topointer of a table points elsewhere
 let payload = lua_topointer(l, idx) as *const u8;
 let ctype_id = *(payload.sub(CTYPEID_OFFSET) as *const u16); // 6 with GC64 (x86-64, arm64), 2 without
-let type_id = CTYPE_TO_TYPE.get(ctype_id)?;                  // filled when each native ctype is declared
+let (type_id, is_const) = CTYPE_TO_TYPE.get(ctype_id)?;      // each native ctype and its `const` qualified id
 let r = *(payload as *const ReflectReference);               // only if type_id is the reference's
 ```
+A `const` copy (B.1) has its own ctype id (verified: 102 vs 111), so Rust refuses it as a `&mut` argument: the write
+would land in a throwaway copy.
 - At startup a probe cdata's id is compared with `tonumber(ffi.typeof(probe))`; a mismatch refuses to start, so a LuaJIT
   upgrade that moves the field fails loudly. Verified at −6 for plain, 16-aligned and array cdata.
 - It can't be forged: the header is outside every payload, and scripts can't write outside a payload or name a ctype.
@@ -220,7 +225,8 @@ pub struct ReflectAllocationId { value: Arc<dyn AllocatedValue> }
 pub struct AllocationId { index: u32, generation: u32 }
 struct Slot { generation: u32, strong: AtomicU32, born: u64, claims: SharedClaims, value: Option<Box<dyn PartialReflect>> }
 ```
-A slot is freed when its count reaches 0; its generation then bumps, so every copy of the old id becomes an error (I5).
+A slot whose count reaches 0 is freed by the next sweep; its generation then bumps, so every copy of the old id becomes
+an error (I5).
 Three kinds of holder take a count:
 
 | holder | retains | releases |
@@ -233,7 +239,7 @@ Three kinds of holder take a count:
 local v = Thing.new()       -- Rust allocates (count 0) → pushed, retained → 1
 local w = v.inner           -- derived reference, same slot → 2 (R7)
 v = nil; collectgarbage()   -- → 1: w keeps the value alive
-w = nil; collectgarbage()   -- → 0: freed, generation + 1
+w = nil; collectgarbage()   -- → 0: queued; the sweep frees it, generation + 1
 ```
 ```rust
 pub enum ScriptValue { .., Reference(StrongRef), .. }
@@ -317,6 +323,8 @@ mt.__newindex = function(r, k, x)
     return erased_set(r, k, x)                                      -- C to Rust call: claims, checks, refreshes
   end
   check_guards(v, field)
+  if ffi.istype(REF_CT, x) then x = value_of(x, field) end         -- other.translation = t.translation: load the
+                                                                    -- source's value (loads, or erased if stale)
   local at = v.cache.address + field.offset
   if field.const_struct then                                        -- e.g. a Dir3 field: LuaJIT rejects the store
     if not ffi.istype(field.ct, x) then return type_error(k, x) end -- only validated constructors make this ctype
@@ -412,10 +420,10 @@ fn flat_fields(prefix: &str, base: usize, out: &mut Vec<FlatField>);
 ```
 | type | public ctype | field access |
 |---|---|---|
-| `Vec3`, `Quat`, `Dir3` (scalar fields) | unchanged: `{ float x, y, z; }` | built in: 1 load or store |
+| `Vec3`, `Quat`, `Dir3` (scalar fields) | unchanged: `{ float x, y, z; }` (`const float` for `Dir3`) | built in: 1 load or store |
 | `Mat3`, `Affine3A`, `Transform` (nested) | flattened: `{ float x_axis_x, ..., z_axis_z; }` | `__index`: `m.x_axis` builds a copy |
 | enum overlays (`Option<Vec3>`) | `const` scalars over the whole layout | `__index`/`__newindex` check the leaf's guards |
-| types with `[T; N]` fields | flattened: `data_0 .. data_N` | `__index` for `m.data[i]` |
+| types with `[T; N]` fields | flattened: `data_0 .. data_N` | `m.data` builds a `const` copy of a scalar-only `{ _0 .. _N }` ctype whose `__index` maps `[i]`; never an array cdata, which allows pointer arithmetic even when `const` |
 
 ```lua
 local CONST_VEC3 = ffi.typeof("const Vec3")    -- same struct and metatable; stores through it are errors
@@ -524,8 +532,12 @@ Vec3.scale = function(a, s)
   return out
 end
 ```
-- Struct arguments are a reference's cached address or a by-value cdata's own address.
-- At most one `&mut` argument; the others are copied first.
+- Struct arguments are a reference's cached address or a by-value cdata's own address. A reference is passed only when
+  `current` holds and its guards match, otherwise the call goes erased. As a `&mut` argument it must not be
+  `READ_ONLY`, and the wrapper writes its `changed_tick`.
+- At most one `&mut` argument; the others are copied first, so a `&` and a `&mut` never alias.
+- A `const` copy (B.1) is refused as a `&mut` argument: LuaJIT passes a `const V3` cdata to a `V3*` parameter without
+  complaint (verified), and the write would be lost.
 - A function with any non-native argument stays erased; a native implementation (E) is preferred over the C thunk.
 
 ### D.2 Flattened arguments and a result scratch
@@ -552,7 +564,8 @@ end
   end
   ```
 - Scalar results (`length() -> f32`) are returned directly.
-- References returned by a C thunk (`get_component`) use the same scratch: `REF_CT(SCRATCH_REF)`.
+- References returned by a C thunk (`get_component`) use the same scratch: `REF_CT(SCRATCH_REF)`. One with an `Owned`
+  base or a `Dynamic` path goes through `push_counted` (A.4).
 
 Micro benchmark, LuaJIT 2.1 as vendored by `luajit-src`, x86-64, 2·10⁷ iterations of:
 ```lua
@@ -647,7 +660,7 @@ load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) 
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Two review rounds; every hole below was reproduced in LuaJIT unless marked.
+Three review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -665,6 +678,10 @@ Two review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 12 | `require("ffi")` after clearing `package.loaded` rebuilds it from `package.preload` | strip `preload` too | SF3 |
 | 13 | `getfenv(f)` and `load`ed chunks see the runtime's globals | nothing privileged in globals | SF3 |
 | 14 | flattened C thunk arguments accept any cdata with the same field names (`Quat` for `Vec3`): wrong values, not UB | `istype` guards | D.2, D4 |
+| 15 | per-state `context` counters collide: a reference cached in state A passes `current` in state B and skips B's access checks (reasoned) | one global context counter | §0 |
+| 16 | a reference passed by pointer to a C thunk skipped `current`, guards and `READ_ONLY` (reasoned) | checked in the wrapper | D.1 |
+| 17 | `m.data` for an array field, even as a `const` copy, is an array cdata: pointer arithmetic | scalar-only copy with `__index` | B.1 |
+| 18 | a `const` copy passed as `&mut` (to a C thunk or an erased call) silently loses the write | refused, by ctype id | A.2, D.1 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
@@ -675,6 +692,10 @@ C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number
 - Output slots and `SCRATCH`: reachable only through wrapper upvalues; C thunks never re-enter Lua.
 - Counts: only `push_counted` builds a counted reference; scripts can't copy a cdata's bytes into a new one.
 - Guarded enum leaves: the guard checks and the access run in the same metamethod.
+- Loads through `const` pointers (the epochs) aren't treated as read-only by LuaJIT: no `READONLY` flag is emitted
+  for them, and a loop with a C call that bumps the epoch sees every bump (verified).
+- Scripts can call public constructors of `NICHE_FREE` types only; every bit pattern they can produce is valid. Enum
+  and `C_READ_ONLY` public ctypes are never handed to scripts as constructors (B.2).
 - `Dir3`'s unit length is a library invariant, not a validity one (B.2).
 
 ---
