@@ -54,14 +54,14 @@ Hot code must stay inside a compiled trace:
 ### Epochs
 Two counters decide whether a cached address may be used:
 ```rust
-static STRUCTURAL: AtomicU64;     // bumped under exclusive access by anything that can move or free memory a
-                                  // base points into: archetype moves, despawns, column reallocation,
-                                  // resource insert/remove, Assets<T> insert/remove
+struct StructuralEpoch(AtomicU64);   // one per World (a resource), never global; bumped under exclusive access by
+                                     // anything that can move or free memory a base points into: archetype moves,
+                                     // despawns, column reallocation, resource insert/remove, Assets<T> insert/remove
 static NEXT_CONTEXT: AtomicU64;   // starts at 1; 0 means "never resolved"
 struct LuaState { context: u64 }  // = NEXT_CONTEXT.fetch_add(1) every time Rust enters script code
 ```
 ```lua
-local STRUCTURAL = ffi.cast("const uint64_t*", C.bms_structural_epoch())   -- read once at startup
+local STRUCTURAL = ffi.cast("const uint64_t*", C.bms_structural_epoch(world))   -- the state's world; read once
 local CONTEXT    = ffi.cast("const uint64_t*", C.bms_context_epoch(state))
 local function current(c)   -- cost: 3 loads + 3 compares; hoisted out of loops that make no C call
   return c.address ~= 0 and c.structural == STRUCTURAL[0] and c.context == CONTEXT[0]
@@ -71,6 +71,9 @@ end
   claim; `as_unsafe_world_cell` bypasses that, so CI runs a mode that re-resolves every cached address.
 - One counter for rows, resources and assets (SF2): asset and resource inserts are rare, so the false invalidations
   they cause in component caches don't matter.
+- One counter per `World`: with pipelined rendering the render world spawns and despawns every frame, in parallel with
+  the main world's scripts. A global counter would invalidate every main-world cache mid-callback and make every query
+  loop fail with a spurious SF2 error. A per-world counter is never bumped while that world's scripts run.
 - `context` covers everything else Rust might do between two script entries: a reference resolved in one callback is
   re-resolved, and re-claimed, in the next.
 - Context values come from one global counter, never a per-state one. With per-state counters, a `StrongRef` cached in
@@ -285,7 +288,8 @@ Each field picks its tier on the same reference:
 ```lua
 mt.__index = function(r, k)
   local v = ffi.cast(VIEW, r)
-  local field = FIELDS[v.type_index][k]     -- { offset, ptr_ct, reference, guards }; folds when k is a constant
+  local field = FIELDS[v.type_index][k]     -- { offset, ptr_ct, reference, guards }; folds when k is a constant;
+                                            -- built from flat_fields: each path prefix ("x_axis") is a `reference` entry
   if field ~= nil and current(v.cache) then
     check_guards(v, field)                  -- per guard: 1 load + 1 compare; wrong variant is an error
     if field.reference then                 -- a native struct field: a child reference (A.6)
@@ -326,8 +330,8 @@ mt.__newindex = function(r, k, x)
   end
   check_guards(v, field)
   if ffi.istype(REF_CT, x) then x = value_of(x, field) end         -- other.translation = t.translation: the source's
-                                                                    -- type_index must equal the field's, then its value
-                                                                    -- is loaded (or read erased if stale)
+                                                                    -- type_index must equal the field's and its guards
+                                                                    -- match; then its value is loaded (erased if stale)
   local at = v.cache.address + field.offset
   if field.const_struct then                                        -- e.g. a Dir3 field: LuaJIT rejects the store
     if not ffi.istype(field.ct, x) then return type_error(k, x) end -- only validated constructors make this ctype
@@ -496,20 +500,27 @@ for e, t, v in query(Transform, Velocity) do ... end
 }
 ```
 ```lua
--- inside the iterator, per row; the batch is an upvalue scripts can't reach (I3)
-if STRUCTURAL[0] ~= batch.structural then                -- SF2; 1 load + 1 compare, hoisted if the body makes no C call
-  error("structural change during query iteration: use commands")
+local function make_iter(batch)                            -- the batch is an upvalue scripts can't reach (I3)
+  local row = -1                                            -- position in an upvalue: arguments are ignored, since
+  return function()                                         -- a script can call the iterator directly
+    row = row + 1
+    if row >= batch.len then return nil end                 -- (moving to the next batch omitted)
+    if STRUCTURAL[0] ~= batch.structural then               -- SF2; 1 load + 1 compare, hoisted if the body makes no C call
+      error("structural change during query iteration: use commands")
+    end
+    if CONTEXT[0] ~= batch.context then                     -- the batch's buffers live only for its callback
+      error("query iterator used outside the callback that created it")
+    end
+    -- per term:
+    local r = REF_CT(term.template)                         -- copy: sunk
+    local v = cast(VIEW, r)
+    v.cache.address      = term.column + row * SIZE         -- cost: a multiply-add
+    v.cache.changed_tick = term.changed + row * TICK_SIZE
+    v.cache.structural   = batch.structural                 -- the batch's epoch, never STRUCTURAL[0]
+    patch_entity(v, batch.entities[row])                    -- one store at a startup-checked offset in `identity`
+    return batch.entities[row], r --[[, ...]]
+  end
 end
-if CONTEXT[0] ~= batch.context then                      -- the batch's buffers live only for its callback
-  error("query iterator used outside the callback that created it")
-end
--- per term
-local r = REF_CT(term.template)                          -- copy: sunk
-local v = ffi.cast(VIEW, r)
-v.cache.address      = term.column + row * SIZE          -- cost: a multiply-add
-v.cache.changed_tick = term.changed + row * TICK_SIZE
-v.cache.structural   = batch.structural                  -- the batch's epoch, never STRUCTURAL[0]
-patch_entity(v, batch.entities[row])                     -- one store at a startup-checked offset in `identity`
 ```
 A structural change in the loop body (`world.spawn`, `world.despawn`, and with one counter also `assets.add` or
 `insert_resource`) can reallocate the columns and the entity list the batch points into. The iterator errors on the
@@ -678,13 +689,24 @@ load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) 
   both are holes in BMS today, independent of this RFC.
 - What a script can still hold doesn't lead to a ctype: `getmetatable(cdata)` returns the string `"ffi"`, and a cdata
   has no constructor field.
+- **Runtime Lua reads no globals at call time.** Scripts share `bit`, `math`, `string` and `_G` with the runtime and can
+  patch them: with `bit.band = function() return 0 end`, a `__newindex` that calls the global `bit.band` lets a script
+  write through a `READ_ONLY` reference (verified). The prelude captures everything into locals first, which also
+  makes `setfenv` on a runtime function harmless:
+  ```lua
+  local band, istype, cast, error, type = bit.band, ffi.istype, ffi.cast, error, type
+  ```
+- **Script-callable runtime functions trust none of their arguments.** Wrappers, iterators and native bodies are
+  ordinary functions a script can call with anything. An iterator that took its row from the generic `for` control
+  variable read `column[-1e6]` when called as `iter(nil, -1e6)` (verified: a segfault); iterators keep their position
+  in an upvalue and bounds-check it (C).
 - Defence in depth: every runtime function that casts its argument to a view starts with `ffi.istype` on it. With
   `jit.attach`, a script got the reference `__index` and called it with `0x10`: `ffi.cast(VIEW, 0x10)` read address
   0x10 (verified: a segfault). The guard folds away in traces, where the ctype is known.
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Five review rounds; every hole below was reproduced in LuaJIT unless marked.
+Six review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -714,6 +736,10 @@ Five review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 24 | `release` decremented the count inside `slots` from a finaliser (while Rust may hold `&mut`) or another thread (while `slots` reallocates) (reasoned) | release only enqueues; the sweep decrements | A.4 |
 | 25 | a panic in a finaliser or epoch getter would unwind into LuaJIT (reasoned) | every `extern "C"` function catches panics | D.1 |
 | 26 | a failed C thunk could still return its zeroed `out` slot, an invalid `Dir3` (reasoned) | raise before returning `out` | D.1 |
+| 27 | runtime Lua looked up globals at call time: a script patching `bit.band` bypassed `READ_ONLY` | capture every global in the prelude | SF3 |
+| 28 | a query iterator trusted its control variable: `iter(nil, -1e6)` read out of bounds | position in an upvalue, bounds-checked | C |
+| 29 | a global `STRUCTURAL` is bumped by the render world in parallel: spurious SF2 errors in every query loop (reasoned) | one counter per `World` | §0 |
+| 30 | `value_of` checked the source's type but not its enum guards (reasoned) | guards checked too | A.6 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
