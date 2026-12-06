@@ -751,6 +751,21 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
   ```lua
   local band, istype, cast, error, type = bit.band, ffi.istype, ffi.cast, error, type
   ```
+- **Shared modules are read-only to scripts.** Scripts in a shared state could otherwise patch `math` or `string` under
+  each other (a bug between scripts, not UB: the runtime holds the originals). `math`, `bit`, `string`, `table`, `os`,
+  `io` and `coroutine` become proxies, and `rawset` refuses them; it still works on scripts' own tables (verified).
+  A lookup through the proxy's `__index` table costs nothing measurable in traces (0.071 vs 0.073 s for 10⁸ calls).
+  ```lua
+  local FROZEN = setmetatable({}, { __mode = "k" })
+  local function freeze(t)
+    local p = setmetatable({}, { __index = t, __newindex = read_only_error, __metatable = false })
+    FROZEN[p] = true; return p
+  end
+  rawset = function(t, k, v) if FROZEN[t] then read_only_error() end return raw_rawset(t, k, v) end
+  ```
+  Limits: `pairs(math)` is empty (LuaJIT has no `__pairs` without 5.2 compatibility); `table.insert(math, f)` still
+  writes integer keys into the proxy, which shadow nothing; `_G` and `package` stay writable, since scripts define
+  callbacks as globals and `require` writes `package.loaded`.
 - **Script-callable runtime functions trust none of their arguments.** Wrappers, iterators and native bodies are
   ordinary functions a script can call with anything. An iterator that took its row from the generic `for` control
   variable read `column[-1e6]` when called as `iter(nil, -1e6)` (verified: a segfault); iterators keep their position
@@ -981,7 +996,7 @@ C thunks alone barely help: their arguments were still userdata, converted on ev
 | D4 | C thunk and native body wrappers guard arguments with `ffi.istype`, accepting matching references | D.2 |
 | SF1 | Rust reads the ctype id from LuaJIT's `GCcdata` header, offset checked at startup | A.2 |
 | SF2 | a structural change inside a query loop is an error; one `structural` counter | C |
-| SF3 | the runtime strips `ffi`, `debug`, `jit`, `newproxy` and binary chunks (including via `require`); nothing privileged in globals or native body environments | Soundness |
+| SF3 | the runtime strips `ffi`, `debug`, `jit`, `newproxy` and binary chunks (including via `require`); nothing privileged in globals or native body environments; shared modules are read-only proxies, `rawset` wrapped to refuse them | Soundness |
 
 **Open**
 - R8: deferred (A.8).
