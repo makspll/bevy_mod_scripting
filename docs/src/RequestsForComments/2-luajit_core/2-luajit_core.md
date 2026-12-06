@@ -628,8 +628,8 @@ end
   folds away in traces: measured 2.80 vs 2.84 ns/iter.
   ```lua
   local function arg_vec3(a)   -- a Vec3 value (const or not), or a reference whose target is a Vec3
-    if ffi.istype(VEC3_CT, a) then return a end
-    if ffi.istype(REF_CT, a) and ffi.cast(VIEW, a).type_index == VEC3_INDEX then return a end
+    if istype(VEC3_CT, a) then return a end
+    if istype(REF_CT, a) and cast(VIEW, a).type_index == VEC3_INDEX then return a end
     error("expected Vec3")
   end
   ```
@@ -701,6 +701,9 @@ return { add = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end }
   local Vec3, Dir3C, sqrt, band = ...      -- the ctypes and captured functions the file declares it needs
   return { add = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end }
   ```
+- The runtime loads bodies with the `raw_load` it captured, never the global `load`: types are imported lazily, after
+  scripts ran, and a script that replaced `load` received the raw ctypes the runtime passes to the chunk (verified: a
+  zero `NonZeroU32C`).
 
 ---
 
@@ -759,7 +762,7 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Twelve review rounds; every hole below was reproduced in LuaJIT unless marked.
+Thirteen review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -812,6 +815,7 @@ Twelve review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 47 | an array copy's `[i]` implemented as `cast(ptr, a)[i]` reads `a[1e5]` | name table | B.1 |
 | 48 | `FIELDS[type_index][k]` indexed nil for non-native types instead of going erased (a bug, not UB) | an empty table per type | A.5 |
 | 49 | Lua run outside a BMS entry (a user's `mlua` call from a system holding `&mut T`) kept the last callback's context: its caches passed `current` and stored into the borrowed component (reasoned) | fresh context on the outermost exit; thunks error without an entry | §0, D |
+| 50 | bodies were loaded through the global `load` when a type is imported, possibly after scripts ran: a script's `load` received the raw ctypes passed to the chunk | the prelude's `raw_load` | E, 03 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.

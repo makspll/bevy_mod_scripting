@@ -13,10 +13,10 @@ registry.register("add", |a: Val<Vec3>, b: Val<Vec3>| Val::new(*a + *b));
 impl Vec3 { fn add(a: Vec3, b: Vec3) -> Vec3 { a + b } }
 ```
 ```lua
--- natives/vec3.lua
+-- natives/vec3.lua; the runtime prepends `local Vec3, sqrt = ...` and loads it with an empty env (no globals)
 return {
   add    = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end,   -- 3 adds, result sunk
-  length = function(v) return math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) end,
+  length = function(v) return sqrt(v.x * v.x + v.y * v.y + v.z * v.z) end,
 }
 ```
 ```lua
@@ -53,9 +53,11 @@ impl FunctionRegistry {
 
 ## Lua side
 ```lua
--- once per type, when its metatable is built
+-- once per type, when its metatable is built: possibly after scripts ran, so only prelude locals (raw_load, not `load`)
 local function pick(entry)
-  if entry.native  then return load(entry.native)() end             -- inlined by the JIT
+  if entry.native then                                               -- inlined by the JIT
+    return raw_load(PROLOGUE .. entry.native, "=native", "t", {})(Vec3, sqrt)
+  end
   if entry.thunked then return c_thunk_wrapper(entry.thunked) end   -- one C call (D.2); args guarded (D4)
   return erased_call(entry.name)                                     -- one C to Rust call
 end
