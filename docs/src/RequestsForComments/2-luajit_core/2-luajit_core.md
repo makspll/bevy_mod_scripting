@@ -703,9 +703,10 @@ return { add = function(a, b) return Vec3(a.x + b.x, a.y + b.y, a.z + b.z) end }
 - Bodies are trusted code with access to the raw ctypes. `set_native` is a Rust API only, never a reflected function
   scripts can call.
 - Bodies read no globals: the runtime loads each file with an empty environment and a generated prologue, so every name
-  is a chunk local, i.e. an upvalue of the bodies. Scripts reach the bodies (`Vec3.length` is one), and with globals
-  `getfenv(Vec3.length)` would return the environment holding the raw ctypes (a zero-filled `NonZeroU32C()`), and
-  `setfenv` would swap `Vec3` or `math.sqrt` under a validating constructor (both verified).
+  is a chunk local, i.e. an upvalue of the bodies. Scripts reach the bodies (`Vec3.length` is one); with an environment
+  holding the raw ctypes, `getfenv(Vec3.length)` would hand out a zero-filled `NonZeroU32C()`, and `setfenv` would swap
+  `Vec3` or `math.sqrt` under a validating constructor (both verified while `getfenv` was reachable; it isn't
+  allowlisted now, SF3, so this is the second line of defence).
   ```lua
   -- what the runtime loads for natives/vec3.lua (raw_load: text mode, empty env)
   local Vec3, Dir3C, sqrt, band = ...      -- the ctypes and captured functions the file declares it needs
@@ -722,71 +723,74 @@ Scripts are untrusted: no Lua a script can write may cause UB. Trusted: Rust, th
 wrappers, iterators), native bodies (E).
 
 ### Script boundary (SF3)
-Everything in this RFC assumes scripts can't reach the FFI or inspect closures. Nothing privileged stays reachable from
-globals: before any script runs, the runtime captures what it needs into locals and upvalues, then strips:
-
-| stripped | from | because |
-|---|---|---|
-| `ffi` | `_G`, `package.loaded`, **`package.preload`** | `ffi.cast`/`ffi.new` reach any address and ctype; with only `loaded` cleared, `require("ffi")` rebuilds it from `preload` (verified) |
-| `debug` | `_G`, `package.loaded` | `debug.getupvalue` reads the raw ctypes, `VIEW` and batches out of any wrapper |
-| `jit`, with `jit.util` | `_G`, `package.loaded`, `package.preload` | `jit.util.tracek` returns a trace's constants: a native `Dir3` constructor's trace hands out the raw ctype; `jit.attach` passes the functions being compiled, including the runtime's metamethods (both verified) |
-| binary chunks | `load`, `loadstring` wrapped: text mode only (`dofile`, `loadfile` stripped, SF4); the Lua file searcher in `package.loaders` replaced by a text-mode one | LuaJIT doesn't verify bytecode: crafted bytecode reads and writes memory. With only `load` wrapped, a script writes `string.dump` output to a file with `io` and `require`s it: the bytecode runs (verified) |
-| `io`; `os` except `time`, `clock`, `date`, `difftime` | `_G`, `package.loaded` | `io.open("/proc/self/mem", "r+b")` writes any address (verified); `io.popen` and `os.execute` run programs. Users opt back in per state and lose the guarantee (SF4) |
-| `newproxy` | `_G` | its `__gc` runs script code at any allocation, including one inside a runtime metamethod between `current` and the store: a finaliser calling `world.despawn` frees the column the store then writes (verified: the epoch moved between check and store). Lua 5.1 tables have no `__gc`, so this is the only way scripts get finalisers |
-
-```lua
--- runtime prelude, before any script
-local ffi = require("ffi")                                           -- kept in a local of the runtime chunk
-_G.ffi, _G.debug, _G.jit, _G.newproxy = nil, nil, nil, nil
-package.loaded.ffi, package.preload.ffi = nil, nil
-package.loaded.jit = nil
-for _, m in ipairs({ "jit.util", "jit.profile", "jit.opt" }) do package.loaded[m], package.preload[m] = nil, nil end
-local raw_load = load
-load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) end   -- likewise loadstring
-package.loaders[2] = text_only_lua_searcher        -- reads the file with the captured io.open, then raw_load(.., "t");
-                                                   -- only under the app's script roots: ignores package.path (scripts
-                                                   -- can rewrite it), rejects absolute paths and ".."
-_G.dofile, _G.loadfile = nil, nil                  -- SF4: no filesystem access beyond require
-_G.io, package.loaded.io = nil, nil
-_G.os = { time = os.time, clock = os.clock, date = os.date, difftime = os.difftime }
-package.loaded.os = _G.os                          -- then frozen with the other shared modules
+Everything in this RFC assumes scripts can't reach the FFI or inspect closures. The host and scripts use different
+global tables: the runtime prelude runs against the real `_G`, captures what it needs into upvalues, and then BMS
+swaps the state's global table for an **allowlisted script environment**, one per context:
+```rust
+let runtime: Table = lua.load(PRELUDE).call(())?;   // real _G: `local ffi = require("ffi")`, closures over it
+let make_type: Function = runtime.get("make_type")?; // entry points kept as registry references, never globals
+lua.set_globals(script_env)?;                       // mlua: lua_replace(L, LUA_GLOBALSINDEX)
 ```
-- Since globals hold nothing privileged, `getfenv(any_runtime_function)` and chunks `load`ed with the global environment
-  find nothing either (both verified to see the runtime's globals).
+```lua
+-- built by the prelude; one table per context, so a shared context still shares its globals
+local env = {
+  _VERSION = _VERSION, assert = assert, error = error, ipairs = ipairs, next = next, pairs = pairs,
+  pcall = pcall, xpcall = xpcall, print = print, select = select, tonumber = tonumber, tostring = tostring,
+  type = type, unpack = unpack, getmetatable = getmetatable, setmetatable = setmetatable,
+  rawget = rawget, rawset = rawset, rawequal = rawequal,
+  math = copy(math), string = copy(string), table = copy(table), coroutine = copy(coroutine), bit = copy(bit),
+  os = { time = os.time, clock = os.clock, date = checked_date, difftime = os.difftime },
+  load       = function(c, n, _, e) return raw_load(c, n, "t", e or env) end,   -- text only; default env: env
+  loadstring = function(s, n) return raw_load(s, n, "t", env) end,
+  require    = script_require,      -- script roots only, own cache; never the registry's package.loaded
+  import_namespace = .., export_namespace = .., register_callback = ..,   -- BMS' globals (Rust functions)
+}
+env._G = env
+getmetatable("").__metatable = false   -- its __index is the host's string table
+```
+- **Anything not listed doesn't exist for scripts**: `ffi`, `jit`, `debug`, `io`, `package`, `dofile`, `loadfile`,
+  `getfenv`, `setfenv`, `newproxy`, `collectgarbage`, `module`, the rest of `os`. A stripped list had to name every
+  dangerous global, and twelve review findings were entries it missed (`package.preload`, `jit.attach`, `newproxy`,
+  `io` through `/proc/self/mem`, bytecode through `require`, ...). The same allowlist suits other runtimes later (SF4).
+- **Initializers and callbacks are unchanged.** `lua.globals()` reads `LUA_GLOBALSINDEX`, now the script environment:
+  `globals().set("my_api", ..)` in a context initializer and `globals().raw_get("on_update")` in `lua_handler` both
+  use it. Initializers run after the swap.
+- **Routes from a script environment to the host table**, each tested with only the allowlist above:
+
+  | route | reaches | closed by |
+  |---|---|---|
+  | `load(src)` with no env | the current global table | the swap; the wrapper defaults to `env` anyway |
+  | a new coroutine | inherits the current global table | the swap |
+  | `getfenv(0)`, `getfenv(runtime_fn)` | the current global table; the host `_G` for prelude closures | not allowlisted |
+  | the real `require` | `package.loaded.ffi` in the registry | `script_require` |
+  | `getmetatable("")` | the host's `string` table, as `__index` | `__metatable = false` |
+  | `debug.getupvalue`, `debug.getregistry` | the runtime's upvalues; the registry with `make_type` | not allowlisted |
+  | `jit.util.tracek`, `jit.attach` | trace constants (a raw ctype); the runtime's metamethods | not allowlisted |
+- **Module tables are plain copies per context.** Patching `math.sqrt` affects that context's scripts only, as any
+  shared global does; the runtime holds its own captured functions. No read-only proxies, no wrapped `rawset`.
+- **Every C library function in the allowlist must find the globals it uses in `env`**: LuaJIT's `print` looks up
+  `tostring` through the current global table (verified: "attempt to call a nil value" without it).
+- **Allowlisted C functions must not pass script strings to libc unchecked.** LuaJIT's `os.date` hands its format
+  straight to `strftime` (`lib_os.c`, `os_date`); an invalid conversion specifier is undefined behaviour in C, and the
+  MSVC runtime aborts the process on one. Lua 5.2 added a check for exactly this. `checked_date` allows only the C89
+  specifiers (`%a %A %b %B %c %d %H %I %j %m %M %p %S %U %w %W %x %X %y %Y %Z %%`) before calling `os.date`
+  (reasoned from the source). The rest raise on bad input (verified): `string.format` (`%n`, `%5$s`, `%999999d`,
+  `%ls`), `tonumber` bases, `unpack` of 10⁹ values.
+- Binary chunks: LuaJIT doesn't verify bytecode, and crafted bytecode reads and writes memory, so `load` is text mode
+  and `script_require` reads source only. `string.dump` stays: its output can't be loaded.
+- **Never into `env` or a namespace table:** `make_type`, the prelude's runtime table, or anything that calls them with
+  script-chosen arguments. `make_type(idx, src)` runs `src` with the raw ctypes as arguments.
+- **The runtime never hands a privileged value to script code**: no `return C`, no ctype in an error's arguments, no
+  `callback(VIEW)`. Upvalues are reachable only through `debug` and `jit`, so this is the remaining way to leak them.
+- **Runtime Lua reads only upvalues.** Prelude closures keep the host `_G` as their environment, which scripts can't
+  reach, but runtime chunks loaded after the swap (native bodies, E) would get `env`. Native bodies get an empty
+  environment and their names as chunk arguments.
 - mlua's safe mode refuses to load `ffi`, so BMS creates the state with `Lua::unsafe_new_with(StdLib::ALL_SAFE |
-  StdLib::FFI)`, disables C modules itself (`package.loadlib`, the C searchers) and strips as above.
+  StdLib::FFI)` and disables C modules (`package.loadlib`, the C searchers) in the host table.
 - mlua's `Lua::new()`, used today, already loads `jit` and accepts binary chunks (`load(string.dump(f))` verified):
   both are holes in BMS today, independent of this RFC.
 - What a script can still hold doesn't lead to a ctype: `getmetatable(cdata)` returns the string `"ffi"`, and a cdata
   has no constructor field.
-- **Runtime Lua reads no globals at call time.** Scripts share `bit`, `math`, `string` and `_G` with the runtime and can
-  patch them: with `bit.band = function() return 0 end`, a `__newindex` that calls the global `bit.band` lets a script
-  write through a `READ_ONLY` reference (verified). The prelude captures everything into locals first, which also
-  makes `getfenv`/`setfenv` on a runtime function or native body harmless (E):
-  ```lua
-  local band, istype, cast, error, type = bit.band, ffi.istype, ffi.cast, error, type
-  ```
-- **Shared modules are read-only to scripts.** Scripts in a shared state could otherwise patch `math` or `string` under
-  each other (a bug between scripts, not UB: the runtime holds the originals). `math`, `bit`, `string`, `table`, `os`
-  and `coroutine` become proxies, and `rawset` refuses them; it still works on scripts' own tables (verified).
-  A lookup through the proxy's `__index` table costs nothing measurable in traces (0.071 vs 0.073 s for 10⁸ calls).
-  ```lua
-  local FROZEN = setmetatable({}, { __mode = "k" })
-  local function freeze(t)
-    local p = setmetatable({}, { __index = t, __newindex = read_only_error, __metatable = false })
-    FROZEN[p] = true; return p
-  end
-  rawset = function(t, k, v) if FROZEN[t] then read_only_error() end return raw_rawset(t, k, v) end
-  for _, name in ipairs(SHARED) do                 -- the originals stay reachable two other ways (both verified):
-    local p = freeze(_G[name])
-    _G[name], package.loaded[name] = p, p          -- package.loaded.math.floor = f
-  end
-  local smt = getmetatable("")
-  smt.__index, smt.__metatable = string, false     -- getmetatable("").__index.rep = f patches ("a"):rep(2)
-  ```
-  Limits: `pairs(math)` is empty (LuaJIT has no `__pairs` without 5.2 compatibility); `table.insert(math, f)` still
-  writes integer keys into the proxy, which shadow nothing; `_G` and `package` stay writable, since scripts define
-  callbacks as globals and `require` writes `package.loaded`.
 - **Script-callable runtime functions trust none of their arguments.** Wrappers, iterators and native bodies are
   ordinary functions a script can call with anything. An iterator that took its row from the generic `for` control
   variable read `column[-1e6]` when called as `iter(nil, -1e6)` (verified: a segfault); iterators keep their position
@@ -802,7 +806,7 @@ package.loaded.os = _G.os                          -- then frozen with the other
   design can't close. Shipping a pinned, patched `luajit-src` is the mitigation.
 
 ### Findings
-Eighteen review rounds; every hole below was reproduced in LuaJIT unless marked.
+Twenty review rounds (the last found nothing); every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -863,13 +867,15 @@ Eighteen review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 55 | native values had no `__eq`: `e == target` compared cdata addresses, false for two copies of one entity (a bug, not UB) | generated `__eq` | B.1 |
 | 56 | `io` writes any memory: `io.open("/proc/self/mem", "r+b")`, seek to an address from `tostring(cdata)` or `/proc/self/maps`, write | strip `io` and the unsafe parts of `os` by default | SF3, SF4 |
 | 57 | with `io` gone, `require`, `dofile` and `loadfile` still read any file; a parse error quotes it (`package.path = "/home/u/.ssh/?"`): a leak, not UB | `dofile`/`loadfile` stripped; `require` only under script roots | SF3 |
+| 58 | stripping from the shared `_G` was a denylist: findings 12, 23, 39, 42, 52, 56 and 57 were all entries it missed | host `_G` untouched; scripts get an allowlisted environment via `set_globals`; supersedes the strip list, the read-only proxies and the `rawset` wrapper | SF3 |
+| 59 | `os.date(fmt)` passes the script's format to `strftime`: an invalid specifier is UB in C and aborts under MSVC (reasoned from `lib_os.c`) | `checked_date`: C89 specifiers only | SF3 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
 
 ### Checked, sound
 - Typed loads and stores: `current` then the access, with no Rust and no script code in between (§0, the finaliser
-  rule; `newproxy` stripped).
+  rule; `newproxy` not allowlisted).
 - Aliasing (I2): Rust borrows end before Lua resumes; a callback from Rust bumps `context`.
 - Output slots and `SCRATCH`: reachable only through wrapper upvalues; C thunks never re-enter Lua.
 - Counts: only `push_counted` builds a counted reference; scripts can't copy a cdata's bytes into a new one. `retain`
@@ -1025,8 +1031,8 @@ C thunks alone barely help: their arguments were still userdata, converted on ev
 | D4 | C thunk and native body wrappers guard arguments with `ffi.istype`, accepting matching references | D.2 |
 | SF1 | Rust reads the ctype id from LuaJIT's `GCcdata` header, offset checked at startup | A.2 |
 | SF2 | a structural change inside a query loop is an error; one `structural` counter | C |
-| SF3 | the runtime strips `ffi`, `debug`, `jit`, `newproxy` and binary chunks (including via `require`); nothing privileged in globals or native body environments; shared modules are read-only proxies, `rawset` wrapped to refuse them | Soundness |
-| SF4 | filesystem and process access (`io`, `os.execute`, ...) stripped by default; opting back in is per state and voids the no-UB guarantee. Other runtimes adopt the same default later | Soundness |
+| SF3 | the host keeps the real `_G`; after the prelude, `set_globals` swaps in an allowlisted script environment, one per context (shared contexts still share globals); text-mode loading only | Soundness |
+| SF4 | the allowlist excludes filesystem and process access (`io`, `os.execute`, ...); opting back in is per state and voids the no-UB guarantee. Other runtimes adopt the same allowlist later | Soundness |
 
 **Open**
 - R8: deferred (A.8).
