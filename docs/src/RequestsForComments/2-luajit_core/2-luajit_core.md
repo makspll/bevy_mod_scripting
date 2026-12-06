@@ -793,7 +793,7 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Sixteen review rounds; every hole below was reproduced in LuaJIT unless marked.
+Seventeen review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -852,6 +852,7 @@ Sixteen review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 53 | a C thunk's `&mut` argument checked `READ_ONLY` but not `ERASED_WRITES`: an asset written through a thunk never re-uploads (a bug, not UB) | both flags go erased | D.1 |
 | 54 | Lua held raw pointers to epochs stored inline: a `LuaState` moved by a growing `Vec`, or a removed `StructuralEpoch` resource, left them dangling (reasoned) | each in an `Arc` the state co-owns | §0 |
 | 55 | native values had no `__eq`: `e == target` compared cdata addresses, false for two copies of one entity (a bug, not UB) | generated `__eq` | B.1 |
+| 56 | `io` writes any memory: `io.open("/proc/self/mem", "r+b")`, seek to an address from `tostring(cdata)` or `/proc/self/maps`, write | open: see Decisions | SF3 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
@@ -1018,5 +1019,7 @@ C thunks alone barely help: their arguments were still userdata, converted on ev
 
 **Open**
 - R8: deferred (A.8).
+- Finding 56: `io` (and `os.execute`, `io.popen`) make "scripts are untrusted" unreachable, since `/proc/self/mem` is a
+  file. Strip them by default, or scope the guarantee to states created without them.
 - Whether a change-tick store from Lua also needs Bevy's column summary tick.
 - How native constructors check library invariants (`Dir3`).
