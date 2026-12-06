@@ -17,7 +17,7 @@ pub struct AllocationId { index: u32, generation: u32 }
 ```rust
 struct Slot {
     generation: u32,                         // bumped on free: invalidates every copy of the old id
-    strong: AtomicU32,                       // atomic: script systems can run in parallel
+    strong: AtomicU32,                       // atomic: retains from parallel script systems (decrements: the sweep)
     born: u64,                               // sweep tick at allocation
     claims: SharedClaims,                    // access claims, as today
     value: Option<Box<dyn PartialReflect>>,  // an owned value, or a ParsedPath for a dynamic path (R2)
@@ -36,15 +36,15 @@ impl ReflectAllocator {
     /// strong == 0 ("floating"): freed by the next sweep unless something retains it.
     pub fn allocate(&mut self, value: Box<dyn PartialReflect>) -> AllocationId;
 
-    pub fn retain(&self, id: AllocationId);    // strong += 1
-    /// strong -= 1; at 0 → pushed to a lock-free queue the sweep frees. Called from `ffi.gc` finalisers, which
-    /// run inside any Lua allocation, possibly while Rust holds `&mut self`: so never frees directly.
-    pub fn release(&self, id: AllocationId);
+    pub fn retain(&self, id: AllocationId);    // strong += 1, under the read lock; never from a finaliser
+    /// Pushes `id` onto a lock-free queue and touches nothing else: called from `ffi.gc` finalisers, which run inside
+    /// any Lua allocation (possibly while Rust holds `&mut self`), and from `StrongRef::drop` on any thread.
+    pub fn release(id: AllocationId);
 
     /// A stale generation is InteropError::GarbageCollectedAllocation.
     pub fn get_ptr(&self, id: AllocationId) -> Result<*mut dyn PartialReflect, InteropError>;
 
-    /// At the end of each callback (R4): frees queued slots still at 0, and slots with strong == 0 && born < sweep_mark.
+    /// At the end of each callback (R4): applies queued releases, then frees slots with strong == 0 && born < sweep_mark.
     pub fn sweep(&mut self);
 
     fn free(&mut self, id: AllocationId) {
@@ -86,7 +86,7 @@ fn push(value: StrongRef) -> Cdata { let r = ManuallyDrop::new(value).0; new_cda
 ```lua
 local v = Thing.new()       -- allocate: count 0 → push_counted → 1
 local w = v.inner           -- derived, same slot → 2
-v = nil; collectgarbage()   -- → 1
-w = nil; collectgarbage()   -- → 0: queued; the sweep frees it, generation + 1; any id copy left in Rust now errors
+v = nil; collectgarbage()   -- release queued; at the sweep → 1
+w = nil; collectgarbage()   -- release queued; at the sweep → 0: freed, generation + 1; any id copy left in Rust now errors
 ```
 Owned values are written in place (`try_apply`), never re-boxed: Lua caches hold the `Box`'s address.

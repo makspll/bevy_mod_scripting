@@ -238,8 +238,8 @@ Three kinds of holder take a count:
 ```lua
 local v = Thing.new()       -- Rust allocates (count 0) → pushed, retained → 1
 local w = v.inner           -- derived reference, same slot → 2 (R7)
-v = nil; collectgarbage()   -- → 1: w keeps the value alive
-w = nil; collectgarbage()   -- → 0: queued; the sweep frees it, generation + 1
+v = nil; collectgarbage()   -- release queued; at the sweep → 1: w keeps the value alive
+w = nil; collectgarbage()   -- release queued; at the sweep → 0: freed, generation + 1
 ```
 ```rust
 pub enum ScriptValue { .., Reference(StrongRef), .. }
@@ -252,8 +252,10 @@ pub struct StrongRef(ReflectReference);   // Clone retains, Drop releases: the O
 - Assets are weak: an unloaded asset is an access error. A `StrongRef` to an asset retains a strong `UntypedHandle` in a
   counted handle table, so a stored reference keeps its asset loaded (R3).
 - `born` keeps the sweep from freeing a value allocated during the current call before it reaches a holder.
-- A release that reaches 0 only queues the slot; the sweep frees it. The GC runs finalisers inside any Lua
-  allocation, including while Rust holds `&mut ReflectAllocator` mid C to Rust call.
+- A release only pushes the id onto a lock-free queue; the sweep applies the decrements and frees slots at 0. A release
+  never touches `slots`: the GC runs finalisers inside any Lua allocation, including while Rust holds
+  `&mut ReflectAllocator` mid C to Rust call, and a `StrongRef` can drop on another thread while `slots` reallocates.
+  `retain` takes the allocator's read lock and is never called from a finaliser.
 - An owned value is written in place (`try_apply`), never re-boxed: caches hold the `Box`'s address.
 
 **Native values aren't allocations (R1).** `Vec3(1, 2, 3)` is a by-value cdata owned by the Lua GC: no slot, no
@@ -550,6 +552,10 @@ end
   `current` holds and its guards match, otherwise the call goes erased. As a `&mut` argument it must not be
   `READ_ONLY`, and the wrapper writes its `changed_tick`.
 - At most one `&mut` argument; the others are copied first, so a `&` and a `&mut` never alias.
+- On a status other than `C_DONE` the wrapper raises before returning `out`, so a half-written or zeroed `out` (an
+  invalid `Dir3`) never reaches a script.
+- Every `extern "C"` function Lua calls (thunks, `bms_retain_ref`, `bms_release_ref` as a finaliser, epoch getters)
+  catches panics: unwinding into LuaJIT is UB.
 - A `const` copy (B.1) is refused as a `&mut` argument: LuaJIT passes a `const V3` cdata to a `V3*` parameter without
   complaint (verified), and the write would be lost.
 - A function with any non-native argument stays erased; a native implementation (E) is preferred over the C thunk.
@@ -651,15 +657,16 @@ globals: before any script runs, the runtime captures what it needs into locals 
 |---|---|---|
 | `ffi` | `_G`, `package.loaded`, **`package.preload`** | `ffi.cast`/`ffi.new` reach any address and ctype; with only `loaded` cleared, `require("ffi")` rebuilds it from `preload` (verified) |
 | `debug` | `_G`, `package.loaded` | `debug.getupvalue` reads the raw ctypes, `VIEW` and batches out of any wrapper |
-| `jit.util` | `package.loaded`, `package.preload` | `tracek` returns a trace's constants: a native `Dir3` constructor's trace hands out the raw ctype (verified) |
+| `jit`, with `jit.util` | `_G`, `package.loaded`, `package.preload` | `jit.util.tracek` returns a trace's constants: a native `Dir3` constructor's trace hands out the raw ctype; `jit.attach` passes the functions being compiled, including the runtime's metamethods (both verified) |
 | binary chunks | `load`, `loadstring`, `dofile`, `loadfile` wrapped: text mode only | LuaJIT doesn't verify bytecode: crafted bytecode reads and writes memory |
 
 ```lua
 -- runtime prelude, before any script
 local ffi = require("ffi")                                           -- kept in a local of the runtime chunk
-_G.ffi, _G.debug = nil, nil
+_G.ffi, _G.debug, _G.jit = nil, nil, nil
 package.loaded.ffi, package.preload.ffi = nil, nil
-package.loaded["jit.util"], package.preload["jit.util"] = nil, nil
+package.loaded.jit = nil
+for _, m in ipairs({ "jit.util", "jit.profile", "jit.opt" }) do package.loaded[m], package.preload[m] = nil, nil end
 local raw_load = load
 load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) end   -- likewise loadstring, dofile, loadfile
 ```
@@ -671,10 +678,13 @@ load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) 
   both are holes in BMS today, independent of this RFC.
 - What a script can still hold doesn't lead to a ctype: `getmetatable(cdata)` returns the string `"ffi"`, and a cdata
   has no constructor field.
+- Defence in depth: every runtime function that casts its argument to a view starts with `ffi.istype` on it. With
+  `jit.attach`, a script got the reference `__index` and called it with `0x10`: `ffi.cast(VIEW, 0x10)` read address
+  0x10 (verified: a segfault). The guard folds away in traces, where the ctype is known.
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Four review rounds; every hole below was reproduced in LuaJIT unless marked.
+Five review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -700,6 +710,10 @@ Four review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 20 | owned values had `changed_tick = 0`: every typed store wrote to address 0 (reasoned) | a per-state dummy tick | A.2, A.6 |
 | 21 | a reference on the right of a store was loaded with the field's ctype whatever its type: an `Entity` field could get float bits (reasoned) | `type_index` must match | A.6 |
 | 22 | typed stores into assets skip `AssetEvent::Modified` (a bug, not UB) | assets write erased | A.6 |
+| 23 | `jit.attach` hands scripts the runtime's metamethods; `__index(0x10, k)` casts the number to a view | strip all of `jit`; view casts guarded by `istype` | SF3 |
+| 24 | `release` decremented the count inside `slots` from a finaliser (while Rust may hold `&mut`) or another thread (while `slots` reallocates) (reasoned) | release only enqueues; the sweep decrements | A.4 |
+| 25 | a panic in a finaliser or epoch getter would unwind into LuaJIT (reasoned) | every `extern "C"` function catches panics | D.1 |
+| 26 | a failed C thunk could still return its zeroed `out` slot, an invalid `Dir3` (reasoned) | raise before returning `out` | D.1 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
@@ -859,7 +873,7 @@ C thunks alone barely help: their arguments were still userdata, converted on ev
 | D4 | C thunk and native body wrappers guard arguments with `ffi.istype`, accepting matching references | D.2 |
 | SF1 | Rust reads the ctype id from LuaJIT's `GCcdata` header, offset checked at startup | A.2 |
 | SF2 | a structural change inside a query loop is an error; one `structural` counter | C |
-| SF3 | the runtime strips `ffi`, `debug`, `jit.util` and binary chunks; nothing privileged in globals | Soundness |
+| SF3 | the runtime strips `ffi`, `debug`, `jit` and binary chunks; nothing privileged in globals | Soundness |
 
 **Open**
 - R8: deferred (A.8).
