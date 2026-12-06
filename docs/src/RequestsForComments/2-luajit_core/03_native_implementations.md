@@ -90,6 +90,8 @@ What the generator guarantees:
 - a reference argument is read through `value_of` and written through `store_self`, so `current`/`writable`, guards
   and the tick come from the same code as `__index`/`__newindex` (I1, F1);
 - a non-`C_DONE` status raises before any result is read.
+- leaf loads, flattening and stores are printed from the type's access plan, never written by hand
+  ([L8](2-luajit_core.md#b1-scalar-only-ctypes)).
 
 ## Which functions get a body
 | function | implementation | why |

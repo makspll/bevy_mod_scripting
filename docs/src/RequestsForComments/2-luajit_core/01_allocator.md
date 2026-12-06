@@ -23,7 +23,7 @@ pub struct ReflectAllocator {
 
 struct EntryFrame<'a> {
     state: &'a LuaState,
-    outer: Option<(u64, Tick)>,              // the enclosing entry's context and THIS_RUN, when nested in this state
+    outer: Option<(u64, Tick)>,              // the enclosing entry's epoch and THIS_RUN, when nested in this state
     batches: Vec<BatchBuffer>,               // query batches made in this entry (C)
 }
 ```
@@ -67,27 +67,31 @@ impl ReflectAllocator {
 impl<'a> EntryFrame<'a> {
     /// One per entry into script code: callbacks, top-level code on load and reload, nested callbacks, and every call
     /// of a Lua function Rust holds (the DynamicScriptFunction wrapping it opens one).
-    /// Err if the world's StructuralEpoch isn't the one this state's prelude reads (I1).
-    pub fn new(state: &'a LuaState, world: &World, this_run: Tick) -> Result<Self, InteropError> {
-        if !Arc::ptr_eq(&world.resource::<StructuralEpoch>().0, &state.epoch) { return Err(..) }
-        let outer = state.in_entry().then(|| (state.context.load(Relaxed), state.this_run.load(Relaxed)));
-        state.context.store(NEXT_CONTEXT.fetch_add(1, Relaxed), Relaxed);
+    /// Pushes an EntryRecord so `structural_change` reaches this state (I1).
+    pub fn new(state: &'a LuaState, this_run: Tick) -> Self {
+        let outer = state.in_entry().then(|| (state.epoch.load(Relaxed), state.this_run.load(Relaxed)));
+        state.epoch.store(fresh(), Relaxed);
         state.this_run.store(this_run, Relaxed);
-        Ok(Self { state, outer, batches: Vec::new() })
+        ENTRIES.with(|e| e.borrow_mut().push(EntryRecord { epoch: state.epoch.clone(), dirty: false }));
+        Self { state, outer, batches: Vec::new() }
     }
 }
 impl Drop for EntryFrame<'_> {
     /// Runs on return, error and panic.
     fn drop(&mut self) {
+        let record = ENTRIES.with(|e| e.borrow_mut().pop()).unwrap();
         match self.outer {
-            Some((context, this_run)) => { self.state.context.store(context, Relaxed); self.state.this_run.store(this_run, Relaxed) }
+            Some((epoch, this_run)) => {
+                if !record.dirty { self.state.epoch.store(epoch, Relaxed) }   // a structural change keeps the fresh one
+                self.state.this_run.store(this_run, Relaxed)
+            }
             None => {
-                self.state.context.store(fresh_context(), Relaxed);
+                self.state.epoch.store(fresh(), Relaxed);
                 // outermost only: a nested entry may run inside an erased call holding the read guard
                 self.state.allocator_mut().drain_releases();
             }
         }
-    }   // batches drop here, after the context moved: iterators fail before reading them
+    }   // batches drop here, after the epoch moved: iterators fail before reading them
 }
 ```
 
@@ -150,4 +154,4 @@ w = nil; collectgarbage()   -- release queued; at the next drain → 0: freed, g
   any entry is freed when its `StrongRef` drops.
 - A stale id is `GarbageCollectedAllocation`; a retired index is never reused.
 - `Thing.new().inner` survives a forced GC between the two steps.
-- A nested observer entry restores the outer `context` and `THIS_RUN`.
+- A nested observer entry restores the outer epoch and `THIS_RUN`; one that despawns leaves the outer epoch fresh.

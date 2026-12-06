@@ -18,8 +18,7 @@ pub struct ReflectReference {
 pub struct AddressCache {      // also the grant (F1): written and copied only as a whole
     address: usize,            // 0 = erased; else the value's own address (the whole path is stable or guarded)
     changed_tick: usize,       // 0 = no typed stores; else the &mut Tick they write
-    structural: u64,           // epochs when resolved
-    context: u64,
+    epoch: u64,                // the state's epoch when resolved
 }
 
 #[repr(C, u8)] #[derive(Clone, Copy)]
@@ -60,7 +59,7 @@ impl ReflectReference {
     /// Upholds I2: the claim is released before returning; only the address is kept.
     pub fn resolve(&mut self, world: &WorldGuard) -> Result<*mut u8, InteropError>;
 
-    /// The cached address if the epochs are current, else `resolve`. Still claims (A.7).
+    /// The cached address if the epoch is current, else `resolve`. Still claims (A.7).
     pub fn address(&mut self, world: &WorldGuard) -> Result<*mut u8, InteropError>;
 
     /// Child reference. Stable or guarded step on a stable path: cache = parent's + offset, guards appended.
@@ -68,7 +67,7 @@ impl ReflectReference {
     /// Returns a StrongRef so the dynamic slot's count has a holder (R10); free for static paths.
     pub fn push_path(&self, access: Access, paths: &mut PathTable, allocator: &mut ReflectAllocator) -> StrongRef;
 
-    /// Erased tier: start from the nearest cached ancestor if current, walk the rest through reflection.
+    /// Erased tier: claim, start from the base, walk the whole path through reflection.
     pub fn with_reflect_mut<O>(&mut self, world: &WorldGuard, f: impl FnOnce(&mut dyn PartialReflect) -> O)
         -> Result<O, InteropError>;
 }
@@ -101,7 +100,7 @@ fn erased_set(r: &mut ReflectReference, key: ScriptValue, value: ScriptValue) ->
 ## Lua declarations
 ```lua
 ffi.cdef[[
-typedef struct { uintptr_t address, changed_tick; uint64_t structural, context; } AddressCache;
+typedef struct { uintptr_t address, changed_tick; uint64_t epoch; } AddressCache;
 typedef struct { const uint64_t __b0, __b1, /* ... */ __bW; } ReflectReference;   // public: const scalars only
 typedef struct { AddressCache cache; uint32_t type_index; uint8_t identity[N]; } ReflectReferenceView;
 ]]
@@ -116,7 +115,7 @@ starts with `istype(REF_CT, r)`. Lua never writes `address` or `changed_tick` ex
 
 | function | does | upholds |
 |---|---|---|
-| `current(c)` | `c.address ~= 0 and c.structural == STRUCTURAL[0] and c.context == CONTEXT[0]` | I1; typed reads |
+| `current(c)` | `c.address ~= 0 and c.epoch == EPOCH[0]` | I1; typed reads |
 | `writable(c)` | `c.changed_tick ~= 0 and current(c)` | I1, F1; typed stores |
 | `check_guards(v, field)` | per guard: load the tag bytes at `address + guard.offset` as the tag's one leaf type, compare; error on mismatch | I1 (enum steps) |
 | `child(r, field)` | `REF_CT(r)`, then `cache.address += field.offset`, interned path extended with the field's guards; `derive_counted` if `r` is counted (R7) | I1, I5 |
@@ -128,8 +127,8 @@ starts with `istype(REF_CT, r)`. Lua never writes `address` or `changed_tick` ex
 | `patch_entity(v, e)` | one store of `e` at the entity offset inside `identity` | — |
 
 `FIELDS[type_index]` exists for every type index (empty for non-native types). An entry is
-`{ offset, ptr_ct, reference, guards, store, ct }`, built from `flat_fields`; `store` is generated leaf by leaf
-([B.1](2-luajit_core.md#b1-scalar-only-ctypes)).
+`{ offset, ptr_ct, reference, guards, store, ct }`; `guards`, `store` and the loads in `value_of` are printed from
+the type's access plan ([L8](2-luajit_core.md#b1-scalar-only-ctypes)).
 
 ## Startup checks
 Each refuses to start on mismatch:
