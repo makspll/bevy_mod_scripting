@@ -54,11 +54,11 @@ Hot code must stay inside a compiled trace:
 ### Epochs
 Two counters decide whether a cached address may be used:
 ```rust
-struct StructuralEpoch(AtomicU64);   // one per World (a resource), never global; bumped under exclusive access by
+struct StructuralEpoch(Arc<AtomicU64>);   // one per World (a resource), never global; bumped under exclusive access by
                                      // anything that can move or free memory a base points into: archetype moves,
                                      // despawns, column reallocation, resource insert/remove, Assets<T> insert/remove
 static NEXT_CONTEXT: AtomicU64;   // starts at 1; 0 means "never resolved"
-struct LuaState { context: u64 }  // = NEXT_CONTEXT.fetch_add(1) every time Rust enters script code
+struct LuaState { context: Arc<AtomicU64> }  // = NEXT_CONTEXT.fetch_add(1) every time Rust enters script code
 ```
 ```lua
 local STRUCTURAL = ffi.cast("const uint64_t*", C.bms_structural_epoch(world))   -- the state's world; read once
@@ -81,10 +81,10 @@ end
   references would all go stale and its query iterators would fail the `context` check (C). Restoring is as sound as
   any other C to Rust call: Rust holds no borrow once it returns, and structural changes moved `structural`.
   ```rust
-  let outer = state.context;
-  state.context = NEXT_CONTEXT.fetch_add(1, Relaxed);
+  let outer = state.context.load(Relaxed);
+  state.context.store(NEXT_CONTEXT.fetch_add(1, Relaxed), Relaxed);
   let result = call_script(..);
-  state.context = outer;
+  state.context.store(outer, Relaxed);
   ```
 - The outermost exit takes a fresh context too, and clears the thunks' thread-local (D). Lua can run outside any BMS
   entry: a user's own `mlua` call into the state from a Rust system holding `Query<&mut Transform>`. With the last
@@ -93,6 +93,10 @@ end
   iterators. Script top-level code on load or reload runs as an entry like any callback.
 - Context values come from one global counter, never a per-state one. With per-state counters, a `StrongRef` cached in
   state A's callback 5 and pushed into state B during B's callback 5 would pass `current` and skip B's access checks.
+- Lua keeps raw pointers to `STRUCTURAL`, `CONTEXT`, `THIS_RUN` and the dummy tick, so each lives in its own heap
+  allocation that the state co-owns (`Arc<AtomicU64>`), never inline in a struct that can move or be removed. A
+  `LuaState` in a `Vec` of contexts moves when the `Vec` grows; `world.remove_resource::<StructuralEpoch>()` frees the
+  resource's storage. Either leaves the prelude's pointer dangling (reasoned).
 - A loop that makes a C call reloads the epochs every iteration: LuaJIT assumes the call may have written them.
 - The converse: Rust that runs inside Lua without a call in the trace (`ffi.gc` finalisers, mlua userdata `Drop`,
   hooks) must never move rows, free slots or bump an epoch, since a hoisted check would miss it.
@@ -480,6 +484,9 @@ local c = Vec3(m.x_axis); c.x = 5               -- an explicit mutable copy
   0.9 ns per nested read when the parent is made in the loop. References are unaffected: `t.translation.x = 5` writes
   through.
 - The `const` copy keeps the metatable: methods, arithmetic and `ffi.istype(Vec3, c)` work (verified).
+- Without `__eq`, `==` on struct cdata compares addresses: two copies of one `Entity` are unequal (verified), so
+  `if e == target` silently fails. Every native metatype gets an `__eq` generated from `flat_fields` (Rust's
+  `PartialEq` where it differs, e.g. floats). Table keys stay by identity, as with today's userdata.
 - Enum leaves of different variants overlap, which a C struct can't express; the guard table can. A payload store
   requires the tag to match; the variant changes only by storing a whole value built by a constructor.
 
@@ -786,7 +793,7 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Fifteen review rounds; every hole below was reproduced in LuaJIT unless marked.
+Sixteen review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -843,6 +850,8 @@ Fifteen review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 51 | the iterator returned `batch.entities[row]`: indexing a pointer gives an `Entity &` into the batch buffer; kept in a global, it read freed memory next frame | return a copy, `ENTITY_CT(...)` (sunk) | C |
 | 52 | read-only module proxies left the originals in `package.loaded` and as the string metatable's `__index`: both patchable (bugs between scripts, not UB) | proxies in both places; string metatable protected | SF3 |
 | 53 | a C thunk's `&mut` argument checked `READ_ONLY` but not `ERASED_WRITES`: an asset written through a thunk never re-uploads (a bug, not UB) | both flags go erased | D.1 |
+| 54 | Lua held raw pointers to epochs stored inline: a `LuaState` moved by a growing `Vec`, or a removed `StructuralEpoch` resource, left them dangling (reasoned) | each in an `Arc` the state co-owns | §0 |
+| 55 | native values had no `__eq`: `e == target` compared cdata addresses, false for two copies of one entity (a bug, not UB) | generated `__eq` | B.1 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
