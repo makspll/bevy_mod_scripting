@@ -86,6 +86,11 @@ end
   let result = call_script(..);
   state.context = outer;
   ```
+- The outermost exit takes a fresh context too, and clears the thunks' thread-local (D). Lua can run outside any BMS
+  entry: a user's own `mlua` call into the state from a Rust system holding `Query<&mut Transform>`. With the last
+  callback's context still set, its cached references would pass `current` and store into the borrowed component
+  (reasoned). With a fresh one, every cache is stale, the erased path finds no world and errors, and so do thunks and
+  iterators. Script top-level code on load or reload runs as an entry like any callback.
 - Context values come from one global counter, never a per-state one. With per-state counters, a `StrongRef` cached in
   state A's callback 5 and pushed into state B during B's callback 5 would pass `current` and skip B's access checks.
 - A loop that makes a C call reloads the epochs every iteration: LuaJIT assumes the call may have written them.
@@ -573,7 +578,8 @@ fill, refresh) stay internal; a public C API is added only where it simplifies t
 
 A thunk gets no `lua_State`, so the world guard and the current context come from a thread-local that each script entry
 sets, and saves and restores alongside `state.context` on re-entry (§0). Without that, a thunk resolving a reference
-in a nested callback would stamp it with the outer callback's context.
+in a nested callback would stamp it with the outer callback's context. Outside any entry the thread-local is empty and
+a thunk returns an error status.
 
 ### D.1 Naive: structs by pointer
 ```c
@@ -753,7 +759,7 @@ package.loaders[2] = text_only_lua_searcher        -- reads the file, then raw_l
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Eleven review rounds; every hole below was reproduced in LuaJIT unless marked.
+Twelve review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -805,6 +811,7 @@ Eleven review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 46 | `FromScript` skipped the world lookup for a current cache, and with it the claim: `f(&mut t.translation, &t.translation)` aliases (reasoned) | skip the lookup, never the claim | A.7 |
 | 47 | an array copy's `[i]` implemented as `cast(ptr, a)[i]` reads `a[1e5]` | name table | B.1 |
 | 48 | `FIELDS[type_index][k]` indexed nil for non-native types instead of going erased (a bug, not UB) | an empty table per type | A.5 |
+| 49 | Lua run outside a BMS entry (a user's `mlua` call from a system holding `&mut T`) kept the last callback's context: its caches passed `current` and stored into the borrowed component (reasoned) | fresh context on the outermost exit; thunks error without an entry | §0, D |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.
@@ -860,7 +867,7 @@ Erased `get_component` (no C thunk yet) still works: the reference arrives empty
 **U3: resources and callback arguments**
 ```lua
 local time = bms.time                                   -- made once on import
-function on_update(rows) local dt = time.delta_secs end -- first access per callback refreshes (C call), then loads
+function on_update(rows) local dt = time.delta_secs end -- first access per callback refreshes (C to Rust call), then loads
 ```
 Callback arguments arrive filled: loads from the first access.
 
@@ -894,7 +901,7 @@ Only the world lookup is saved. A guarded `Vec` step (like the enum tag) is the 
 ```lua
 local name = Name.new("bob")           -- slot, count 0 → pushed, retained → 1
 world.insert_component(e, Name, name)  -- erased; Rust clones the value in
-name = nil                             -- finaliser → 0 → freed, generation + 1
+name = nil                             -- finaliser queues a release; at the sweep → 0 → freed, generation + 1
 ```
 Same speed as today; a stale id is now an error instead of a dangling pointer (I5).
 
@@ -967,7 +974,7 @@ C thunks alone barely help: their arguments were still userdata, converted on ev
 | D4 | C thunk and native body wrappers guard arguments with `ffi.istype`, accepting matching references | D.2 |
 | SF1 | Rust reads the ctype id from LuaJIT's `GCcdata` header, offset checked at startup | A.2 |
 | SF2 | a structural change inside a query loop is an error; one `structural` counter | C |
-| SF3 | the runtime strips `ffi`, `debug`, `jit` and binary chunks; nothing privileged in globals | Soundness |
+| SF3 | the runtime strips `ffi`, `debug`, `jit`, `newproxy` and binary chunks (including via `require`); nothing privileged in globals or native body environments | Soundness |
 
 **Open**
 - R8: deferred (A.8).
