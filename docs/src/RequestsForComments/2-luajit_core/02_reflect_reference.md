@@ -16,7 +16,7 @@ pub struct ReflectReference {
 
 #[repr(C)] #[derive(Clone, Copy)]
 pub struct AddressCache {      // also the grant (F1): written and copied only as a whole
-    address: usize,            // 0 = erased; end of the stable prefix of `path`
+    address: usize,            // 0 = erased; else the value's own address (the whole path is stable or guarded)
     changed_tick: usize,       // 0 = no typed stores; else the &mut Tick they write
     structural: u64,           // epochs when resolved
     context: u64,
@@ -40,9 +40,9 @@ pub enum PathRef {
 pub struct PathTable { paths: Vec<Interned>, lookup: HashMap<(PathId, Access), PathId> }   // static paths only
 struct Interned {
     parsed: ParsedPath,
-    stable_prefix: u16,      // how many steps the cache covers
-    stable_offset: usize,    // the byte offset those steps add
-    guards: Vec<Guard>,      // B.1; one per enum field in the stable prefix, outermost first
+    stable: bool,            // every step stable or guarded: only then is `address` ever filled (A.3)
+    offset: usize,           // the byte offset the steps add, when `stable`
+    guards: Vec<Guard>,      // B.1; one per enum field on the path, outermost first
 }
 
 pub struct CtypeTable { by_id: HashMap<u16, CtypeEntry> }   // per lua_State (SF1)
@@ -52,21 +52,23 @@ pub struct CtypeEntry { type_id: TypeId, type_index: u32, is_const: bool, is_ref
 ## Methods
 ```rust
 impl ReflectReference {
-    /// Claim, base → pointer, walk the stable prefix; refreshes `cache` as a whole (F1):
-    ///   component/resource, write claim, mutable  → address, changed_tick
-    ///   component/resource, otherwise             → address, changed_tick = 0
-    ///   owned, asset                              → address = 0, changed_tick = 0
+    /// Claim, base → pointer, walk the path; refreshes `cache` as a whole (F1). Tries the write checks first
+    /// (claim_write_access + check_archetype_access(write)), else claims read:
+    ///   component/resource, stable path, write checks pass, mutable → address, changed_tick
+    ///   component/resource, stable path, otherwise                  → address, changed_tick = 0
+    ///   unstable path, owned, asset                                  → address = 0, changed_tick = 0
     /// Upholds I2: the claim is released before returning; only the address is kept.
     pub fn resolve(&mut self, world: &WorldGuard) -> Result<*mut u8, InteropError>;
 
     /// The cached address if the epochs are current, else `resolve`. Still claims (A.7).
     pub fn address(&mut self, world: &WorldGuard) -> Result<*mut u8, InteropError>;
 
-    /// Child reference. Stable or guarded step: cache = parent's + offset, guards appended to the interned path.
-    /// Dynamic step: PathRef::Dynamic holding the parent's prefix plus the step; cache = the parent's prefix.
-    pub fn push_path(self, access: Access, paths: &mut PathTable, allocator: &ReflectAllocator) -> ReflectReference;
+    /// Child reference. Stable or guarded step on a stable path: cache = parent's + offset, guards appended.
+    /// Unstable step: PathRef::Dynamic (a ParsedPath in a new slot, count 1); cache empty.
+    /// Returns a StrongRef so the dynamic slot's count has a holder (R10); free for static paths.
+    pub fn push_path(&self, access: Access, paths: &mut PathTable, allocator: &mut ReflectAllocator) -> StrongRef;
 
-    /// Erased tier: start from `address()`, walk the rest of the path through reflection.
+    /// Erased tier: start from the nearest cached ancestor if current, walk the rest through reflection.
     pub fn with_reflect_mut<O>(&mut self, world: &WorldGuard, f: impl FnOnce(&mut dyn PartialReflect) -> O)
         -> Result<O, InteropError>;
 }
@@ -139,9 +141,10 @@ Each refuses to start on mismatch:
 ## Tests
 - `r.cache`, `r.__bms`, `(r.__b0 + 1)` and `r.__b0 = 1` from a script: errors or numbers, never a store.
 - `world.despawn(pos)` with a `Vec3`, a `const` copy as `&mut`, an `int64` literal as a reference: refused.
+- `path.points[3].x = 5` on a `Vec<Vec3>`: erased, never a typed store.
 - `r.f = r` and an argument table whose `__index` reads `r`: no aliasing (run under Miri where possible).
 - A stale reference re-resolves; a reference stashed in a global errors or re-resolves in the next callback.
-- Grants: a reference written in one callback and read-resolved in the next has `changed_tick = 0` and stores
-  erased; read-only query, immutable component, owned and asset references never take a typed store; owned and asset
+- Grants: a reference read first in a callback with write access is writable; in a read-only system it has
+  `changed_tick = 0` and stores erased; read-only query, immutable component, owned and asset references never take a typed store; owned and asset
   references never fill `address`.
 - CI verification mode: every passing `current` matches a fresh resolve.

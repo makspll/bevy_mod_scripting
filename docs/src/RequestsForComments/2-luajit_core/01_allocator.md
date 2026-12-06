@@ -50,7 +50,7 @@ impl ReflectAllocator {
     pub fn get_ptr(&self, id: AllocationId) -> Result<*mut dyn PartialReflect, InteropError>;
 
     /// Applies queued releases: decrements, frees slots that reach 0, whose holders are all gone.
-    /// Requires `&mut self` outside Lua (e.g. in EntryFrame::drop).
+    /// Requires `&mut self` outside Lua and outside any erased call: only the outermost EntryFrame::drop calls it.
     pub fn drain_releases(&mut self);
 
     fn free(&mut self, id: AllocationId) {
@@ -79,10 +79,13 @@ impl<'a> EntryFrame<'a> {
 impl Drop for EntryFrame<'_> {
     /// Runs on return, error and panic.
     fn drop(&mut self) {
-        self.state.allocator_mut().drain_releases();
         match self.outer {
             Some((context, this_run)) => { self.state.context.store(context, Relaxed); self.state.this_run.store(this_run, Relaxed) }
-            None => self.state.context.store(fresh_context(), Relaxed),
+            None => {
+                self.state.context.store(fresh_context(), Relaxed);
+                // outermost only: a nested entry may run inside an erased call holding the read guard
+                self.state.allocator_mut().drain_releases();
+            }
         }
     }   // batches drop here, after the context moved: iterators fail before reading them
 }

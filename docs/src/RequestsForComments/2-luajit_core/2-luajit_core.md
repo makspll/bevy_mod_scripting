@@ -265,10 +265,12 @@ impl EntryFrame<'_> {
 }
 impl Drop for EntryFrame<'_> {
     fn drop(&mut self) {
-        allocator.drain_releases();                // queued releases (A.4)
         match self.outer {
             Some((context, this_run)) => { self.state.context.store(context, Relaxed); self.state.this_run.store(this_run, Relaxed) }
-            None => self.state.context.store(fresh_context(), Relaxed),
+            None => {
+                self.state.context.store(fresh_context(), Relaxed);
+                allocator.drain_releases();        // outermost only (A.4)
+            }
         }
     }   // batches drop here
 }
@@ -348,7 +350,7 @@ pub struct ReflectReference {
 }
 #[repr(C)] #[derive(Clone, Copy)]
 pub struct AddressCache {       // also the reference's permission (F1, A.6)
-    pub address: usize,          // 0 = erased; the address at the end of the stable prefix (A.3)
+    pub address: usize,          // 0 = erased; else the address of the value itself, never a prefix (A.3)
     pub changed_tick: usize,     // 0 = no typed stores; else the &mut Tick they write
     pub structural: u64,         // epochs when resolved (I1)
     pub context: u64,
@@ -456,14 +458,24 @@ only valid through steps whose offset depends on the type alone:
 | enum payload, enum has an overlay | yes; each access checks the path's guards | the variant can change without an epoch moving |
 | enum payload without an overlay, `Vec`/map entry, `Box`, `Arc` | no | the buffer, variant or pointee can change |
 
-The cache holds the address at the end of the **stable prefix**. The rest of the path is walked through reflection on
-each access, which is the erased path:
+**A cache holds the value's own address, or nothing.** `address` is filled only when every step of the path is
+stable or guarded. A path with any unstable step has `address = 0`, so it's erased: Rust walks it through reflection
+on each access.
 ```lua
 local p = t.translation   -- stable step: p.cache.address = t.cache.address + 0, no call
-local c = inv.items[3]    -- unstable step: c.cache.address = &inv.items (the prefix); [3] is walked on each access
+local c = inv.items[3]    -- unstable step: c.cache.address = 0; every access walks [3] in Rust
 local q = target.Point    -- guarded step: q.cache.address = &target + payload offset; the path holds [tag == Point]
 q.x = 1                   -- loads the tag: Point → store, otherwise an error (as today)
 ```
+Why never a prefix: `type_index` names the type at the end of the whole path, and `__index`/`__newindex` trust
+`address` to point at a value of that type. With the address of a stable prefix cached, an unstable tail ending in a
+native type was read and written at the prefix (reasoned):
+```lua
+local p = path.points[3]  -- Vec<Vec3>: address = &path.points (the prefix), type_index = Vec3
+p.x = 5                   -- FIELDS[VEC3].x exists, cache writable: 5.0f stored over the Vec's ptr/cap/len
+```
+The same happened with an enum step that has no overlay. Rust's erased path can still start its walk from a parent's
+cached address internally; only what reaches Lua is all or nothing.
 **Enum steps are cached with guards.** A `Vec` push can move its buffer without any epoch moving, so a `Vec` step
 can't be cached. An enum's payload offset, though, is fixed per variant; only the variant can change. So the cache goes
 all the way to the leaf, and the path carries **guards**: the tag (or niche pattern) each enclosing enum must have.
@@ -532,8 +544,9 @@ pub fn allocate(&mut self, value: Box<dyn PartialReflect>) -> StrongRef;   // co
   `UntypedHandle` in a counted handle table, so a stored reference keeps its asset loaded.
 
 **Releases only enqueue.** A release pushes the id onto a lock-free queue and touches nothing else. The queue is
-drained (decrements, frees at 0) wherever Rust holds `&mut ReflectAllocator` outside Lua, e.g. when an `EntryFrame`
-drops. Two reasons:
+drained (decrements, frees at 0) when the outermost `EntryFrame` of a state drops, never a nested one: a nested
+entry can run inside an erased call that holds the allocator's read guard (`get_ptr`), and draining there would wait
+on that guard forever. Releases only enqueue for two reasons:
 - The GC runs finalisers inside any Lua allocation, including while Rust holds `&mut ReflectAllocator` in the middle
   of a C to Rust call. A finaliser touching `slots` would alias that borrow.
 - A `StrongRef` can drop on another thread while `slots` reallocates.
@@ -668,10 +681,33 @@ as today, so a new kind of base is erased by default, never typed by mistake:
 
 | base | `address` filled (typed reads) | `changed_tick` filled (typed stores) |
 |---|---|---|
-| component, resource, resolved with a write claim | yes | yes, unless the component is immutable |
-| component, resource, read claim (`query(&T)`, a system without write access) | yes | no |
+| component, resource, the system may write it here | yes | yes, unless the component is immutable |
+| component, resource, read access only (`query(&T)`, a read-only system, a live Rust borrow) | yes | no |
+| any base, path with an unstable step (A.3) | no | no |
 | owned value | no | no |
 | asset | no | no |
+
+**A resolve grants what the system's access allows, not what the triggering access needed.** Every resolve of a
+component or resource first tries today's two write checks, and falls back to read:
+```rust
+let write = guard.claim_write_access(component_id)                  // AccessMap subset: declared write access,
+    && guard.check_archetype_access(entity, component_id, true).is_ok();   // no live claim; ArchetypeFilter
+if !write { guard.claim_read_access(component_id) || return Err(..) }
+// address filled either way; changed_tick only if `write` and the component is mutable; claims released before return
+```
+This covers every entry, not only script systems. Callbacks run under `WorldAccessGuard::new_exclusive`: an
+`AccessMap` with no subset and no `ArchetypeFilter`, so both checks pass unless a claim is live (Rust holding a
+borrow while it runs a nested callback), and then the resolve falls back to read. A non-exclusive script system's
+guard has the system's declared subset and filter, so its references are writable exactly where its queries write.
+Claims are released before the resolve returns (I2) either way, so this holds nothing longer than today. Without it,
+a reference whose first access was a read never became writable, because each child copies its parent's cache:
+```lua
+local t = world.get_component(e, Transform)
+local y = t.translation.y          -- read resolve of t: changed_tick = 0
+for i = 1, 100 do
+  t.translation.y = i              -- a new child from t's tick-less cache → erased_set re-checks for write and
+end                                -- upgrades the child, which is dropped: every store is a C to Rust call
+```
 
 - **Immutable components** (`ChildOf`) never get a tick pointer, as `reflect_mut` refuses them today.
 - **Owned values are erased (R11).** Two parallel script systems can hold the same `StrongRef`, and the scheduler
@@ -714,7 +750,7 @@ world.insert_component(e, Transform, t)          -- Lua → Rust: FromScript rea
 |---|---|---|
 | 1. return value | an erased function, through `push_ref` | empty, filled on first access |
 | 2. namespace global | the `NamespaceValue` maker | empty; stale again every callback (one refresh per callback) |
-| 3. walking | `push_path` from the parent | parent + offset, or the parent's prefix |
+| 3. walking | `push_path` from the parent | parent + offset; empty after an unstable step |
 | 4. callback arguments | Rust, which just resolved them | filled |
 | Lua → Rust | `FromScript` | whatever Lua holds; Rust skips the world lookup when it's current, never the claim |
 
@@ -859,19 +895,26 @@ scripts get constructor functions instead, and `check` (D.2) needs no case for c
 LAD-declared `Vec3.new`, generated with the ctype as an upvalue; `__call` on the type table is a shorthand used in
 this document's samples, not part of the LAD:
 ```lua
--- generated per NICHE_FREE type; VEC3_CT stays an upvalue
-methods.new = function(x, y, z) return VEC3_CT(x or 0, y or 0, z or 0) end       -- typed and documented in the LAD
-ns.Vec3 = setmetatable(methods, { __call = function(_, ...) return methods.new(...) end })   -- shorthand
+-- generated per NICHE_FREE type; VEC3_CT and METHODS stay upvalues
+METHODS.new = function(x, y, z) return VEC3_CT(x or 0, y or 0, z or 0) end       -- typed and documented in the LAD
+ns.Vec3 = setmetatable(copy(METHODS), { __call = function(_, ...) return METHODS.new(...) end })   -- scripts' copy
 local v = Vec3.new(1, 2, 3)   -- same speed as the raw ctype (measured, 0 bytes/iter):
 local w = Vec3(1, 2, 3)       -- Vec3.new 2.11–2.16, __call 2.11–2.12, raw ctype 2.07–2.10 ns/iter
 ```
+**The metatype's method table is private.** `v:normalize()` looks up `METHODS` through the ctype's `__index`; scripts
+get `ns.Vec3`, a copy. If they shared one table, a script patching `Vec3.normalize` would change what
+`v:normalize()` does everywhere, including inside native bodies and validating constructors that call it (a bug, not
+UB). Patching the copy changes only that context's `Vec3.normalize(v)` calls, like any module table (SF3).
 **Tagged enum variants get generated constructors too (L7).** The ffi crate requires every tagged variant's payload
 to be `NICHE_FREE`, so any payload `check` accepts is valid, and the tag is a constant:
 ```lua
 -- generated per tagged variant; OPT_VEC3_CT stays an upvalue; names follow the LAD's variant declarations
 ns.Some     = function(v) v = check(VEC3_CT, v); return OPT_VEC3_CT(TAG_SOME, v.x, v.y, v.z) end   -- sunk, no call
-ns.EulerRot = { XYZ = EULER_CT(TAG_XYZ), --[[ ... ]] }                                          -- unit variants
+ns.EulerRot = { XYZ = CONST_EULER_CT(TAG_XYZ), --[[ ... ]] }                                    -- unit variants
 ```
+Unit variants are shared constants, so they're built with the `const` ctype. A mutable one passed as `&mut` to an
+erased call would be written back after the call, changing `EulerRot.XYZ` for the whole context; `read_cdata`
+refuses a `const` cdata as `&mut` (A.2).
 Only `#[untagged]` niche variants, whose "tag" is an invalid pattern in another field, still need a Rust constructor.
 
 Other types with invalid bit patterns get no generated constructor at all:
@@ -1311,7 +1354,8 @@ Every rule in this RFC, grouped by what it protects. An implementation that keep
 - Epochs live in `Arc` allocations the state co-owns (§0).
 - Finalisers, userdata `Drop` and debug hooks never move rows, free slots or bump epochs; `newproxy` isn't
   allowlisted (§0).
-- Caches stop at the stable prefix; enum steps carry guards, checked on every access (A.3).
+- `address` is the value's own address or 0: a path with an unstable step is never cached; enum steps carry guards,
+  checked on every access (A.3).
 - Only component and resource bases ever fill `address`; owned and asset references are erased (A.6, R11).
 - Iterators check `context` before reading the batch, then `structural`; references are stamped with the batch's
   epochs; absent terms are `nil`; sparse-set terms use per-row addresses (C).
@@ -1369,7 +1413,7 @@ These were examined in review and need no further rule:
   the external review). Copy-out and write-back ordering with the per-state table.
 - Re-entrancy: nested entries with query iterators, coroutines resumed across callbacks, and nested structural changes
   all hit the `context` or `structural` check. Errors or stack overflow in the middle of a metamethod leave no unsafe
-  state. Drains at a nested entry's drop.
+  state. Releases drain only at the outermost entry's drop, never under a nested entry's outer read guard.
 - FFI calls and `memcpy` are barriers for load forwarding (IR dumps). A derived counted reference is retained before
   `ffi.gc`, so a failure leaves a leak, never a double free.
 - Counts: only the prelude's `push_ref` and `derive_counted` build a counted reference, and scripts can't copy a
@@ -1504,6 +1548,19 @@ this design, and each scenario mixes U1–U4:
 C thunks alone barely help: their arguments were still userdata, converted on every call. The C thunk micro benchmarks
 are in D.1 and D.2.
 
+What a `Copy` reference saves outside LuaJIT, measured with callgrind on today's Lua 5.4 path (share of the loop's
+instructions):
+
+| cost | `t.translation.x` | `t.translation:length()` | removed by |
+|---|---|---|---|
+| `push_path` (`Vec<ReferencePart>` growth) | 5.7% | 1.6% | `Copy` (`PathRef`) |
+| dropping `ReflectReference` (path `Vec`, `Arc`) | 3.6% | 2.8% | `Copy` |
+| world lookup (`reflect_unsafe`) | 4.9% | 3.2% | the cached address |
+| userdata creation + `GCTM` | 23.8% | 20.7% | cdata, LuaJIT only |
+
+About 9% of a field access and 4% of a method call come from the reference representation itself; other languages
+weren't measured.
+
 ---
 
 ## Decisions
@@ -1512,12 +1569,12 @@ are in D.1 and D.2.
 | R1 | native values are by-value cdata, one representation; erased returns use output slots | A.4 |
 | R2 | static paths interned; dynamic paths in counted slots | A.3 |
 | R3 | weak asset ids; a `StrongRef` keeps a strong handle | A.4 |
-| R4 | one `EntryFrame` per script entry, including calls of Lua functions Rust holds; it owns its batches and saves and restores `context` and `THIS_RUN` | §0 |
+| R4 | one `EntryFrame` per script entry, including calls of Lua functions Rust holds; it owns its batches and saves and restores `context` and `THIS_RUN`; only the outermost drains releases | §0, A.4 |
 | R5 | one generic `ReflectReference` ctype, dispatching on `type_index` | A.2 |
 | R6 | caches filled lazily | A.5 |
 | R7 | derived references from owned values take a count | A.4 |
 | R10 | `allocate` returns a `StrongRef` (count 1); no floating slots, no sweep | A.4 |
-| R11 | only component and resource bases cache an address; owned values and assets are fully erased | A.4, A.6 |
+| R11 | only component and resource bases cache an address, and only for fully stable or guarded paths; owned values and assets are fully erased | A.3, A.4, A.6 |
 | D2 | write-through | A.6 |
 | L1 | construction and stores follow `FfiField`; no marker trait | B.2 |
 | L2 | only explicitly registered native types get layouts; no measured offsets | B |
@@ -1537,7 +1594,7 @@ are in D.1 and D.2.
 | E2 | bodies in the bindings crates (macro + `.lua` files); the registry can add or replace them | E |
 | E3 | no drift checks; script tests | E |
 | E4 | no generated bodies | E |
-| F1 | the cache is the grant: a resolve fills `address` (typed reads) and `changed_tick` (typed stores) only where it proved them, and they're written back together; no separate flags; immutable components never get a tick pointer | A.2, A.6 |
+| F1 | the cache is the grant: a resolve fills `address` (typed reads) and `changed_tick` (typed stores) only where it proved them, and they're written back together; no separate flags; a resolve tries the write checks first, so the grant follows the entry's access, not the first access; immutable components never get a tick pointer | A.2, A.6 |
 | SF1 | Rust reads the ctype id from LuaJIT's `GCcdata` header, offset checked at startup | A.2 |
 | SF2 | a structural change inside a query loop is an error; one `structural` counter | §0, C |
 | SF3 | the host keeps the real `_G`; after the prelude, `set_globals` swaps in an allowlisted script environment, one per context (shared contexts still share globals); text-mode loading only | Soundness |
@@ -1553,7 +1610,7 @@ are in D.1 and D.2.
 
 ## Appendix: Findings
 History, not specification: every rule above is stated where it applies. Twenty review rounds plus two external
-reviews (findings 60–73 and 74–79) found these holes in earlier drafts; every one was reproduced in LuaJIT unless marked. Superseded
+reviews (findings 60–73, 74–79 and 80–85) found these holes in earlier drafts; every one was reproduced in LuaJIT unless marked. Superseded
 fixes are marked; the current rule is in the section named.
 
 | # | hole in the earlier draft | fix | where |
@@ -1637,3 +1694,9 @@ fixes are marked; the current rule is in the section named.
 | 77 | owned values kept typed reads: an unclaimed load on one thread races a claimed erased write on another (reasoned) | owned values fully erased (supersedes 6, 61) | A.6 |
 | 78 | a nested entry left its own `THIS_RUN`: the outer callback's later stores were stamped with another system's tick (a bug, not UB) | saved and restored with `context` | §0 |
 | 79 | CI's "`current` always fails" mode re-resolved every access and so hid missing epoch bumps (a test gap) | verify each passing `current` against a fresh resolve | §0 |
+| 80 | `address` held the end of the stable prefix while `type_index` named the end of the whole path: `path.points[3].x = 5` on a `Vec<Vec3>` stored a float over the `Vec`'s header (reasoned) | `address` only for fully stable or guarded paths | A.3 |
+| 81 | the write grant followed the first access: after a read, every `t.translation.y = i` built a tick-less child and went erased (a performance bug) | resolve tries the write checks first | A.6 |
+| 82 | unit-variant constants were mutable cdata: passed as `&mut` to an erased call, the write-back changed `EulerRot.XYZ` for the whole context (a bug, not UB) | built with the `const` ctype | B.2 |
+| 83 | `push_path` returned a bare reference after allocating a dynamic path slot: a count nobody held (reasoned) | returns a `StrongRef` | [02](02_reflect_reference.md) |
+| 84 | every `EntryFrame` drop drained releases under the write lock; a nested entry inside an erased call holding the read guard deadlocks (reasoned) | drain at the outermost drop only | §0, A.4 |
+| 85 | scripts shared the metatype's method table: patching `Vec3.normalize` changed `v:normalize()` inside native bodies (a bug, not UB) | private table; scripts get a copy | B.2 |
