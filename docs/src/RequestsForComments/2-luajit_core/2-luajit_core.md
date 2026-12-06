@@ -109,14 +109,14 @@ pub struct ReflectReference { base: ReflectBaseType, reflect_path: ParsedPath }
 pub struct ReflectReference {
     pub cache: AddressCache,     // read by Lua
     pub type_index: u32,         // read by Lua: interned TypeId of the value at the end of the path
-    pub flags: u32,              // read by Lua: READ_ONLY
+    pub flags: u32,              // read by Lua: READ_ONLY, ERASED_WRITES
     pub base: ReflectBase,       // opaque to Lua
     pub path: PathRef,           // opaque to Lua (A.3)
 }
 #[repr(C)] #[derive(Clone, Copy)]
 pub struct AddressCache {
     pub address: usize,          // 0 = empty; the address at the end of the stable prefix (A.3)
-    pub changed_tick: usize,     // &mut Tick written on stores, 0 for owned values
+    pub changed_tick: usize,     // &mut Tick written on stores; owned values point at a per-state dummy tick, never 0
     pub structural: u64,         // epochs when resolved (I1)
     pub context: u64,
 }                                // enum guards live in the interned path, not here (A.3)
@@ -287,7 +287,7 @@ mt.__index = function(r, k)
   if field ~= nil and current(v.cache) then
     check_guards(v, field)                  -- per guard: 1 load + 1 compare; wrong variant is an error
     if field.reference then                 -- a native struct field: a child reference (A.6)
-      return child(r, field)                -- cost: none once sunk
+      return child(r, field)                -- cost: none once sunk; through push_counted if the parent is counted (R7)
     end
     return ffi.cast(field.ptr_ct, v.cache.address + field.offset)[0]   -- cost: 1 load
   end
@@ -319,12 +319,13 @@ other.translation = t.translation  -- assignment copies the bytes
 mt.__newindex = function(r, k, x)
   local v = ffi.cast(VIEW, r)
   local field = FIELDS[v.type_index][k]
-  if field == nil or bit.band(v.flags, READ_ONLY) ~= 0 or not current(v.cache) then
+  if field == nil or bit.band(v.flags, READ_ONLY + ERASED_WRITES) ~= 0 or not current(v.cache) then
     return erased_set(r, k, x)                                      -- C to Rust call: claims, checks, refreshes
   end
   check_guards(v, field)
-  if ffi.istype(REF_CT, x) then x = value_of(x, field) end         -- other.translation = t.translation: load the
-                                                                    -- source's value (loads, or erased if stale)
+  if ffi.istype(REF_CT, x) then x = value_of(x, field) end         -- other.translation = t.translation: the source's
+                                                                    -- type_index must equal the field's, then its value
+                                                                    -- is loaded (or read erased if stale)
   local at = v.cache.address + field.offset
   if field.const_struct then                                        -- e.g. a Dir3 field: LuaJIT rejects the store
     if not ffi.istype(field.ct, x) then return type_error(k, x) end -- only validated constructors make this ctype
@@ -341,8 +342,12 @@ Why a typed store is sound:
   Rust code that borrows the value and calls back into Lua bumps `context`, so the reference re-resolves and re-claims,
   and fails if the access conflicts.
 - **Aliasing (I2):** Rust borrows only during C calls and C to Rust calls, while Lua is suspended.
-- **Read-only access:** references from `query(&T)` or a read-only resource carry `READ_ONLY`; their writes go to
-  `erased_set`, which rejects them.
+- **Read-only access:** any reference whose resolve took a read claim (`query(&T)`, a read-only resource, a system
+  without write access) carries `READ_ONLY`; its writes go to `erased_set`, which rejects them.
+- **Assets:** asset references carry `ERASED_WRITES`, so stores go through `erased_set` and `Assets::get_mut`; a typed
+  store would skip `AssetEvent::Modified` and the asset would never re-upload. Reads stay typed.
+- **Owned values:** `changed_tick` points at a per-state dummy tick, so the tick store needs no branch and never
+  writes to address 0.
 - **Bit validity (I4):** stores go through the field's C type; fields that could break validity are `const` (B).
   LuaJIT rejects a whole-struct store into any struct with a `const` member, even a valid value or a table
   (`c.dir = Dir3(...)`, `c.dir = {0, 0, 0}`: verified). Such fields take the `istype` branch: a value of that exact
@@ -478,7 +483,10 @@ end
 for e, t, v in query(Transform, Velocity) do ... end
 ```
 ```rust
-#[repr(C)] struct Batch { len: u32, entities: *const Entity, rows: *const u32 /* null: dense */, terms: [TermSlot; 0] }
+#[repr(C)] struct Batch {
+    structural: u64, context: u64,       // epochs when filled
+    len: u32, entities: *const Entity, rows: *const u32 /* null: dense */, terms: [TermSlot; 0],
+}
 #[repr(C)] struct TermSlot {
     column: *mut u8,                     // null: an absent Option<&T>
     changed: *mut Tick, added: *mut Tick,
@@ -489,6 +497,9 @@ for e, t, v in query(Transform, Velocity) do ... end
 -- inside the iterator, per row; the batch is an upvalue scripts can't reach (I3)
 if STRUCTURAL[0] ~= batch.structural then                -- SF2; 1 load + 1 compare, hoisted if the body makes no C call
   error("structural change during query iteration: use commands")
+end
+if CONTEXT[0] ~= batch.context then                      -- the batch's buffers live only for its callback
+  error("query iterator used outside the callback that created it")
 end
 -- per term
 local r = REF_CT(term.template)                          -- copy: sunk
@@ -502,6 +513,9 @@ A structural change in the loop body (`world.spawn`, `world.despawn`, and with o
 `insert_resource`) can reallocate the columns and the entity list the batch points into. The iterator errors on the
 next row rather than read them, which is cheaper than snapshotting entities to continue, and mirrors Bevy: a `Query`
 can't spawn either. Stamping the batch's epoch makes references from earlier rows stale, so they re-resolve.
+- Each iterator owns its batch buffer, so a query nested in another query's body doesn't overwrite the outer batch.
+  Buffers are freed at the end of the callback; an iterator stored in a global or a coroutine and resumed later hits
+  the `context` check instead of reading them.
 - One C call per table (dense) or per archetype (any sparse term or filter; `rows` indexes the table).
 - `Changed`/`Added` compare `changed[row]` with the system's last run in Lua, with `u32` wrapping.
 - Scripts only get the iterator: handing them columns would allow unguarded out-of-bounds access (C1).
@@ -660,7 +674,7 @@ load = function(chunk, name, _mode, env) return raw_load(chunk, name, "t", env) 
 - `unsafe_lua_modules` voids every guarantee here.
 
 ### Findings
-Three review rounds; every hole below was reproduced in LuaJIT unless marked.
+Four review rounds; every hole below was reproduced in LuaJIT unless marked.
 
 | # | hole in the earlier draft | fix | where |
 |---|---|---|---|
@@ -682,6 +696,10 @@ Three review rounds; every hole below was reproduced in LuaJIT unless marked.
 | 16 | a reference passed by pointer to a C thunk skipped `current`, guards and `READ_ONLY` (reasoned) | checked in the wrapper | D.1 |
 | 17 | `m.data` for an array field, even as a `const` copy, is an array cdata: pointer arithmetic | scalar-only copy with `__index` | B.1 |
 | 18 | a `const` copy passed as `&mut` (to a C thunk or an erased call) silently loses the write | refused, by ctype id | A.2, D.1 |
+| 19 | a query iterator kept in a global or coroutine and resumed in a later callback reads freed batch buffers; a nested query could overwrite the outer batch (reasoned) | `context` check per row; one buffer per iterator | C |
+| 20 | owned values had `changed_tick = 0`: every typed store wrote to address 0 (reasoned) | a per-state dummy tick | A.2, A.6 |
+| 21 | a reference on the right of a store was loaded with the field's ctype whatever its type: an `Entity` field could get float bits (reasoned) | `type_index` must match | A.6 |
+| 22 | typed stores into assets skip `AssetEvent::Modified` (a bug, not UB) | assets write erased | A.6 |
 
 C thunk pointer arguments need no guard: LuaJIT refuses a `Vec3` cdata, a number or a table for a
 `const ReflectReference*` parameter.

@@ -25,7 +25,7 @@ pub struct ReflectReference {
 #[repr(C)] #[derive(Clone, Copy)]
 pub struct AddressCache {
     address: usize,        // 0 = empty; end of the stable prefix of `path`
-    changed_tick: usize,   // &mut Tick written on stores; 0 for owned values
+    changed_tick: usize,   // &mut Tick written on stores; owned values: a per-state dummy tick, never 0
     structural: u64,       // epochs when resolved
     context: u64,
 }                          // enum guards are part of the interned path, not the cache
