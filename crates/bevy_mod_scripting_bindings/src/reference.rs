@@ -126,13 +126,14 @@ impl ReflectReference {
     /// Create a new reference to a value by allocating it, the value lives as long as references to it.
     pub fn new_allocated<T: Reflect>(value: T) -> ReflectReference {
         let type_id = std::any::TypeId::of::<T>();
+        let reflect_path = ReferencePath::rooted(Some(value.reflect_type_info()));
         let id = ReflectAllocationId::new(value);
         ReflectReference {
             base: ReflectBaseType {
                 type_id,
                 base_id: ReflectBase::Owned(id),
             },
-            reflect_path: Default::default(),
+            reflect_path,
         }
     }
 
@@ -155,17 +156,19 @@ impl ReflectReference {
     pub fn new_allocated_boxed_partial_reflect(
         value: Box<dyn PartialReflect>,
     ) -> Result<ReflectReference, InteropError> {
+        let reflect_path = ReferencePath::rooted(value.get_represented_type_info());
         Ok(ReflectReference {
             base: ReflectBaseType::new_allocated_base_partial(value)?,
-            reflect_path: Default::default(),
+            reflect_path,
         })
     }
 
     /// Create a new reference to a value by allocating it.
     pub fn new_allocated_boxed(value: Box<dyn Reflect>) -> ReflectReference {
+        let reflect_path = ReferencePath::rooted(Some(value.reflect_type_info()));
         ReflectReference {
             base: ReflectBaseType::new_allocated_base(value),
-            reflect_path: Default::default(),
+            reflect_path,
         }
     }
 
@@ -306,14 +309,20 @@ impl ReflectReference {
 
     /// Indexes into the reflect path inside this reference.
     /// You can use [`Self::reflect`] and [`Self::reflect_mut`] to get the actual value.
-    pub fn extend_path(&mut self, index: impl Iterator<Item = ReferencePart>) {
-        self.reflect_path.extend(index);
+    pub fn extend_path(&mut self, index: impl Iterator<Item = ReferencePart>, world: &WorldGuard) {
+        let type_id = self.base.type_id();
+        self.reflect_path.extend(index, || {
+            world.type_registry().read().get_type_info(type_id)
+        });
     }
 
     /// Indexes into the reflect path inside this reference.
     /// You can use [`Self::reflect`] and [`Self::reflect_mut`] to get the actual value.
-    pub fn push_path(&mut self, index: ReferencePart) {
-        self.reflect_path.push(index);
+    pub fn push_path(&mut self, index: ReferencePart, world: &WorldGuard) {
+        let type_id = self.base.type_id();
+        self.reflect_path.push(index, || {
+            world.type_registry().read().get_type_info(type_id)
+        });
     }
 
     /// Tries to downcast to the specified type and cloning the value if successful.
@@ -925,27 +934,18 @@ impl ReflectRefIter {
     }
 
     /// Returns the next element in the iterator, it does not have a halting condition
-    pub fn next_ref(&mut self) -> (ReflectReference, IterationKey) {
+    pub fn next_ref(&mut self, world: &WorldGuard) -> (ReflectReference, IterationKey) {
         let index = self.index();
         let next = match &mut self.index {
             IterationKey::Index(i) => {
                 let mut next = self.base.clone();
                 let parsed_path = ReferencePart::IntegerAccess(*i as i64);
-                next.push_path(parsed_path);
+                next.push_path(parsed_path, world);
                 *i += 1;
                 next
             }
         };
         (next, index)
-    }
-}
-
-#[profiling::all_functions]
-impl Iterator for ReflectRefIter {
-    type Item = Result<ReflectReference, InteropError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        Some(Ok(self.next_ref().0))
     }
 }
 
@@ -1021,7 +1021,7 @@ mod test {
             .unwrap();
 
         // index into vec field
-        component_ref.push_path(ReferencePart::IntegerAccess(0));
+        component_ref.push_path(ReferencePart::IntegerAccess(0), &world_guard);
         assert_eq!(
             component_ref
                 .tail_type_id(world_guard.clone())
@@ -1054,7 +1054,7 @@ mod test {
             .unwrap();
 
         // index into vec
-        component_ref.push_path(ReferencePart::IntegerAccess(0));
+        component_ref.push_path(ReferencePart::IntegerAccess(0), &world_guard);
 
         component_ref
             .with_reflect(world_guard.clone(), |s| {
@@ -1104,7 +1104,7 @@ mod test {
             .unwrap();
 
         // index into vec field
-        resource_ref.push_path(ReferencePart::IntegerAccess(0));
+        resource_ref.push_path(ReferencePart::IntegerAccess(0), &world_guard);
 
         assert_eq!(
             resource_ref
@@ -1138,7 +1138,7 @@ mod test {
             .unwrap();
 
         // index into vec
-        resource_ref.push_path(ReferencePart::IntegerAccess(0));
+        resource_ref.push_path(ReferencePart::IntegerAccess(0), &world_guard);
 
         resource_ref
             .with_reflect(world_guard.clone(), |s| {
@@ -1207,7 +1207,7 @@ mod test {
             .unwrap();
 
         // index into vec field
-        allocation_ref.push_path(ReferencePart::IntegerAccess(0));
+        allocation_ref.push_path(ReferencePart::IntegerAccess(0), &world_guard);
         assert_eq!(
             allocation_ref
                 .tail_type_id(world_guard.clone())
@@ -1240,7 +1240,7 @@ mod test {
             .unwrap();
 
         // index into vec
-        allocation_ref.push_path(ReferencePart::IntegerAccess(0));
+        allocation_ref.push_path(ReferencePart::IntegerAccess(0), &world_guard);
 
         allocation_ref
             .with_reflect(world_guard.clone(), |s| {

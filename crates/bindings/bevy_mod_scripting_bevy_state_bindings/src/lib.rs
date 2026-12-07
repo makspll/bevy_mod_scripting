@@ -79,7 +79,7 @@ impl World {
                 resource.type_registration().type_id(),
             )
         };
-        reference.push_path(ReferencePart::IntegerAccess(0));
+        reference.push_path(ReferencePart::IntegerAccess(0), &world);
         Ok(Some(ValueOf::new(reference)))
     }
 
