@@ -131,7 +131,13 @@ Two LuaJIT optimisations matter throughout:
   may write any memory, so a loop that makes a C call reloads everything every iteration.
 
 ### JIT rule
-Hot code must stay inside a trace. Concretely:
+Hot code must stay inside a trace, and must get there with **no trace aborts once warmed up**. An abort isn't only a
+slow iteration. LuaJIT retries an aborted loop after a penalty that doubles with random jitter, and blacklists it past
+a limit ([`lj_trace.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_trace.c#L392-L414)). The generator is
+seeded per process, so a loop that keeps aborting is compiled in some runs and interpreted for good in others
+(measured: the same S1 build at 1.2 or 15 ms of integrate, about one run in three). A per-row loop that aborts has no
+stable speed. The test is an abort count over steady-state frames, which doesn't depend on that luck; timing a single
+run can't show it. Concretely:
 - **Metamethods have a call-free fast path.** The runtime's metamethods on references and native values (`__index`,
   `__newindex`, operators: A.5, A.6, B.1) are Lua functions. On their fast path they do only FFI loads and stores, C
   calls and Lua calls: no C to Rust calls and no varargs (`...` stops the trace). Their slow path (`refresh`,
@@ -156,6 +162,14 @@ Hot code must stay inside a trace. Concretely:
   A fresh closure per `query` call failed that guard in every later callback, and each row went through an exit into
   a side trace that couldn't sink its references (measured: 68 bytes per row). So the step functions are printed once
   per term count and the position lives in a state cdata (C).
+- **Runtime functions that make closures don't return on a hot path.** Returning from a function that created a
+  closure emits `UCLO`, which LuaJIT can't compile ("NYI: bytecode 50"): `iter_for` aborted on every `query` call
+  until the build moved into its own function. Short setup loops over a few items abort too ("leaving loop in root
+  trace"), so per-call setup such as reading a query spec happens in Rust, in the C to Rust call it needs anyway.
+- **A side trace needs a free register.** A side trace starts from the parent trace's registers and needs one spare
+  to shuffle them; with every register live at the exit it can't be assembled ("NYI: register coalescing too
+  complex", [`lj_asm.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_asm.c#L2063-L2097)). Extra frames in a
+  hot loop raise that pressure, which is why the per-row loop stays a plain `for` (C).
 
 ### Trust model
 Scripts are untrusted: no Lua a script can write may cause undefined behaviour (UB). A script may still have bugs,
@@ -1080,6 +1094,30 @@ Each line guards against a specific failure:
 - **Pointers are cast before being stored.** LuaJIT won't store a pointer into a `uintptr_t` field ("cannot convert
   'unsigned char *' to 'uint64_t'", verified), hence `cast(UPTR, ...)`.
 
+**A term the body doesn't read costs an allocation per row.** In a generic `for`, LuaJIT carries the previous row's
+loop variables around the loop. A carried allocation is sunk only if everything stored into it is loop-invariant or
+carried too ([`lj_opt_sink.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_opt_sink.c#L51-L60)), and a row's
+address isn't. A reference the body reads through `__index` is sunk anyway; one it never reads, or only assigns to,
+is allocated (measured: 64 bytes per such term per row, under 1 byte for a term that is read):
+```lua
+for e, t, b in query(Transform, Bouncy) do            -- b read only on a bounce: 64 bytes per row
+  if hit(t) then t.v = t.v * b.restitution end
+end
+for e, t in query(Transform, with = { Bouncy }) do   -- query only what the loop reads
+  if hit(t) then t.v = t.v * get_component(e, Bouncy).restitution end   -- one refresh per bounce
+end
+```
+What was tried instead, and why it isn't the answer:
+- **A `while` loop with the row variables declared in its body** allocates nothing, because body locals are dead at
+  the back-edge. It works but is a pattern scripts would have to know.
+- **An `each(query, function(e, t, b) ... end)` helper** allocates nothing for small bodies, but on S1's body its
+  side traces couldn't be assembled (the register rule in [JIT rule](#jit-rule)): integrate went from 3.4–4.6 ms to
+  14.6 ms at 10000 entities, and in some runs it was fast.
+- **Marking the `for` slots dead at `ITERC` in LuaJIT's snapshot analysis** didn't change it; the cause is elsewhere in
+  LuaJIT and open.
+
+So scripts query only what the loop reads, and the cost of an unread term is documented, not hidden.
+
 Why one shape (C2): an earlier design passed column bases and indexed them in Lua, with separate branches for dense
 tables, archetype batches (`rows`) and sparse sets. Each branch had its own bug (findings 35, 36, 45, 62). Per-row
 pointers cost 16 bytes per row per term and a fill loop in Rust; in the prototype the whole S1 frame, fill
@@ -1688,7 +1726,7 @@ weren't measured.
 
 ## Appendix: Findings
 History, not specification: every rule above is stated where it applies. Twenty review rounds plus two external
-reviews (findings 60–73, 74–79 and 80–85) and a prototype (86–90) found these holes in earlier drafts; every one was reproduced in LuaJIT unless marked. Superseded
+reviews (findings 60–73, 74–79 and 80–85) and a prototype (86–94) found these holes in earlier drafts; every one was reproduced in LuaJIT unless marked. Superseded
 fixes are marked; the current rule is in the section named.
 
 | # | hole in the earlier draft | fix | where |
@@ -1783,3 +1821,7 @@ fixes are marked; the current rule is in the section named.
 | 88 | with the position in a state cdata, `step3(s1)` read past a one-term batch's terms (reasoned) | a state ctype per term count | C |
 | 89 | tail calls in the metamethods hit the loop unroll limit; S1's integrate loop was blacklisted and ran interpreted (prototype, a performance bug) | no tail calls on hot paths | JIT rule |
 | 90 | a stale native access went fully erased: a path walk and a value conversion where a resolve suffices (reasoned; a performance bug) | `refresh`, then the fast path once | A.5, A.6 |
+| 91 | a term the loop body never read was allocated on every row: 64 bytes (prototype, a performance bug) | open in LuaJIT; documented, scripts query only what they read | C |
+| 92 | an aborting hot loop was compiled in some processes and blacklisted in others: the same build at 1.2 or 15 ms (prototype) | zero steady-state aborts, tested by count | JIT rule |
+| 93 | `iter_for` made closures, so its return (`UCLO`) aborted every `query` call, and the spec's short key loops aborted too (prototype, a performance bug) | the build in its own function; Rust reads the spec | JIT rule |
+| 94 | an `each` helper raised register pressure until S1's side traces couldn't be assembled (prototype, a performance bug) | keep the per-row loop a plain `for` | JIT rule, C |
