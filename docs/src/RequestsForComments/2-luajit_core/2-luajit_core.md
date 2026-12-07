@@ -32,7 +32,8 @@ the five invariants every later section upholds. Sections A–E each start from 
 [Decisions](#decisions) records what was chosen; the [findings appendix](#appendix-findings) records how the design got
 here. The implementation pages hold the complete types and signatures, with the invariant each method upholds:
 [01 Allocator](01_allocator.md), [02 ReflectReference](02_reflect_reference.md),
-[03 Native implementations](03_native_implementations.md).
+[03 Native implementations](03_native_implementations.md),
+[04 Batched iteration](04_batched_iteration.md).
 
 ---
 
@@ -972,6 +973,7 @@ local n = ffi.new("NonZeroU32C")    -- not exposed: zero-filled, an invalid valu
 **Builds on:** A's references, whose cache can arrive pre-filled, and B's layouts, which give each column's element
 size. **Solves:** steps 3–4 of the walkthrough. A query loop must produce a reference per row without a call per row,
 and must never read a column after the world moved it.
+Today's query path next to the new one: [04 Batched iteration](04_batched_iteration.md).
 ```lua
 -- before: Rust builds a Lua table of results, one userdata per component
 for _, result in pairs(world.query():component(Transform):component(Velocity):build()) do
