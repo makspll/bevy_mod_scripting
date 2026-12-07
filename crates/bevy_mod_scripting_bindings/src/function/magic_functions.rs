@@ -75,7 +75,7 @@ impl MagicFunctions {
                     reason: Box::new("Cannot convert to valid reflection path".to_owned()),
                 },
             )?;
-        reference.push_path(path);
+        reference.push_path(path, &world);
         ReflectReference::into_script_erased(reference, world)
     }
 
@@ -103,7 +103,7 @@ impl MagicFunctions {
                     reason: Box::new("Cannot convert to valid reflection path".to_owned()),
                 },
             )?;
-        reference.push_path(path);
+        reference.push_path(path, &world);
         reference.with_reflect_mut(world.clone(), |r| {
             let target_type_id = r
                 .get_represented_type_info()

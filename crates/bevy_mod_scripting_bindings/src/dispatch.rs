@@ -97,7 +97,7 @@ pub fn index_name<'n>(
                 )
             {
                 let mut reference = reference.into_owned();
-                reference.push_path(ReferencePart::StringAccess(Cow::Borrowed(field)));
+                reference.push_path(ReferencePart::StringAccess(Cow::Borrowed(field)), &world);
                 // access to the value is checked once it's read
                 if is_reference {
                     return Ok(Member::Static(ScriptValue::Reference(reference)));
@@ -130,7 +130,7 @@ fn static_field(
     let registry = registry.read();
     let mut info = registry.get_type_info(reference.base.type_id())?;
     for part in reference.reflect_path.parts() {
-        let field_type = match (part, info) {
+        let field_type = match (part.as_ref(), info) {
             (ReferencePart::StringAccess(n), TypeInfo::Struct(s)) => s.field(n)?.type_id(),
             (ReferencePart::IntegerAccess(i), TypeInfo::TupleStruct(s)) => {
                 s.field_at(*i as usize)?.type_id()
