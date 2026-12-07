@@ -128,17 +128,23 @@ fn static_field(
 ) -> Option<(TypeId, Option<(&'static str, bool)>)> {
     let registry = world.type_registry();
     let registry = registry.read();
-    let mut info = registry.get_type_info(reference.base.type_id())?;
-    for part in reference.reflect_path.parts() {
-        let field_type = match (part.as_ref(), info) {
-            (ReferencePart::StringAccess(n), TypeInfo::Struct(s)) => s.field(n)?.type_id(),
-            (ReferencePart::IntegerAccess(i), TypeInfo::TupleStruct(s)) => {
-                s.field_at(*i as usize)?.type_id()
+    let info = match reference.reflect_path.field_tail() {
+        Some(tail) => tail?,
+        None => {
+            let mut info = registry.get_type_info(reference.base.type_id())?;
+            for part in reference.reflect_path.parts() {
+                let field_type = match (part.as_ref(), info) {
+                    (ReferencePart::StringAccess(n), TypeInfo::Struct(s)) => s.field(n)?.type_id(),
+                    (ReferencePart::IntegerAccess(i), TypeInfo::TupleStruct(s)) => {
+                        s.field_at(*i as usize)?.type_id()
+                    }
+                    _ => return None,
+                };
+                info = registry.get_type_info(field_type)?;
             }
-            _ => return None,
-        };
-        info = registry.get_type_info(field_type)?;
-    }
+            info
+        }
+    };
     let field = match info {
         TypeInfo::Struct(s) => s.field(name).and_then(|field| {
             let is_reference = matches!(

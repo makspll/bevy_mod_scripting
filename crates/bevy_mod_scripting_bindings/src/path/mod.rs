@@ -412,6 +412,26 @@ impl ReferencePath {
         }
     }
 
+    /// The type at the end of the path, from type info alone, if every step is a struct or tuple struct field: `Some(None)`
+    /// if a step is anything else, `None` if that's unknown without walking the parts (spilled steps, or no root type).
+    pub(crate) fn field_tail(&self) -> Option<Option<&'static TypeInfo>> {
+        if self.spill.is_some() {
+            return None;
+        }
+        let mut info = self.root?;
+        for step in &self.steps[..self.len as usize] {
+            let next = match info {
+                TypeInfo::Struct(_) | TypeInfo::TupleStruct(_) => step_type(info, *step),
+                _ => None,
+            };
+            match next {
+                Some(next) => info = next,
+                None => return Some(None),
+            }
+        }
+        Some(Some(info))
+    }
+
     /// The parts after the inline steps.
     fn spill(&self) -> &[ReferencePart] {
         self.spill.as_deref().map_or(&[], Vec::as_slice)
