@@ -4,6 +4,23 @@ Implementation reference for [D](2-luajit_core.md#d-c-thunks) and [E](2-luajit_c
 how a registered function's metatable entry is chosen, and how C thunk wrappers and native bodies are generated and
 loaded. The main RFC explains why; this page lists every type and method, and the invariant each one upholds.
 
+## Before → after
+Today every registered function is one erased path: a C to Rust call through `DynamicScriptFunction`, converting
+each argument and the result through `ScriptValue`:
+```lua
+local w = a + b    -- __add → C to Rust call → ScriptValue → Vec3::add → ScriptValue → new userdata; the trace stops
+```
+After, each function picks the cheapest of three implementations once, when its type's metatable is built
+(`pick`, below); the erased one stays as the fallback for everything else:
+| implementation | call from Lua | when |
+|---|---|---|
+| native body (E) | none: plain Lua, inlined by the JIT | a few float ops, written by hand |
+| C thunk (D) | one C call, ~2 ns, compiled into the trace | world-free functions over native types, opted in |
+| erased | one C to Rust call, as today | everything else |
+```lua
+local w = a + b    -- native body: Vec3(a.x + b.x, a.y + b.y, a.z + b.z); 3 adds, the result sunk
+```
+
 ## Declaring
 ```rust
 #[script_bindings(thunk, native(luajit = "natives/vec3.lua"))]   // exact macro shape settled during implementation
