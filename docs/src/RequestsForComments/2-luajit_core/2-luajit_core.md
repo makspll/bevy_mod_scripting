@@ -222,8 +222,8 @@ struct LuaState { epoch: Arc<AtomicU64>, this_run: Arc<AtomicU64>, ctypes: Ctype
 thread_local! { static ENTRIES: RefCell<Vec<EntryRecord>> }   // live entries on this thread, any state (core)
 struct EntryRecord { epoch: Arc<AtomicU64>, dirty: bool }
 
-/// Called under exclusive access by anything that can move or free memory a base points into:
-/// archetype moves, despawns, column reallocation, resource insert/remove.
+/// Called by every successful global write claim: the only way to reach anything that can move or free memory a
+/// base points into (archetype moves, despawns, column reallocation, resource insert/remove).
 fn structural_change() {
     ENTRIES.with(|e| for r in e.borrow_mut().iter_mut() { r.epoch.store(fresh(), Relaxed); r.dirty = true })
 }
@@ -239,14 +239,14 @@ end
 ```
 
 **A structural change makes every live entry on its thread stale.**
-- Structural changes a script can cause (`world.spawn`, `despawn`, `insert_component` through BMS' world functions)
-  take a global write claim, which is where BMS calls `structural_change`. They run in a C to Rust call on the thread
-  of the entry that made it, so the thread-local stack reaches every state that may hold a cache into the moved rows:
-  the running entry and every entry it's nested in. A state with no live entry has a fresh epoch already (below).
-- Rust code reaching the world through `as_unsafe_world_cell` (user bindings, BMS internals) skips that claim and
-  could move rows without the call. To catch such paths, CI runs a verification mode: whenever `current` passes, the
-  access also re-resolves in Rust and asserts the cached address matches. A missing call fails the assertion. (A mode
-  in which `current` always fails would hide it instead: every access would re-resolve and succeed.)
+- **It's called by the global write claim itself.** Moving rows needs `&mut World`, and every path to `&mut World`
+  in BMS and its bindings first claims `WorldAccessRange::Global` for writing (`with_world_mut_access`, or the claim
+  before `cell.world_mut()`). Bumping inside that claim, rather than beside each world function, means no path that
+  keeps the claim contract can miss it. A narrower claim (one component or resource) can't move rows. A global write
+  that moves nothing only costs a false invalidation, on a call that's already slow.
+- The claim runs in a C to Rust call on the thread of the entry that made it, so the thread-local stack reaches every
+  state that may hold a cache into the moved rows: the running entry and every entry it's nested in. A state with no
+  live entry has a fresh epoch already (below).
 - One epoch covers rows and resources (SF2). Resource inserts are rare, so the false invalidations they cause in
   component caches don't matter.
 - Assets need no bump, because asset references never cache an address (A.6). `Assets::add` needs only
@@ -1370,7 +1370,8 @@ Every rule in this RFC, grouped by what it protects. An implementation that keep
 - `current` (reads) or `writable` (stores) runs right before every typed access, with no Rust and no script code in
   between (A.5, A.6).
 - A right-hand-side reference is resolved before that check (A.6).
-- Archetype moves, despawns, column reallocation and resource insert/remove call `structural_change`, which gives
+- Every global write claim (the only route to archetype moves, despawns, column reallocation and resource
+  insert/remove) calls `structural_change`, which gives
   every live entry on the thread a fresh epoch and marks it dirty (§0).
 - Every entry into script code is an `EntryFrame`, including calls of Lua functions Rust holds; it sets a fresh
   epoch; nested entries restore the outer epoch (unless dirty) and `THIS_RUN`; the outermost exit sets a fresh one;
@@ -1383,7 +1384,6 @@ Every rule in this RFC, grouped by what it protects. An implementation that keep
 - Only component and resource bases ever fill `address`; owned and asset references are erased (A.6, R11).
 - Iterators check the epoch before reading the batch; references are stamped with the batch's epoch; absent terms
   are `nil`; every term is per-row pointers filled by core (C).
-- CI verifies every passing `current` against a fresh resolve (§0).
 
 **I2: no Rust borrow while Lua runs.**
 - Every resolve claims, computes the address and releases (§0).

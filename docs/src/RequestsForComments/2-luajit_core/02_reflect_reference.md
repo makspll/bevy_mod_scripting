@@ -173,4 +173,3 @@ Each refuses to start on mismatch:
 - Grants: a reference read first in a callback with write access is writable; in a read-only system it has
   `changed_tick = 0` and stores erased; read-only query, immutable component, owned and asset references never take a typed store; owned and asset
   references never fill `address`.
-- CI verification mode: every passing `current` matches a fresh resolve.
