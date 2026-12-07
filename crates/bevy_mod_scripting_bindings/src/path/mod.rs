@@ -218,6 +218,10 @@ pub struct ReferencePath {
     root: Option<&'static TypeInfo>,
     len: u8,
     steps: [Step; INLINE_STEPS],
+    #[allow(
+        clippy::box_collection,
+        reason = "a thin pointer keeps the path small, the spill is rare"
+    )]
     spill: Option<Box<Vec<ReferencePart>>>,
 }
 
