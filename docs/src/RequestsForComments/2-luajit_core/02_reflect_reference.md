@@ -131,8 +131,9 @@ typedef struct { uintptr_t address, changed_tick; uint64_t epoch; } AddressCache
 typedef struct { const uint64_t __b0, __b1, /* ... */ __bW; } ReflectReference;   // public: const scalars only
 typedef struct { AddressCache cache; uint32_t type_index; uint8_t identity[N]; } ReflectReferenceView;
 ]]
-local VIEW   = ffi.typeof("ReflectReferenceView*")   -- upvalue; ffi.cast(VIEW, r) costs nothing
+local VIEW   = ffi.typeof("ReflectReferenceView*")   -- upvalue; slow path only: a cast keeps r from being sunk
 local REF_CT = ffi.metatype("ReflectReference", { __index = index, __newindex = newindex })
+-- fast paths read the words (r.__b0 address, r.__b2 epoch, ...) and build references with one REF_CT(...) call (A.2)
 ```
 
 ## Runtime functions

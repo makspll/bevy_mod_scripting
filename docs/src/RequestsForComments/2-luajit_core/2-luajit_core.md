@@ -64,7 +64,7 @@ entity, and the loop never compiles.
    anything this entry allocates. ([§0 Epochs](#epochs))
 3. **`query(Transform)`** makes one C call into Rust per table. Rust claims access and fills a batch: the entity list,
    each row's `Transform` address and change-tick pointer, and a template reference holding the base and the
-   type. The batch belongs to the entry's frame. The script only gets an iterator closure, never the batch.
+   type. The batch belongs to the entry's frame. The script only gets a step function and an opaque state, never the batch.
    ([C](#c-batched-iteration))
 4. **Each loop step** calls the iterator. It checks the state's epoch against the batch's: still the callback that filled it,
    and no entity has moved since. Then it copies the template into a new reference
@@ -134,8 +134,12 @@ Two LuaJIT optimisations matter throughout:
 Hot code must stay inside a trace. Concretely:
 - **Metamethods have a call-free fast path.** The runtime's metamethods on references and native values (`__index`,
   `__newindex`, operators: A.5, A.6, B.1) are Lua functions. On their fast path they do only FFI loads and stores, C
-  calls and Lua calls: no C to Rust calls and no varargs (`...` stops the trace). Their slow path (`erased_get`,
-  `erased_set`) is a C to Rust call and ends the trace.
+  calls and Lua calls: no C to Rust calls and no varargs (`...` stops the trace). Their slow path (`refresh`,
+  `erased_get`, `erased_set`) is a C to Rust call and ends the trace.
+- **No tail calls on hot paths.** LuaJIT counts every tail call it records towards the loop unroll limit (15,
+  [`lj_record.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_record.c#L893-L895)). A loop body with enough
+  metamethod hops aborts ("loop unroll limit reached") and is blacklisted, so it runs interpreted. The runtime writes
+  `return (f(x))`, which is a call plus a return (measured: S1's integrate loop, 50× slower before).
 - **C thunks never touch the `lua_State`, the world or script code.** They are opt-in and only for world-free
   functions (D). A thunk that reached the world could run hooks and observers, i.e. script code, inside an FFI call.
   Re-entering the `lua_State` from inside an FFI call crashes LuaJIT (verified, JIT on and off), and a Lua error
@@ -145,7 +149,13 @@ Hot code must stay inside a trace. Concretely:
   ([`lj_crecord.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_crecord.c#L1179-L1181)).
 - **Passing a pointer prevents sinking.** A cdata whose pointer is passed to a C call is never allocation-sunk
   ([`lj_opt_sink.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_opt_sink.c#L121-L126)). This is why D
-  passes fields instead of pointers.
+  passes fields instead of pointers. Casting one to a pointer does the same: the pointer can end up in a trace
+  snapshot, which keeps the cdata alive (measured: `ffi.cast(VIEW, child)` cost 64 bytes per child). So the runtime
+  reads a reference it builds through its public words and builds it with one constructor call (A.2).
+- **Hot iterators are fixed functions, not closures.** A compiled loop guards on the iterator function's identity.
+  A fresh closure per `query` call failed that guard in every later callback, and each row went through an exit into
+  a side trace that couldn't sink its references (measured: 68 bytes per row). So the step functions are printed once
+  per term count and the position lives in a state cdata (C).
 
 ### Trust model
 Scripts are untrusted: no Lua a script can write may cause undefined behaviour (UB). A script may still have bugs,
@@ -230,11 +240,11 @@ fn structural_change() {
 ```
 ```lua
 local EPOCH = ffi.cast("const uint64_t*", C.bms_epoch(state))   -- read once
-local function current(c)   -- 2 compares; hoisted out of loops that make no C call
-  return c.address ~= 0 and c.epoch == EPOCH[0]
+local function current(r)   -- 2 compares on the cache words (A.2); hoisted out of loops that make no C call
+  return r.__b0 ~= 0 and r.__b2 == EPOCH[0]          -- address, epoch
 end
-local function writable(c)  -- only a resolve under a write claim fills changed_tick (A.6)
-  return c.changed_tick ~= 0 and current(c)
+local function writable(r)  -- only a resolve under a write claim fills changed_tick (A.6)
+  return r.__b1 ~= 0 and current(r)                  -- changed_tick
 end
 ```
 
@@ -393,20 +403,28 @@ pub enum ReflectBase {
   Rust (`Copy`). A reference built inside a trace is allocation-sunk.
 - `Eq` and `Hash` ignore the cache: two references to the same place are equal whatever they cached.
 
-**Scripts see opaque `const` scalars; the runtime reads through a private view.** A cdata does some things before any
-metamethod runs, and they can't be turned off. Named fields are read and written directly, and arrays allow pointer
-arithmetic. So the public ctype has neither, and the runtime reinterprets the same bytes through a view only it holds:
+**Scripts see opaque `const` scalars; the runtime reads the same words and never writes them.** A cdata does some
+things before any metamethod runs, and they can't be turned off. Named fields are read and written directly, and
+arrays allow pointer arithmetic. So the public ctype has neither. The runtime reads the words by name, and makes a
+reference, or changes one, only through the constructor, which writes every word at once:
 ```lua
 ffi.cdef[[
 typedef struct { uintptr_t address, changed_tick; uint64_t epoch; } AddressCache;
 typedef struct { const uint64_t __b0, __b1, /* ... */ __bW; } ReflectReference;   // public: scalars only, 8-aligned
 typedef struct { AddressCache cache; uint32_t type_index; uint8_t identity[N]; } ReflectReferenceView;
-]]  -- W, N and every offset are checked against Rust at startup
-local VIEW   = ffi.typeof("ReflectReferenceView*")   -- upvalue of the runtime only
+]]  -- W, N, every offset and the word packing (little-endian) are checked against Rust at startup
 local REF_CT = ffi.metatype("ReflectReference", { __index = index, __newindex = newindex })
+local VIEW   = ffi.typeof("ReflectReferenceView*")   -- upvalue of the runtime only: refresh's pointer to Rust
 
-local v = ffi.cast(VIEW, r)   -- cost: none, a reinterpretation; r stays sunk
+-- __b0 address, __b1 changed_tick, __b2 epoch, __b3 type_index | (identity...) << 32, __b4 .. __bW identity
+local function type_index_of(r) return tonumber(band(r.__b3, LO32)) end   -- cost: 1 load, 1 and
+local child = REF_CT(r.__b0 + f.offset, r.__b1, r.__b2, bor(band(r.__b3, HI32), f.type_index), r.__b4, ...)
 ```
+`ffi.cast(VIEW, r)` would be shorter, but the pointer it makes can sit in a trace snapshot and keep `r` from being
+sunk (measured: 64 bytes per child; [JIT rule](#jit-rule)). Word loads are plain loads, which LuaJIT re-does after
+any C call that may write memory
+([`lj_opt_mem.c`](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_opt_mem.c#L850-L866)), so a cache Rust rewrote
+is never read stale. The view is used only on the slow path, to hand Rust the reference's address.
 Each candidate public layout, and what a script can do with it before any metamethod runs (all verified):
 
 | public layout | script code | result |
@@ -615,23 +633,29 @@ A reference now has two tiers. Native fields are read as memory; everything else
 `__index` metamethod picks per field:
 ```lua
 -- runtime code uses only locals captured in the prelude (Soundness): cast, istype, band, error
+local function typed_get(r, field)          -- the fast path: r is current
+  check_guards(r, field)                    -- per guard: 1 load + 1 compare; wrong variant is an error
+  if field.reference then                   -- a native struct field: a child reference
+    return (child(r, field))                -- cost: none once sunk; counted if the parent is (R7);
+                                            -- copies base and cache, adds the offset, appends the field's guards
+  end
+  return cast(field.ptr_ct, r.__b0 + field.offset)[0]   -- cost: 1 load
+end
 mt.__index = function(r, k)
   if not istype(REF_CT, r) then error("not a reference") end   -- folds away in traces
-  local v = cast(VIEW, r)
-  local field = FIELDS[v.type_index][k]     -- { offset, ptr_ct, reference, guards }; folds when k is a constant
-  if field ~= nil and current(v.cache) then -- address is 0 for bases that are never read typed (A.6)
-    check_guards(v, field)                  -- per guard: 1 load + 1 compare; wrong variant is an error
-    if field.reference then                 -- a native struct field: a child reference
-      return child(r, field)                -- cost: none once sunk; counted if the parent is (R7);
-                                            -- copies base and cache, adds the offset, appends the field's guards
-    end
-    return cast(field.ptr_ct, v.cache.address + field.offset)[0]   -- cost: 1 load
-  end
-  return erased_get(r, k)                   -- C to Rust call; refreshes the cache in place
+  local field = FIELDS[type_index_of(r)][k] -- { offset, ptr_ct, reference, guards }; folds when k is a constant
+  if field == nil then return (erased_get(r, k)) end   -- not native: C to Rust call, as today
+  if current(r) then return (typed_get(r, field)) end
+  refresh(r)                                -- stale: C to Rust call that only resolves and rewrites the cache
+  if current(r) then return (typed_get(r, field)) end   -- once: never back to refresh
+  return (erased_get(r, k))                 -- address 0: a base or path that is never read typed (A.6)
 end
 ```
 ```rust
-fn erased_get(r: &mut ReflectReference /* a copy out of the cdata (A.2) */, key: ScriptValue) -> Result<ScriptValue, InteropError> {
+fn refresh(r: &mut ReflectReference /* a copy out of the cdata (A.2) */) {
+    // claim as erased_get does (write checks first, A.6), resolve, release; write_cache(payload, r.cache)
+}
+fn erased_get(r: &mut ReflectReference, key: ScriptValue) -> Result<ScriptValue, InteropError> {
     // claim as today; start from r.cache.address if current, else resolve fully and refresh r.cache;
     // walk the rest of the path; into_script_erased
 }
@@ -641,7 +665,10 @@ fn erased_get(r: &mut ReflectReference /* a copy out of the cdata (A.2) */, key:
   for non-native types, so their fields fall through to `erased_get` rather than indexing `nil`.
 - **The `istype` check** guards the cast: a runtime function that casts its argument to a view must know it's a
   reference ([Soundness](#soundness)). Inside a trace the type is known and the check disappears.
-- **A stale reference never fails.** It goes erased, re-resolves, refreshes its cache and continues.
+- **A stale reference never fails.** `refresh` re-resolves it and rewrites its cache, then the same fast path runs.
+  It's the resolve `erased_get` already does, without walking the path or converting a value, so a native field
+  read after a structural change costs one C to Rust call and not an erased access (measured: 225 ns against
+  today's 1.03 µs). It's tried once: a cache that is still not current goes erased rather than loop.
 - **Caches are filled lazily, on first access (R6).** Query rows and callback arguments arrive already filled,
   because Rust resolved them anyway.
 
@@ -665,17 +692,17 @@ change what a store means. Values are covered in B.1.
 ```lua
 mt.__newindex = function(r, k, x)
   if not istype(REF_CT, r) then error("not a reference") end
-  local v = cast(VIEW, r)
-  local field = FIELDS[v.type_index][k]
+  local field = FIELDS[type_index_of(r)][k]
   if field ~= nil and istype(REF_CT, x) then
     x = value_of(x, field)                                          -- first: may be a C to Rust call
   end
-  if field == nil or not writable(v.cache) then
-    return erased_set(r, k, x)                                      -- C to Rust call: claims, checks, refreshes
+  if field ~= nil and not writable(r) then refresh(r) end           -- once, as in A.5; nothing runs after it
+  if field == nil or not writable(r) then
+    erased_set(r, k, x); return                                     -- C to Rust call: claims, checks, refreshes
   end
-  check_guards(v, field)
-  field.store(v.cache.address + field.offset, x)                    -- generated from flat_fields, leaf by leaf (B.1)
-  cast(TICK_PTR, v.cache.changed_tick)[0] = THIS_RUN[0]             -- cost: 1 store; keeps Changed<T> working
+  check_guards(r, field)
+  field.store(r.__b0 + field.offset, x)                             -- generated from flat_fields, leaf by leaf (B.1)
+  cast(TICK_PTR, r.__b1)[0] = THIS_RUN[0]                           -- cost: 1 store; keeps Changed<T> working
 end
 ```
 **A reference on the right-hand side is resolved first.** In `other.translation = t.translation`, `x` is a reference.
@@ -686,7 +713,8 @@ asset or owned `x` has no address, so it's always read erased. It runs before th
 must be no Rust and no script code.
 
 Why a typed store is sound:
-- **Stale addresses (I1):** `writable` runs right before every store; a stale cache goes through `erased_set`.
+- **Stale addresses (I1):** `writable` runs right before every store; a stale cache is refreshed once, and goes
+  through `erased_set` if it's still not writable. `refresh` is the last C to Rust call before the store.
 - **Claims:** only a resolve that took the claim fills a cache, and the cache dies with the callback (its epoch).
   Rust code that borrows the value and calls back into Lua opens an entry with a fresh epoch, so the reference re-resolves, re-claims,
   and fails if the access conflicts.
@@ -997,30 +1025,31 @@ storage type, filters and change ticks are all handled in core, and Lua does no 
     template: ReflectReference,          // base and type_index, prepared by Rust
 }
 ```
-The iterator turns each row into a reference:
+The iterator turns each row into a reference. `query` returns a step function, printed once per term count, and a
+state cdata holding the position; the generic `for` passes the state back on every row:
 ```lua
-local function make_iter(batch)                            -- the batch is an upvalue scripts can't reach (I3)
-  local row = -1                                            -- position in an upvalue: arguments are ignored
-  local epoch = batch.epoch                                 -- copied while the buffer is known to be alive
-  return function()
-    if EPOCH[0] ~= epoch then                               -- before any read: the buffer may be freed; SF2
-      error("query iterator used after a structural change or outside its callback: use commands")
-    end
-    row = row + 1
-    if row >= batch.len then return nil end                 -- (moving to the next batch omitted)
-    -- per term:
-    local at = term.addresses[row]
-    if at == nil then return ENTITY_CT(batch.entities[row]), nil end   -- absent Option<&T>
-    local r = REF_CT(term.template)                         -- copy: sunk
-    local v = cast(VIEW, r)
-    v.cache.address      = cast(UPTR, at)
-    v.cache.changed_tick = term.ticks == nil and 0 or cast(UPTR, term.ticks[row])
-    v.cache.epoch        = epoch                            -- unset, every row would go erased
-    local e = ENTITY_CT(batch.entities[row])                -- a copy, never `Entity &` into the buffer
-    patch_entity(v, e)                                      -- one store at a startup-checked offset in `identity`
-    return e, r --[[, ...]]
+-- state: QueryIter<n> { const uint64_t __s0 .. __s3 }, read through a private QueryIterView { batch, row, epoch, query }
+local function step(s)                                     -- one per term count n, never a closure per call
+  if not istype(QITER_N, s) then error("not a query iterator") end   -- folds away in traces
+  local v = cast(QVIEW, s)                                  -- s is long-lived: not sunk anyway
+  if v.batch == nil then return nil end
+  if EPOCH[0] ~= v.epoch then                               -- before any read of the batch: it may be freed; SF2
+    error("query iterator used after a structural change or outside its callback: use commands")
   end
+  local batch, row = v.batch, v.row + 1
+  if row >= batch.len then return nil end                   -- (moving to the next batch omitted)
+  v.row = row
+  -- per term:
+  local at = term.addresses[row]
+  if at == nil then return ENTITY_CT(batch.entities[row]), nil end   -- absent Option<&T>
+  local t = term.template
+  local r = REF_CT(cast(UPTR, at),                          -- one constructor call: sunk (JIT rule)
+                   term.ticks == nil and 0 or cast(UPTR, term.ticks[row]),
+                   v.epoch,                                 -- unset, every row would go erased
+                   t.__b3, --[[ t's identity words, the entity word replaced by ]] batch.entities[row])
+  return ENTITY_CT(batch.entities[row]), r --[[, ...]]      -- a copy, never `Entity &` into the buffer
 end
+local function query(...) return step_for(n), start(compile(...), n), nil end
 ```
 Each line guards against a specific failure:
 - **A structural change in the loop body is an error (SF2).** `world.spawn`, `world.despawn` and, with one epoch,
@@ -1029,16 +1058,22 @@ Each line guards against a specific failure:
   `Query` can't spawn either. Scripts use `commands` instead (U10).
 - **Read-only terms get no tick pointers.** For `&T`, or an immutable component, `ticks` is null and `changed_tick`
   stays 0, so rows are readable but every store goes erased, where the missing write claim is an error (F1).
-- **The epoch is checked first, and copied into an upvalue.** Batch buffers belong to the `EntryFrame` that made them
+- **The epoch is checked first, and copied into the state.** Batch buffers belong to the `EntryFrame` that made them
   and drop with it. An iterator stored in a global or a coroutine and resumed in a later callback must not read the
   buffer, not even `batch.len` or `batch.epoch` to find out whether it was freed. So the epoch is copied while the
   buffer is known to be alive, and compared before touching it. One check covers both a finished callback and a
   structural change, so they share one error.
 - **Each iterator owns its buffer.** A query nested in another query's body doesn't overwrite the outer batch, and a
   nested entry frees only its own buffers.
-- **The position is an upvalue.** Scripts can call the iterator directly with any arguments. An iterator that took
-  its row from the generic `for` control variable read `column[-1e6]` when called as `iter(nil, -1e6)` (verified: a
-  segfault).
+- **The position lives in a state scripts can't write or forge.** Scripts can call the step function directly with
+  any arguments. An iterator that took its row from a plain number read `column[-1e6]` when called as
+  `iter(nil, -1e6)` (verified: a segfault). The state's public fields are `const` scalars (as in A.2), and only
+  `query` makes one.
+- **The state's ctype carries the term count.** Step `n` reads terms `0..n-1`, so `step3(s1)`, with a one-term
+  query's state, would read past the batch's terms. Each count has its own ctype (`QueryIter1` .. `QueryIterN`), and
+  `istype` rejects the mismatch.
+- **Not a closure per call.** A fresh iterator closure per `query` call made every later callback's rows leave the
+  compiled loop (68 bytes per row, [JIT rule](#jit-rule)).
 - **Absent terms are `nil`.** A null address would otherwise build a reference that loads from address 0.
 - **Entities are returned as copies.** Indexing a pointer gives an `Entity &` into the batch buffer; kept in a global,
   it read freed memory in the next frame (verified). `ENTITY_CT(...)` is a copy and is sunk.
@@ -1047,8 +1082,8 @@ Each line guards against a specific failure:
 
 Why one shape (C2): an earlier design passed column bases and indexed them in Lua, with separate branches for dense
 tables, archetype batches (`rows`) and sparse sets. Each branch had its own bug (findings 35, 36, 45, 62). Per-row
-pointers cost 16 bytes per row per term and a fill loop in Rust; whether that fill stays small next to the engine
-bench's S1 figure (2.2 ms) is open.
+pointers cost 16 bytes per row per term and a fill loop in Rust; in the prototype the whole S1 frame, fill
+included, is 0.34 ms at 1000 entities ([Evidence](#evidence)).
 
 Further:
 - `Changed`/`Added` and other filters run in core at fill time: rows that don't match aren't in the batch (U5).
@@ -1164,7 +1199,7 @@ What every wrapper still must do:
   ```lua
   local function check(ct, a)   -- a value of ct (const or not), or a reference whose target is ct's type
     if istype(ct, a) then return a end           -- false for nil (verified)
-    if istype(REF_CT, a) and cast(VIEW, a).type_index == INDEX_OF[ct] then return a end
+    if istype(REF_CT, a) and type_index_of(a) == INDEX_OF[ct] then return a end
     error("bad argument")
   end
   ```
@@ -1325,8 +1360,8 @@ leak them. Never put into `env` or a namespace table: `make_type`, the prelude's
 them with script-chosen arguments. `make_type(idx, src)` runs `src` with the raw ctypes as arguments.
 
 **Script-callable runtime functions trust none of their arguments.** Wrappers, iterators and native bodies are
-ordinary functions a script can call with anything (C's iterator position is one example). As defence in depth, every
-runtime function that casts its argument to a view starts with `ffi.istype` on it. Scripts can't reach the
+ordinary functions a script can call with anything (C's iterator state is one example). As defence in depth, every
+runtime function that reads its argument's words or casts it to a view starts with `ffi.istype` on it. Scripts can't reach the
 metamethods now, but when `jit` was reachable a script got the reference `__index` from `jit.attach` and called it
 with `0x10`: `ffi.cast(VIEW, 0x10)` read address 0x10 (verified: a segfault). The guard folds away in traces, where
 the ctype is known.
@@ -1572,6 +1607,23 @@ this design, and each scenario mixes U1–U4:
 C thunks alone barely help: their arguments were still userdata, converted on every call. The C thunk micro benchmarks
 are in D.1 and D.2.
 
+**This design, prototyped** (a local scratch crate, not pushed: A.2, A.5, A.6, C and §0,
+standalone on `bevy_ecs` 0.20; claims simulated, native paths only, no erased path, guards or allocator). S1 median
+frame ms, same scenario and checksum as the engine bench:
+
+| | 1000 entities | 10000 entities |
+|---|---|---|
+| BMS today (LuaJIT) | 17.1 | 166.8 |
+| prototype | 0.31 | 4.2–6.3 (noisy) |
+| prototype, trail as a ring buffer | 0.27 | 3.7 |
+| Godot (GDScript) | ~0.3 | ~3.8 |
+| Rust Bevy | 0.008 | 0.10 |
+
+The 10000-entity gap to Godot is the script's own allocation (a new trail table per push), not the references.
+Criterion medians, today's BMS against the prototype: field get 1.03 µs → 225 ns (a stale reference: one
+`refresh`), field set 1.13 µs → 232 ns, field get ×1000 1.0 ms → 0.99 µs, field set ×1000 1.05 ms → 0.74 µs,
+1000-entity query iteration 425 µs → 28 µs, 10000 `Transform` writes 32.3 ms → 248 µs.
+
 What a `Copy` reference saves outside LuaJIT, measured with callgrind on today's Lua 5.4 path (share of the loop's
 instructions):
 
@@ -1636,7 +1688,7 @@ weren't measured.
 
 ## Appendix: Findings
 History, not specification: every rule above is stated where it applies. Twenty review rounds plus two external
-reviews (findings 60–73, 74–79 and 80–85) found these holes in earlier drafts; every one was reproduced in LuaJIT unless marked. Superseded
+reviews (findings 60–73, 74–79 and 80–85) and a prototype (86–90) found these holes in earlier drafts; every one was reproduced in LuaJIT unless marked. Superseded
 fixes are marked; the current rule is in the section named.
 
 | # | hole in the earlier draft | fix | where |
@@ -1726,3 +1778,8 @@ fixes are marked; the current rule is in the section named.
 | 83 | `push_path` returned a bare reference after allocating a dynamic path slot: a count nobody held (reasoned) | returns a `StrongRef` | [02](02_reflect_reference.md) |
 | 84 | every `EntryFrame` drop drained releases under the write lock; a nested entry inside an erased call holding the read guard deadlocks (reasoned) | drain at the outermost drop only | §0, A.4 |
 | 85 | scripts shared the metatype's method table: patching `Vec3.normalize` changed `v:normalize()` inside native bodies (a bug, not UB) | private table; scripts get a copy | B.2 |
+| 86 | `ffi.cast(VIEW, r)` on a reference built in a trace kept it from being sunk: 64 bytes per child (prototype, a performance bug) | read the public words; build with one constructor call | A.2, JIT rule |
+| 87 | a fresh iterator closure per `query` call: later callbacks' rows exited to unsunk side traces, 68 bytes per row (prototype, a performance bug) | one step function per term count, position in a state cdata | C |
+| 88 | with the position in a state cdata, `step3(s1)` read past a one-term batch's terms (reasoned) | a state ctype per term count | C |
+| 89 | tail calls in the metamethods hit the loop unroll limit; S1's integrate loop was blacklisted and ran interpreted (prototype, a performance bug) | no tail calls on hot paths | JIT rule |
+| 90 | a stale native access went fully erased: a path walk and a value conversion where a resolve suffices (reasoned; a performance bug) | `refresh`, then the fast path once | A.5, A.6 |

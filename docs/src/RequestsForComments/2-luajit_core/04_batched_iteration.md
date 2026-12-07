@@ -65,22 +65,24 @@ What moved where:
 ### Lua: walk the buffer
 Plain prelude Lua; the only C call is the refill at a table boundary, which LuaJIT compiles as a side exit:
 ```lua
-local function query_iter(q)                         -- q: a compiled query id
-  local batch = C.bms_query_next(STATE, q, nil)
-  local epoch = batch ~= nil and batch.epoch         -- copied while the buffer is known to be alive
-  local row = -1
-  return function()
+-- printed once per term count n; a closure per call made later callbacks' rows leave the compiled loop (C)
+local function step(s)                               -- s: QueryIter<n>, made only by `query`
+  if not istype(QITER_N, s) then error("not a query iterator") end   -- also rejects another term count's state
+  local v = cast(QVIEW, s)                           -- { batch, row, epoch, query }; script-visible words are const
+  local batch = v.batch
+  if batch == nil then return nil end
+  if EPOCH[0] ~= v.epoch then error("query iterator used after a structural change or outside its callback") end
+  local row = v.row + 1
+  if row >= batch.len then                           -- next table: same buffer, refilled
+    batch = C.bms_query_next(STATE, v.query, batch)
+    v.batch = batch
     if batch == nil then return nil end
-    if EPOCH[0] ~= epoch then error("query iterator used after a structural change or outside its callback") end
-    row = row + 1
-    if row >= batch.len then                         -- next table: same buffer, refilled
-      batch = C.bms_query_next(STATE, q, batch)
-      if batch == nil then return nil end
-      row = 0
-    end
-    return row_values(batch, row, epoch)             -- per term: C's make_iter body (REF_CT copy, stamp the cache)
+    row = 0
   end
+  v.row = row
+  return row_values(batch, row, v.epoch)             -- per term: one REF_CT(address, tick, epoch, template words)
 end
+local function query(...) return step_for(n), start(compile(...), n), nil end
 ```
 ```lua
 for e, t in query(Transform) do t.translation.x = 5 end   -- per row, compiled: 1 epoch compare, 1 f32 store, 1 tick store
