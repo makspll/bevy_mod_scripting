@@ -45,6 +45,7 @@
         - [ReflectReference](./RequestsForComments/2-luajit_core/02_reflect_reference.md)
         - [Native Implementations](./RequestsForComments/2-luajit_core/03_native_implementations.md)
         - [Batched Iteration](./RequestsForComments/2-luajit_core/04_batched_iteration.md)
+        - [Access Plans](./RequestsForComments/2-luajit_core/05_access_plans.md)
 
 # Release Notes
 
