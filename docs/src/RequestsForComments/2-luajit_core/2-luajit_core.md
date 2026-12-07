@@ -339,10 +339,14 @@ Each step of that code exists because of a specific failure:
 - **Restore `THIS_RUN` too.** A nested observer belongs to another system with its own change tick. If its tick
   stayed, the outer callback's later typed stores would be stamped with it, and `Changed<T>` filters would miss or
   repeat them (a bug, not UB).
-- **The `RegistryCache` is built once per state, not per entry.** Its registry slots are `Arc` handles, so they see
-  later registrations; each entry clones the array and gets its own `CurrentScriptAttachment` slot, so a nested
-  entry for another script doesn't overwrite the outer one's. Rebuilt per entry, an empty callback took 293 ns
-  instead of 128 (finding 96). Open: rebuilding it when one of its resources is replaced rather than mutated.
+- **The exclusive guard and its `RegistryCache` are kept per state, not built per entry.** The registry slots are
+  `Arc` handles, so they see later registrations. A `GuardCache` keeps the guard between entries and rebuilds it only
+  for another world or if a claim is still held. Each entry rebinds the kept guard's `UnsafeWorldCell` to its own
+  `&mut World` (a cell from an earlier borrow can't be reused under a new one) and gets a scope with its own validity
+  flag, so clones handed out by earlier entries stay invalid. An empty callback took 293 ns building both, 128 ns
+  with the cache kept, 81 ns with the guard kept too (findings 96, 99). With the cache shared, the
+  `CurrentScriptAttachment` slot is set per entry and restored when a nested entry ends. Open: rebuilding when one
+  of the cached resources is replaced rather than mutated.
 
 **Epoch values come from one global counter.** With a counter per state, a `StrongRef` cached in state A's
 callback 5 and pushed into state B during B's callback 5 would pass `current` and skip B's access checks (reasoned).
@@ -542,6 +546,15 @@ from the same `FlatField::guards` as values (B.1) and are part of the interned p
 payloads to be `NICHE_FREE`, and an enum isn't, so no enum sits anywhere inside another enum's payload: a path
 collects one guard per enum field it passes through, never nested ones.
 
+**The guard's id lives in the reference.** The high half of the offset word holds the interned guard's id (0: none),
+so the typed path tests one word per access before checking anything:
+```lua
+if band(r.__b5, HI32) ~= 0 then check_guard(r) end   -- tag at (cache - offset + tag_offset) must equal the guard's
+```
+Measured free: a guarded path reads at 0.90 µs ×1000 against 1.03 µs unguarded, and for query rows, whose `__b5` is
+the constant 0 (C), the test folds away. Assigning a variant field (`t.shape.Point = v`) changes the tag, so it's never
+a typed payload store; the prototype refuses it, the design sends it erased.
+
 **Paths are interned when bounded and counted when not (R2):**
 ```rust
 #[repr(C, u8)] #[derive(Clone, Copy)]
@@ -608,6 +621,10 @@ on that guard forever. Releases only enqueue for two reasons:
 - The GC runs finalisers inside any Lua allocation, including while Rust holds `&mut ReflectAllocator` in the middle
   of a C to Rust call. A finaliser touching `slots` would alias that borrow.
 - A `StrongRef` can drop on another thread while `slots` reallocates.
+
+The queue lives in its own allocation (an `Arc`), and the finaliser gets its address, never the state's: a finaliser
+can run inside `lua.create_string` while Rust holds `&mut` to the state in an erased call, so reaching the queue
+through the state would alias that borrow (finding 100). The prototype's queue is a `Mutex<Vec<_>>`.
 
 A count reaches 0 only when every holder is gone. `retain` (called when a derived reference is pushed and by
 `StrongRef::clone`) takes the allocator's read lock and is never called from a finaliser.
@@ -1079,7 +1096,12 @@ Each line guards against a specific failure:
 - **`compile` claims, the fill doesn't.** The fill is a C call and can't raise, so each term's mode (write, read, or
   the claim error) is decided by `compile`, a C to Rust call, once per `query()`, and released at once like any
   resolve. The fill applies only the `ArchetypeFilter`, per archetype: a write term the filter lets only read is
-  filled read-only. Open: an archetype the filter forbids is skipped, silently, because the fill can't raise.
+  filled read-only. An archetype the query matches but the filter doesn't let a term be read on fails `compile`,
+  before any row runs: all or nothing, for one archetype scan per `query()`. Archetypes can't change until the
+  fill (a structural change fails the iterator first), so the fill never meets one.
+- **A row's `__b5` is a literal `0`.** A query term is a component's root: offset 0, no guard. Built from the
+  constant, the trace folds every access's guard test (A.3) away; loaded from the batch template, it was one more
+  live value per term, and S1's side traces ran out of registers (finding 98).
 - **The epoch is checked first, and copied into the state.** Batch buffers belong to the `EntryFrame` that made them
   and drop with it. An iterator stored in a global or a coroutine and resumed in a later callback must not read the
   buffer, not even `batch.len` or `batch.epoch` to find out whether it was freed. So the epoch is copied while the
@@ -1653,15 +1675,16 @@ this design, and each scenario mixes U1–U4:
 C thunks alone barely help: their arguments were still userdata, converted on every call. The C thunk micro benchmarks
 are in D.1 and D.2.
 
-**This design, prototyped** (a local scratch crate, not pushed: A.2, A.5, A.6, C and §0 on `bevy_ecs` 0.20, with
-BMS's `WorldAccessGuard` for claims and today's `ReflectReference` + `dispatch` as the erased path; no allocator,
-no enum guards). S1 median frame ms, same scenario and checksum as the engine bench:
+**This design, prototyped** (a local scratch crate, not pushed: §0, A.2–A.6, C, D and E on `bevy_ecs` 0.20, with
+BMS's `WorldAccessGuard` for claims and today's `ReflectReference` + `dispatch` as the erased path; hand-written
+`TYPES`, thunks and natives instead of generated ones; no assets or dynamic paths). S1 median frame ms, same scenario
+and checksum as the engine bench:
 
 | | 1000 entities | 10000 entities |
 |---|---|---|
 | BMS today (LuaJIT) | 17.1 | 166.8 |
-| prototype | 0.31 | 3.9–6.0 |
-| prototype, trail as a ring buffer | 0.27 | 3.0–5.4 |
+| prototype | 0.23 | 2.4–5.0 |
+| prototype, trail as a ring buffer (measured before finding 98) | 0.27 | 3.0–5.4 |
 | Godot (GDScript) | ~0.3 | ~3.8 |
 | Rust Bevy | 0.008 | 0.10 |
 
@@ -1671,16 +1694,25 @@ references.
 Criterion medians, today's BMS against the prototype: field get 1.03 µs → 225 ns (a stale reference: one
 `refresh`), field set 1.13 µs → 232 ns, field get ×1000 1.0 ms → 0.99 µs, field set ×1000 1.05 ms → 0.74 µs,
 1000-entity query iteration 425 µs → 28 µs, 10000 `Transform` writes 32.3 ms → 248 µs. These were measured with
-simulated claims; on the real guard the loops and S1 are unchanged, and every entry costs ~95 ns more (an empty
-callback 34 → 128 ns): the exclusive guard, which today's callbacks pay too. Rebuilding the `RegistryCache` per
-entry, as today, added another 165 ns (293 ns); it's built once per state (§0).
-An erased access (a non-native `f32` field through `dispatch`) costs ~270 ns, against ~1 ns typed.
+simulated claims; on the real guard the loops and S1 are unchanged. An empty callback costs 34 ns with simulated
+claims, 293 ns building the `RegistryCache` and the exclusive guard per entry as today, 128 ns with the cache built
+once, and 81 ns with the guard kept too (§0, finding 99).
+An erased access (a non-native `f32` field through `dispatch`) costs ~270 ns, against ~1 ns typed; an owned value's
+field (A.4, through the allocator) ~150 ns. A guarded path (A.3) reads at 0.90 µs ×1000, against 1.03 µs unguarded:
+no measurable cost. D.1's chained-`scale` benchmark: C thunk 4.5 ns/iter, native body 2.4 ns, both allocation-free,
+matching D.1's table.
 
 Soundness, as tests on the real guard: a reference cached by the outer frame or an earlier callback, used inside a
 nested entry while Rust holds the component's write claim, fails its claim and never stores (I2), and works again
 after the nested entry restores the outer epoch; a read-only system reads rows and references, and every store fails
-in the slow path (F1); `r.f = r` and a nested erased get inside an erased set copy out, so no two `&mut` alias (A.2);
-a `Vec<Vec3>` element stays an erased reference, correct after the `Vec` reallocates (A.3, finding 80).
+in the slow path (F1); with an `ArchetypeFilter`, a query that also matches an archetype outside it fails at
+`query()`, before any row (C); `r.f = r` and a nested erased get inside an erased set copy out, so no two `&mut`
+alias (A.2); a `Vec<Vec3>` element stays an erased reference, correct after the `Vec` reallocates (A.3, finding 80); a
+payload reference fails its guard on read, store, `value_of` and as a method argument after Rust switches the
+variant mid-callback (A.3); owned values: a derived reference keeps the slot alive (R7), the last finaliser's release
+frees it at the outermost entry's exit and never in a nested one, and the freed id fails by generation (A.4, I5);
+thunks refuse a `Quat`, a reference to one, a number, a string and `nil` where a `Vec3` goes (D4), and raise on an
+error status and on a panic (D).
 
 What a `Copy` reference saves outside LuaJIT, measured with callgrind on today's Lua 5.4 path (share of the loop's
 instructions):
@@ -1724,6 +1756,9 @@ weren't measured.
 | R12 | the runtime reads a reference's public words and builds references with one constructor call; the view is for the slow path only | A.2 |
 | R13 | a stale native access refreshes the cache once, then takes the fast path; non-native fields stay erased | A.5, A.6 |
 | J1 | hot loops have zero steady-state trace aborts and no per-row allocation, both tested by count | §0 |
+| C4 | `compile` checks the `ArchetypeFilter` for every matched archetype and raises before any row: all or nothing | C |
+| R14 | a guarded path's guard id is in the high half of the reference's offset word, tested on every typed access | A.3 |
+| G1 | the exclusive guard and its registry cache are kept per state (`GuardCache`), rebound to each entry's world borrow | §0 |
 | D1 | typed prototypes with flattened arguments and a result scratch | D.1 |
 | D3 | no public C API unless it simplifies the code or moves logic into core | D |
 | D4 | every C thunk and native body wrapper guards its arguments with one `check` helper (`istype` alone, never `~= nil`), accepting matching references | D.2 |
@@ -1750,7 +1785,7 @@ weren't measured.
 
 ## Appendix: Findings
 History, not specification: every rule above is stated where it applies. Twenty review rounds plus two external
-reviews (findings 60–73, 74–79 and 80–85) and a prototype (86–97) found these holes in earlier drafts; every one was reproduced in LuaJIT unless marked. Superseded
+reviews (findings 60–73, 74–79 and 80–85) and a prototype (86–101) found these holes in earlier drafts; every one was reproduced in LuaJIT unless marked. Superseded
 fixes are marked; the current rule is in the section named.
 
 | # | hole in the earlier draft | fix | where |
@@ -1849,6 +1884,10 @@ fixes are marked; the current rule is in the section named.
 | 92 | an aborting hot loop was compiled in some processes and blacklisted in others: the same build at 1.2 or 15 ms (prototype) | zero steady-state aborts, tested by count | JIT rule |
 | 93 | `iter_for` made closures, so its return (`UCLO`) aborted every `query` call, and the spec's short key loops aborted too (prototype, a performance bug) | the build in its own function; Rust reads the spec | JIT rule |
 | 94 | an `each` helper raised register pressure until S1's side traces couldn't be assembled (prototype, a performance bug) | keep the per-row loop a plain `for` | JIT rule, C |
-| 95 | the batch fill is a C call, so a claim it fails has no way to raise (prototype) | `compile` claims each term; the fill applies only the archetype filter | C |
-| 96 | each entry rebuilds the `RegistryCache` and a guard: ~300 ns, 8× an empty callback (prototype, a performance cost today's callbacks share) | the cache built once per state, an attachment slot per entry: 293 → 128 ns | §0 |
+| 95 | the batch fill is a C call, so a claim it fails, or an archetype the system's filter forbids, has no way to raise (prototype) | `compile` claims each term and checks every matched archetype against the filter, all or nothing; the fill only picks read or write per archetype | C |
+| 96 | each entry rebuilds the `RegistryCache` and a guard: ~300 ns, 8× an empty callback (prototype, a performance cost today's callbacks share) | both kept per state (finding 99): 293 → 81 ns | §0 |
 | 97 | today's `set` holds the target's write claim while it reads the value, so `l.points = l.points` fails its claim (prototype; the same with today's userdata) | an error, not UB; copy-out keeps the new side sound | A.2 |
+| 98 | with a guard test on every access, a row's `__b5` loaded from the batch template was one more live value per term, and S1's side traces failed to assemble (NYICOAL) at steady state (prototype, a performance bug) | rows built with the constant 0; the test folds away, and S1 got faster (3.8–5.5 → 2.4–5.0 ms at 10000) | C, A.3 |
+| 99 | a guard kept between entries held an `UnsafeWorldCell` from an earlier `&mut World` borrow, invalid under the next borrow (reasoned); and a `Cell` for it made the guard invariant in `'w` (a compile error) | `GuardCache` rebinds the cell per entry; stored as `'static`, read back as `'w` | §0 |
+| 100 | a finaliser can run inside any Lua allocation of an erased call, while Rust holds `&mut` to the state (reasoned) | the release queue in its own allocation, passed to the finaliser by address | A.4 |
+| 101 | a store to a variant field (`t.shape.Point = v`) through the typed path would write a payload without changing the tag (prototype) | never typed: refused in the prototype, erased in the design | A.3 |
