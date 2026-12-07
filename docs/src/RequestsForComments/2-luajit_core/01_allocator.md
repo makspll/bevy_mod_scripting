@@ -4,6 +4,37 @@ Implementation reference for [A.4 Ownership](2-luajit_core.md#a4-ownership) and 
 [§0 Epochs](2-luajit_core.md#epochs). The main RFC explains why; this page lists every type and method, and the
 invariant each one upholds.
 
+## Before → after
+**Owned values.** Today an owned value is an `Arc` inside the reference, so the reference can't be `Copy` and Lua
+holds it as userdata; the value is freed when the last clone drops (allocator.rs):
+```rust
+#[derive(Clone)]
+pub struct ReflectAllocationId { value: Arc<dyn AllocatedValue> }   // claims: WorldAccessRange::External
+```
+After, the reference holds a `Copy` id into a slot table, and counts move to explicit holders:
+```rust
+pub struct AllocationId { index: u32, generation: u32 }   // a stale copy is an error, never UB (I5)
+pub struct StrongRef(ReflectReference);                    // Rust's holder: retain on clone, release on drop
+// Lua's holder: an ffi.gc finaliser on the cdata, which only enqueues the release
+```
+| concern | before | after |
+|---|---|---|
+| who keeps a value alive | each `Arc` clone | a count per slot; holders are `StrongRef`s and finalised cdata (R10) |
+| freeing | the last `Arc` drop, anywhere | `drain_releases`, only at the outermost `EntryFrame` drop (A.4) |
+| a reference outliving its value | impossible (it owns an `Arc`) | an error via the generation (I5) |
+
+**Entries.** Today Rust calls into Lua directly, for callbacks and for Lua functions it holds
+(`script_value.rs`, `called.call(..)`), and nothing needs to happen around the call: every access re-claims. After,
+every entry is an `EntryFrame`, because cached addresses must not survive into code that ran while Rust held a
+borrow (I1, I2):
+```rust
+// before
+called.call(args)
+// after
+let _frame = EntryFrame::new(state, this_run);   // fresh epoch, pushed on the thread's entry stack
+called.call(args)                                // drop: restore or refresh the epoch; outermost drains releases
+```
+
 ## Types
 ```rust
 #[repr(C)] #[derive(Clone, Copy, PartialEq, Eq, Hash)]
