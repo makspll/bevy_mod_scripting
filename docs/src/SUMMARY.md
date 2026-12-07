@@ -47,6 +47,7 @@
         - [Batched Iteration](./RequestsForComments/2-luajit_core/04_batched_iteration.md)
         - [Access Plans](./RequestsForComments/2-luajit_core/05_access_plans.md)
         - [Findings](./RequestsForComments/2-luajit_core/06_findings.md)
+        - [The LuaJIT Crate](./RequestsForComments/2-luajit_core/07_luajit_crate.md)
 
 # Release Notes
 

@@ -34,7 +34,8 @@ got here ("finding N"). The implementation pages hold the complete types and sig
 [01 Allocator](01_allocator.md), [02 ReflectReference](02_reflect_reference.md),
 [03 Native implementations](03_native_implementations.md),
 [04 Batched iteration](04_batched_iteration.md), [05 Access plans](05_access_plans.md).
-[Staged plan](#staged-plan) orders the implementation.
+[Staged plan](#staged-plan) orders the implementation, and [07 The LuaJIT crate](07_luajit_crate.md) lays
+it out as modules, for readers new to LuaJIT.
 
 ---
 
@@ -1644,7 +1645,7 @@ weren't measured.
 
 ## Staged plan
 
-Each stage is one PR series that ships on its own and leaves BMS sound at every step. Hand-written pieces in the
+[07 The LuaJIT crate](07_luajit_crate.md) maps the stages to modules. Each stage is one PR series that ships on its own and leaves BMS sound at every step. Hand-written pieces in the
 prototype (`TYPES`, `FIELDS`, thunks, natives) are generated in the stage that introduces them, never later. Every
 stage's gate includes its section's soundness tests (the prototype's port over first) and, for anything on a hot path,
 J1: zero steady-state trace aborts and no per-row allocation, tested by count.
