@@ -58,8 +58,9 @@ struct EntryFrame<'a> {
     batches: Vec<BatchBuffer>,               // query batches made in this entry (C)
 }
 ```
-The release queue is lock-free and reachable without the allocator, since `release` takes no `self`. Whether it's a
-static or found through the state is open.
+The release queue lives in its own `Arc` allocation, reachable without the allocator or the state: `release` takes no
+`self`, and the finaliser gets the queue's address (a finaliser can run while Rust holds `&mut` to the state, finding
+100). The prototype's queue is a `Mutex<Vec<_>>`.
 
 ## `ReflectAllocator`
 ```rust

@@ -46,6 +46,7 @@
         - [Native Implementations](./RequestsForComments/2-luajit_core/03_native_implementations.md)
         - [Batched Iteration](./RequestsForComments/2-luajit_core/04_batched_iteration.md)
         - [Access Plans](./RequestsForComments/2-luajit_core/05_access_plans.md)
+        - [Findings](./RequestsForComments/2-luajit_core/06_findings.md)
 
 # Release Notes
 
