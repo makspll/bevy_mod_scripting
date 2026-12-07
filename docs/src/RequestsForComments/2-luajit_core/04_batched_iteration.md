@@ -59,7 +59,7 @@ What moved where:
 | `Changed`/`Added` | `result_for`, per row | same check, at fill (U5) |
 | optional terms | `None` in `components` | null address, `nil` in Lua |
 | sparse-set vs table storage | `ReflectReference` resolves per access | `entity.ptr` per row: Lua sees one shape (C2) |
-| write permission | claimed on every access | decided once per term; a tick pointer is the grant (F1) |
+| write grant | claimed on every access | decided once per term; a tick pointer is the grant (F1) |
 | staleness | re-resolved on every access | one epoch check per row (I1) |
 
 ### Lua: walk the buffer

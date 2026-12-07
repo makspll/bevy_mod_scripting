@@ -69,7 +69,7 @@ entity, and the loop never compiles.
 4. **Each loop step** calls the iterator. It checks the state's epoch against the batch's: still the callback that filled it,
    and no entity has moved since. Then it copies the template into a new reference
    and stamps its cache with this row's address, the batch's epoch and, because the query claimed
-   `&mut Transform`, the row's tick pointer. The filled cache is the reference's permission: an address means it may
+   `&mut Transform`, the row's tick pointer. The filled cache is the reference's grant: an address means it may
    be read as memory, a tick pointer means it may be written. `t` is a `ReflectReference` cdata: plain bytes, which a
    compiled loop doesn't even allocate. ([A.2](#a2-the-new-reflectreference), [C](#c-batched-iteration))
 5. **`t.translation`** runs the reference's `__index`. `Transform` is a native type, registered with a C layout, so
@@ -371,7 +371,7 @@ pub struct ReflectReference {
     pub path: PathRef,           // opaque to Lua (A.3)
 }
 #[repr(C)] #[derive(Clone, Copy)]
-pub struct AddressCache {       // also the reference's permission (F1, A.6)
+pub struct AddressCache {       // also the reference's grant (F1, A.6)
     pub address: usize,          // 0 = erased; else the address of the value itself, never a prefix (A.3)
     pub changed_tick: usize,     // 0 = no typed stores; else the &mut Tick they write
     pub epoch: u64,              // the state's epoch when resolved (I1)
@@ -384,9 +384,10 @@ pub enum ReflectBase {
     Asset(UntypedAssetId, ComponentId),   // was a strong handle; weak now (A.4); never cached
 }
 ```
-- **The cache is the permission.** A resolve fills `address` only for bases Lua may read as memory, and
-  `changed_tick` only when it took a write claim on a mutable component (A.6). There are no separate permission
-  flags, so Rust's single write-back of the cache (below) always carries the permission that matches it.
+- **The cache is the grant.** "Grant" means what Lua may do without asking Rust: a filled `address` grants typed
+  reads, a filled `changed_tick` grants typed stores. A resolve fills `address` only for bases Lua may read as
+  memory, and `changed_tick` only when it took a write claim on a mutable component (A.6). There are no separate
+  flags, so Rust's single write-back of the cache (below) always carries the grant that matches it.
 - There's one generic ctype for every reference. Its metamethods dispatch on `type_index` (R5).
 - Copying a reference is a byte copy, both in Lua (`REF_CT(other)`, as the iterator does with its template) and in
   Rust (`Copy`). A reference built inside a trace is allocation-sunk.
@@ -459,7 +460,7 @@ r:apply(setmetatable({}, { __index = function() return r.health end }))
                            -- converting the argument runs __index → erased_get(r), nested inside the outer call
 ```
 The copy is cheap (`Copy`). If the call refreshed the cache, it writes the whole cache back once, through the raw
-pointer, as its last step, so later accesses from Lua start from the new address and the permission that came with
+pointer, as its last step, so later accesses from Lua start from the new address and the grant that came with
 it:
 ```rust
 let mut r = *(payload as *const ReflectReference);          // copy out: these bytes belong to this call
