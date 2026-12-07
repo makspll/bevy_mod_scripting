@@ -40,6 +40,14 @@
     - [Necessary Features](./Development/AddingLanguages/necessary-features.md)
 - [RFCs](./RequestsForComments/summary.md)
     1. [Abandoning Codegen](./RequestsForComments/1-abandoning_codegen/1-abandoning_codegen.md)
+    2. [LuaJIT Core Design](./RequestsForComments/2-luajit_core/2-luajit_core.md)
+        - [Allocator](./RequestsForComments/2-luajit_core/01_allocator.md)
+        - [ReflectReference](./RequestsForComments/2-luajit_core/02_reflect_reference.md)
+        - [Native Implementations](./RequestsForComments/2-luajit_core/03_native_implementations.md)
+        - [Batched Iteration](./RequestsForComments/2-luajit_core/04_batched_iteration.md)
+        - [Access Plans](./RequestsForComments/2-luajit_core/05_access_plans.md)
+        - [Findings](./RequestsForComments/2-luajit_core/06_findings.md)
+        - [The LuaJIT Crate](./RequestsForComments/2-luajit_core/07_luajit_crate.md)
 
 # Release Notes
 
