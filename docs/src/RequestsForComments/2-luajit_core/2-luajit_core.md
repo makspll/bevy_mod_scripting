@@ -339,6 +339,10 @@ Each step of that code exists because of a specific failure:
 - **Restore `THIS_RUN` too.** A nested observer belongs to another system with its own change tick. If its tick
   stayed, the outer callback's later typed stores would be stamped with it, and `Changed<T>` filters would miss or
   repeat them (a bug, not UB).
+- **The `RegistryCache` is built once per state, not per entry.** Its registry slots are `Arc` handles, so they see
+  later registrations; each entry clones the array and gets its own `CurrentScriptAttachment` slot, so a nested
+  entry for another script doesn't overwrite the outer one's. Rebuilt per entry, an empty callback took 293 ns
+  instead of 128 (finding 96). Open: rebuilding it when one of its resources is replaced rather than mutated.
 
 **Epoch values come from one global counter.** With a counter per state, a `StrongRef` cached in state A's
 callback 5 and pushed into state B during B's callback 5 would pass `current` and skip B's access checks (reasoned).
@@ -1667,8 +1671,9 @@ references.
 Criterion medians, today's BMS against the prototype: field get 1.03 µs → 225 ns (a stale reference: one
 `refresh`), field set 1.13 µs → 232 ns, field get ×1000 1.0 ms → 0.99 µs, field set ×1000 1.05 ms → 0.74 µs,
 1000-entity query iteration 425 µs → 28 µs, 10000 `Transform` writes 32.3 ms → 248 µs. These were measured with
-simulated claims; on the real guard the loops and S1 are unchanged, and every entry costs ~260 ns more (an empty
-callback 34 → 293 ns): `setup_cache` 216 ns and the exclusive guard 90 ns, which today's callbacks pay too.
+simulated claims; on the real guard the loops and S1 are unchanged, and every entry costs ~95 ns more (an empty
+callback 34 → 128 ns): the exclusive guard, which today's callbacks pay too. Rebuilding the `RegistryCache` per
+entry, as today, added another 165 ns (293 ns); it's built once per state (§0).
 An erased access (a non-native `f32` field through `dispatch`) costs ~270 ns, against ~1 ns typed.
 
 Soundness, as tests on the real guard: a reference cached by the outer frame or an earlier callback, used inside a
@@ -1845,5 +1850,5 @@ fixes are marked; the current rule is in the section named.
 | 93 | `iter_for` made closures, so its return (`UCLO`) aborted every `query` call, and the spec's short key loops aborted too (prototype, a performance bug) | the build in its own function; Rust reads the spec | JIT rule |
 | 94 | an `each` helper raised register pressure until S1's side traces couldn't be assembled (prototype, a performance bug) | keep the per-row loop a plain `for` | JIT rule, C |
 | 95 | the batch fill is a C call, so a claim it fails has no way to raise (prototype) | `compile` claims each term; the fill applies only the archetype filter | C |
-| 96 | each entry rebuilds the `RegistryCache` and a guard: ~300 ns, 8× an empty callback (prototype, a performance cost today's callbacks share) | open: build the cache once per state | §0 |
+| 96 | each entry rebuilds the `RegistryCache` and a guard: ~300 ns, 8× an empty callback (prototype, a performance cost today's callbacks share) | the cache built once per state, an attachment slot per entry: 293 → 128 ns | §0 |
 | 97 | today's `set` holds the target's write claim while it reads the value, so `l.points = l.points` fails its claim (prototype; the same with today's userdata) | an error, not UB; copy-out keeps the new side sound | A.2 |
