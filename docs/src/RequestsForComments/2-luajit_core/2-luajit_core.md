@@ -1072,6 +1072,10 @@ Each line guards against a specific failure:
   `Query` can't spawn either. Scripts use `commands` instead (U10).
 - **Read-only terms get no tick pointers.** For `&T`, or an immutable component, `ticks` is null and `changed_tick`
   stays 0, so rows are readable but every store goes erased, where the missing write claim is an error (F1).
+- **`compile` claims, the fill doesn't.** The fill is a C call and can't raise, so each term's mode (write, read, or
+  the claim error) is decided by `compile`, a C to Rust call, once per `query()`, and released at once like any
+  resolve. The fill applies only the `ArchetypeFilter`, per archetype: a write term the filter lets only read is
+  filled read-only. Open: an archetype the filter forbids is skipped, silently, because the fill can't raise.
 - **The epoch is checked first, and copied into the state.** Batch buffers belong to the `EntryFrame` that made them
   and drop with it. An iterator stored in a global or a coroutine and resumed in a later callback must not read the
   buffer, not even `batch.len` or `batch.epoch` to find out whether it was freed. So the epoch is copied while the
@@ -1645,9 +1649,9 @@ this design, and each scenario mixes U1–U4:
 C thunks alone barely help: their arguments were still userdata, converted on every call. The C thunk micro benchmarks
 are in D.1 and D.2.
 
-**This design, prototyped** (a local scratch crate, not pushed: A.2, A.5, A.6, C and §0,
-standalone on `bevy_ecs` 0.20; claims simulated, native paths only, no erased path, guards or allocator). S1 median
-frame ms, same scenario and checksum as the engine bench:
+**This design, prototyped** (a local scratch crate, not pushed: A.2, A.5, A.6, C and §0 on `bevy_ecs` 0.20, with
+BMS's `WorldAccessGuard` for claims and today's `ReflectReference` + `dispatch` as the erased path; no allocator,
+no enum guards). S1 median frame ms, same scenario and checksum as the engine bench:
 
 | | 1000 entities | 10000 entities |
 |---|---|---|
@@ -1662,7 +1666,16 @@ gap to Godot is the script's own allocation (a new trail table per push) and the
 references.
 Criterion medians, today's BMS against the prototype: field get 1.03 µs → 225 ns (a stale reference: one
 `refresh`), field set 1.13 µs → 232 ns, field get ×1000 1.0 ms → 0.99 µs, field set ×1000 1.05 ms → 0.74 µs,
-1000-entity query iteration 425 µs → 28 µs, 10000 `Transform` writes 32.3 ms → 248 µs.
+1000-entity query iteration 425 µs → 28 µs, 10000 `Transform` writes 32.3 ms → 248 µs. These were measured with
+simulated claims; on the real guard the loops and S1 are unchanged, and every entry costs ~260 ns more (an empty
+callback 34 → 293 ns): `setup_cache` 216 ns and the exclusive guard 90 ns, which today's callbacks pay too.
+An erased access (a non-native `f32` field through `dispatch`) costs ~270 ns, against ~1 ns typed.
+
+Soundness, as tests on the real guard: a reference cached by the outer frame or an earlier callback, used inside a
+nested entry while Rust holds the component's write claim, fails its claim and never stores (I2), and works again
+after the nested entry restores the outer epoch; a read-only system reads rows and references, and every store fails
+in the slow path (F1); `r.f = r` and a nested erased get inside an erased set copy out, so no two `&mut` alias (A.2);
+a `Vec<Vec3>` element stays an erased reference, correct after the `Vec` reallocates (A.3, finding 80).
 
 What a `Copy` reference saves outside LuaJIT, measured with callgrind on today's Lua 5.4 path (share of the loop's
 instructions):
@@ -1732,7 +1745,7 @@ weren't measured.
 
 ## Appendix: Findings
 History, not specification: every rule above is stated where it applies. Twenty review rounds plus two external
-reviews (findings 60–73, 74–79 and 80–85) and a prototype (86–94) found these holes in earlier drafts; every one was reproduced in LuaJIT unless marked. Superseded
+reviews (findings 60–73, 74–79 and 80–85) and a prototype (86–97) found these holes in earlier drafts; every one was reproduced in LuaJIT unless marked. Superseded
 fixes are marked; the current rule is in the section named.
 
 | # | hole in the earlier draft | fix | where |
@@ -1831,3 +1844,6 @@ fixes are marked; the current rule is in the section named.
 | 92 | an aborting hot loop was compiled in some processes and blacklisted in others: the same build at 1.2 or 15 ms (prototype) | zero steady-state aborts, tested by count | JIT rule |
 | 93 | `iter_for` made closures, so its return (`UCLO`) aborted every `query` call, and the spec's short key loops aborted too (prototype, a performance bug) | the build in its own function; Rust reads the spec | JIT rule |
 | 94 | an `each` helper raised register pressure until S1's side traces couldn't be assembled (prototype, a performance bug) | keep the per-row loop a plain `for` | JIT rule, C |
+| 95 | the batch fill is a C call, so a claim it fails has no way to raise (prototype) | `compile` claims each term; the fill applies only the archetype filter | C |
+| 96 | each entry rebuilds the `RegistryCache` and a guard: ~300 ns, 8× an empty callback (prototype, a performance cost today's callbacks share) | open: build the cache once per state | §0 |
+| 97 | today's `set` holds the target's write claim while it reads the value, so `l.points = l.points` fails its claim (prototype; the same with today's userdata) | an error, not UB; copy-out keeps the new side sound | A.2 |
