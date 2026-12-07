@@ -1719,7 +1719,7 @@ fixes are marked; the current rule is in the section named.
 | 76 | a Lua function passed to Rust was called with no `EntryFrame`: a binding holding `Mut<T>` calls it, and a reference it cached earlier passes `current` and stores into `T` (reasoned; `script_value.rs` calls it directly) | calls of held Lua functions are entries | §0 |
 | 77 | owned values kept typed reads: an unclaimed load on one thread races a claimed erased write on another (reasoned) | owned values fully erased (supersedes 6, 61) | A.6 |
 | 78 | a nested entry left its own `THIS_RUN`: the outer callback's later stores were stamped with another system's tick (a bug, not UB) | saved and restored with `context` | §0 |
-| 79 | CI's "`current` always fails" mode re-resolved every access and so hid missing epoch bumps (a test gap) | verify each passing `current` against a fresh resolve | §0 |
+| 79 | CI's "`current` always fails" mode re-resolved every access and so hid missing epoch bumps (a test gap) | verify each passing `current` against a fresh resolve (superseded: the bump lives in the global write claim, which no path skips) | §0 |
 | 80 | `address` held the end of the stable prefix while `type_index` named the end of the whole path: `path.points[3].x = 5` on a `Vec<Vec3>` stored a float over the `Vec`'s header (reasoned) | `address` only for fully stable or guarded paths | A.3 |
 | 81 | the write grant followed the first access: after a read, every `t.translation.y = i` built a tick-less child and went erased (a performance bug) | resolve tries the write checks first | A.6 |
 | 82 | unit-variant constants were mutable cdata: passed as `&mut` to an erased call, the write-back changed `EulerRot.XYZ` for the whole context (a bug, not UB) | built with the `const` ctype | B.2 |
