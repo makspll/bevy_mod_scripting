@@ -33,7 +33,7 @@ the five invariants every later section upholds. Sections A–E each start from 
 here. The implementation pages hold the complete types and signatures, with the invariant each method upholds:
 [01 Allocator](01_allocator.md), [02 ReflectReference](02_reflect_reference.md),
 [03 Native implementations](03_native_implementations.md),
-[04 Batched iteration](04_batched_iteration.md).
+[04 Batched iteration](04_batched_iteration.md), [05 Access plans](05_access_plans.md).
 
 ---
 
@@ -912,6 +912,7 @@ pub struct VariantPlan { pub leaves: Vec<Op>, pub tag: Option<Op> }   // every l
 - A Rust test checks both properties above for every registered type: each tag offset has one `Scalar` across all
   plans, and each variant plan stores all its leaves, then the tag. Under Miri it can also apply plans to bytes and
   compare the result with reflection.
+- From flat fields to printed Lua, step by step: [05 Access plans](05_access_plans.md).
 
 ### B.2 What scripts may do
 What scripts may do with a native type follows from its `FfiField` alone, with no extra marker trait (L1):
