@@ -971,8 +971,8 @@ local n = ffi.new("NonZeroU32C")    -- not exposed: zero-filled, an invalid valu
 
 ## C. Batched iteration
 
-**Builds on:** A's references, whose cache can arrive pre-filled, and B's layouts, which give each column's element
-size. **Solves:** steps 3–4 of the walkthrough. A query loop must produce a reference per row without a call per row,
+**Builds on:** A's references, whose cache can arrive pre-filled, and B's layouts, which make a row's component
+readable as memory. **Solves:** steps 3–4 of the walkthrough. A query loop must produce a reference per row without a call per row,
 and must never read a column after the world moved it.
 Today's query path next to the new one: [04 Batched iteration](04_batched_iteration.md).
 ```lua

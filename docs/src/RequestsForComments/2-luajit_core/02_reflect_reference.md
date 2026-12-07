@@ -4,7 +4,34 @@ Implementation reference for [A.2–A.7](2-luajit_core.md#a-references); ownersh
 [01 Allocator](01_allocator.md). The main RFC explains why; this page lists every type, method and runtime function,
 and the invariant each one upholds.
 
-## Rust types
+## Before → after
+```rust
+// before (reference.rs): heap-backed, so Lua holds it as userdata and every access is a C to Rust call
+#[derive(Clone)]
+pub struct ReflectReference { pub base: ReflectBaseType, pub reflect_path: ReferencePath /* Vec<ReferencePart> */ }
+pub enum ReflectBase { Component(Entity, ComponentId), Resource(ComponentId),
+                       Owned(ReflectAllocationId /* Arc */), Asset(UntypedHandle /* strong */, ComponentId) }
+
+// after: plain bytes, so Lua holds it as cdata and a current cache is used without any call
+#[repr(C)] #[derive(Clone, Copy)]
+pub struct ReflectReference { pub cache: AddressCache, pub type_index: u32, pub base: ReflectBase, pub path: PathRef }
+```
+| part | before | after | why |
+|---|---|---|---|
+| path | `Vec<ReferencePart>` per reference | `PathRef`: an interned id, or a counted slot for runtime keys | `Copy`; stable paths get a fixed offset (A.3) |
+| owned base | `Arc` | `AllocationId` (index + generation) | `Copy`; a stale id is an error (I5) |
+| asset base | strong handle | weak id; a `StrongRef` holds the strong handle | `Copy` (R3) |
+| address | none: every access resolves | `AddressCache`: address, tick pointer, epoch | typed loads and stores (I1, F1) |
+| type | from the base and path, per access | `type_index`, read by Lua | metamethods dispatch without a call (R5) |
+
+An access, before and after:
+```rust
+// before: every access, in a C to Rust call
+r.with_reflect_mut(world, |v| v.set(value))      // claim, base → pointer, walk the path, operate, release
+// after: Rust only on the slow path; the fast path is Lua's `writable(c)` then one store
+let at = r.address(world)?;                       // cache current → no claim; else resolve: claim, walk, release (I2)
+```
+
 ```rust
 #[repr(C)] #[derive(Clone, Copy)]
 pub struct ReflectReference {
