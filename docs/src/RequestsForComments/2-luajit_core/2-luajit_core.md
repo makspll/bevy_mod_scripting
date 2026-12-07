@@ -1652,12 +1652,14 @@ frame ms, same scenario and checksum as the engine bench:
 | | 1000 entities | 10000 entities |
 |---|---|---|
 | BMS today (LuaJIT) | 17.1 | 166.8 |
-| prototype | 0.31 | 4.2–6.3 (noisy) |
-| prototype, trail as a ring buffer | 0.27 | 3.7 |
+| prototype | 0.31 | 3.9–6.0 |
+| prototype, trail as a ring buffer | 0.27 | 3.0–5.4 |
 | Godot (GDScript) | ~0.3 | ~3.8 |
 | Rust Bevy | 0.008 | 0.10 |
 
-The 10000-entity gap to Godot is the script's own allocation (a new trail table per push), not the references.
+Ranges are across fresh processes, with zero steady-state trace aborts ([JIT rule](#jit-rule)). The 10000-entity
+gap to Godot is the script's own allocation (a new trail table per push) and the unread `Bouncy` term (C), not the
+references.
 Criterion medians, today's BMS against the prototype: field get 1.03 µs → 225 ns (a stale reference: one
 `refresh`), field set 1.13 µs → 232 ns, field get ×1000 1.0 ms → 0.99 µs, field set ×1000 1.05 ms → 0.74 µs,
 1000-entity query iteration 425 µs → 28 µs, 10000 `Transform` writes 32.3 ms → 248 µs.
@@ -1700,6 +1702,10 @@ weren't measured.
 | L8 | access plans: core compiles `flat_fields` into guard/load/store ops, verified by a Rust test; Lua code is printed from them | B.1 |
 | C1 | scripts get iterators, never raw arrays | C |
 | C2 | one batch shape for every term: per-row address and tick pointers filled by core, filters applied at fill | C |
+| C3 | one step function per term count; the position in a state cdata whose ctype carries the count; scripts query only what the loop reads | C |
+| R12 | the runtime reads a reference's public words and builds references with one constructor call; the view is for the slow path only | A.2 |
+| R13 | a stale native access refreshes the cache once, then takes the fast path; non-native fields stay erased | A.5, A.6 |
+| J1 | hot loops have zero steady-state trace aborts and no per-row allocation, both tested by count | §0 |
 | D1 | typed prototypes with flattened arguments and a result scratch | D.1 |
 | D3 | no public C API unless it simplifies the code or moves logic into core | D |
 | D4 | every C thunk and native body wrapper guards its arguments with one `check` helper (`istype` alone, never `~= nil`), accepting matching references | D.2 |
@@ -1720,7 +1726,7 @@ weren't measured.
 - Whether a change-tick store from Lua also needs Bevy's column summary tick (A.6).
 - How native constructors check library invariants (`Dir3`, B.2).
 - Where `release` finds its queue without the allocator ([01](01_allocator.md)).
-- Whether the per-row batch fill (C2) stays small next to the engine bench's S1 figure (2.2 ms) (C).
+- Why LuaJIT allocates a `for` loop's unread row references, and whether it can be fixed there (C, finding 91).
 
 ---
 
