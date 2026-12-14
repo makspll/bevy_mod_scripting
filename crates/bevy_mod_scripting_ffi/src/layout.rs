@@ -643,6 +643,7 @@ impl EnumLayout<'_> {
 }
 
 /// One variant of an enum overlay, for probing enum fields of other overlays: see [`FfiField::VARIANTS`].
+#[derive(Debug)]
 pub struct VariantBytes {
     /// Its tag, as it is in memory, at `tag_offset`. Empty for the `#[untagged]` variant of a niche enum, which is
     /// every value whose tag bytes match no other variant's tag

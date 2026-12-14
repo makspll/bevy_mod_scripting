@@ -1,0 +1,20 @@
+[package]
+name = "bevy_mod_scripting_schema"
+description = "Per-type tables describing how scripts reach fields and methods, built once at registration"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme.workspace = true
+
+[dependencies]
+bevy_mod_scripting_ffi = { workspace = true }
+bevy_platform = { workspace = true }
+bevy_reflect = { workspace = true }
+
+[lints]
+workspace = true

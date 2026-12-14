@@ -1,0 +1,12 @@
+//! Where [`TypeTable`](crate::TypeTable)s come from. Each source fills the same table; a type's table is rebuilt when
+//! its registrations change.
+//!
+//! | source | types | fields reached |
+//! |---|---|---|
+//! | [`reflection`] | any type in the `TypeRegistry` | by field index |
+//! | [`layouts`] | codegen'd bindings, `bevy_mod_scripting_ffi` overlays | by field index, or by offset on the concrete type |
+//! | [`script`] | script-declared types (script components) | by offset, in a layout computed here |
+
+pub mod layouts;
+pub mod reflection;
+pub mod script;
