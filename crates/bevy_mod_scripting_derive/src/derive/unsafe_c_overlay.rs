@@ -720,6 +720,8 @@ impl Overlay {
                     &#name::__LAYOUT.always_initialized_mask::<{ #p::size_of::<#target>() }>();
                 const NICHE_FREE: bool = true #(#niche_free)*;
                 const C_READ_ONLY: bool = #read_only;
+                const LAYOUT: &'static #ffi::layout::OverlayLayout<'static> =
+                    &#ffi::layout::OverlayLayout::Struct(#name::__LAYOUT);
                 const C_DECL: #ffi::CDecl = #ffi::CDecl {
                     name: #c_name,
                     cdef: #p::concatcp!(
@@ -1160,6 +1162,8 @@ impl EnumOverlay {
                 const ALWAYS_INITIALIZED_MASK: &'static [bool] = &#name::__LAYOUT.always_initialized_mask::<{ #size }>();
                 const NICHE_FREE: bool = false;
                 const VARIANTS: &'static [#ffi::layout::VariantBytes] = &[#(#variant_bytes),*];
+                const LAYOUT: &'static #ffi::layout::OverlayLayout<'static> =
+                    &#ffi::layout::OverlayLayout::Enum(#name::__LAYOUT);
                 const C_DECL: #ffi::CDecl = #ffi::CDecl {
                     name: #c_name,
                     cdef: #p::concatcp!(

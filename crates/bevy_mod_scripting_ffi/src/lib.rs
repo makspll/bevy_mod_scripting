@@ -217,9 +217,11 @@ extern crate self as bevy_mod_scripting_ffi;
 mod cdef;
 mod impls;
 pub mod layout;
+mod overlays;
 
 pub use bevy_mod_scripting_derive::unsafe_c_overlay;
 pub use cdef::{CDecl, CNameConflict, c_header, cdef};
+pub use overlays::{OverlayEntry, overlays};
 
 /// Helpers used by `unsafe_c_overlay!` output.
 #[doc(hidden)]
@@ -338,8 +340,8 @@ pub mod __private {
 /// (C and LuaJIT normalize `bool`s), and for enum overlays only if its tag is one of the `TAG_*` and the active
 /// variant's fields are all initialized. `NICHE_FREE` is `true` only if every bit pattern of the initialized bytes is a
 /// valid `Self`, and `C_READ_ONLY` is `true` if a C write through the field type can make an invalid `Self`.
-/// `VARIANTS` lists every variant of an enum overlay, with exactly its tag and initialized bytes.
-/// Implemented here for scalars and by `unsafe_c_overlay!`.
+/// `VARIANTS` lists every variant of an enum overlay, with exactly its tag and initialized bytes, and `LAYOUT` is the
+/// overlay's checked layout. Implemented here for scalars and by `unsafe_c_overlay!`.
 pub unsafe trait FfiField {
     /// The `#[repr(C)]` mirror (`Self` for scalars).
     type Overlay: Copy;
@@ -357,6 +359,9 @@ pub unsafe trait FfiField {
     /// A C write through the field's type can make an invalid value (a zero `NonZeroU32`) or break the type's
     /// invariants (a `#[read_only]` overlay, e.g. `Dir3` must stay unit length), so its C fields are `const`.
     const C_READ_ONLY: bool = false;
+    /// The overlay's layout as `unsafe_c_overlay!` checked it, for reaching fields by offset at runtime (see
+    /// [`overlays`]). [`OverlayLayout::Scalar`](layout::OverlayLayout::Scalar) for scalars.
+    const LAYOUT: &'static layout::OverlayLayout<'static> = &layout::OverlayLayout::Scalar;
 }
 
 macro_rules! impl_scalar_field {

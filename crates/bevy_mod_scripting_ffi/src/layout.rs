@@ -418,6 +418,17 @@ pub struct Variant<'a> {
     pub layout: Layout<'a>,
 }
 
+/// The checked layout of any [`FfiField`] type, see [`FfiField::LAYOUT`]. Field offsets in the overlay are offsets in
+/// the real type, which the checks prove.
+pub enum OverlayLayout<'a> {
+    /// A C scalar, no fields
+    Scalar,
+    /// A struct overlay
+    Struct(Layout<'a>),
+    /// An enum overlay, variants in declaration order (as [`FfiField::VARIANTS`]), which can differ from the Rust order
+    Enum(EnumLayout<'a>),
+}
+
 /// A value of one variant, for [`EnumLayout::check`].
 pub struct VariantProbe<'a> {
     /// Which variant the value is, as the generated `match` sees it
