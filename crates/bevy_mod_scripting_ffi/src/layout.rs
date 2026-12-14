@@ -55,6 +55,9 @@ pub enum FieldKind {
         niche_free: bool,
         /// Its [`FfiField::VARIANTS`]
         variants: &'static [VariantBytes],
+        /// `#[opaque]`: a private field, its name and type aren't checked against the real type (only its bytes, by
+        /// the probes)
+        opaque: bool,
     },
 }
 
@@ -70,8 +73,17 @@ impl Field {
                 offset_in_overlay,
                 niche_free: T::NICHE_FREE,
                 variants: T::VARIANTS,
+                opaque: false,
             },
         }
+    }
+
+    /// Marks a [`Field::data`] `#[opaque]`.
+    pub const fn opaque(mut self) -> Self {
+        if let FieldKind::Data { opaque, .. } = &mut self.kind {
+            *opaque = true;
+        }
+        self
     }
 
     /// `#[pad] name: [u8; pad_len]`.

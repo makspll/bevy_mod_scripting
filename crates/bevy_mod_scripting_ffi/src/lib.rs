@@ -221,7 +221,7 @@ mod overlays;
 
 pub use bevy_mod_scripting_derive::unsafe_c_overlay;
 pub use cdef::{CDecl, CNameConflict, c_header, cdef};
-pub use overlays::{OverlayEntry, overlays};
+pub use overlays::{OverlayEntry, ReflectOverlayLayout, overlays, register_overlays};
 
 /// Helpers used by `unsafe_c_overlay!` output.
 #[doc(hidden)]

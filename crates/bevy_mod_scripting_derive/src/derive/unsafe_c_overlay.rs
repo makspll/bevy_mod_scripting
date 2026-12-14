@@ -521,8 +521,9 @@ fn layout_fields<'a>(
         let field = lit(ident.to_string());
         match kind {
             Kind::Pad { len } => quote!(#p::Field::pad(#field, (#len) as usize)),
-            Kind::Data { ty, .. } => {
-                quote!(#p::Field::data::<#ty>(#field, #p::offset_of!(#owner, #ident)))
+            Kind::Data { ty, opaque, .. } => {
+                let opaque = opaque.then(|| quote!(.opaque()));
+                quote!(#p::Field::data::<#ty>(#field, #p::offset_of!(#owner, #ident)) #opaque)
             }
             Kind::Zst { .. } => unreachable!("filtered by `sized`"),
         }

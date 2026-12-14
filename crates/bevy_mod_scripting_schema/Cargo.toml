@@ -16,5 +16,8 @@ bevy_mod_scripting_ffi = { workspace = true }
 bevy_platform = { workspace = true }
 bevy_reflect = { workspace = true }
 
+[dev-dependencies]
+bevy_math = { workspace = true }
+
 [lints]
 workspace = true

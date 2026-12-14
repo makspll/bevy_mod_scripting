@@ -8,145 +8,247 @@
 //! the tag encoding (width, niches) is what the overlays probe. Enums the overlays can't describe (e.g. niches with
 //! several data variants) keep reflection.
 //!
-//! Overlays are found through [`ReflectOverlayLayout`] type data:
+//! Overlays are found through [`ReflectOverlayLayout`] type data. An overlay that doesn't match its type's reflection
+//! is returned as an [`OverlayMismatch`], never applied in part:
 //! ```text
-//! register_ffi_overlays(&mut registry);                       // the ffi crate's own overlays, on registered types
+//! register_overlays(&mut registry);                           // the ffi crate's own overlays, with their types
 //! registry.register_type_data::<MyType, ReflectOverlayLayout>(); // overlays made elsewhere
 //! reflection::insert_registered_types(&mut schema, &registry);
-//! insert_overlay_layouts(&mut schema, &registry);
+//! for mismatch in insert_overlay_layouts(&mut schema, &registry) { error!("{mismatch}") }
 //! ```
 
 use bevy_mod_scripting_ffi::{
-    FfiField, OverlayEntry,
+    OverlayEntry, ReflectOverlayLayout,
     layout::{FieldKind, Layout, OverlayLayout},
-    overlays,
 };
-use bevy_reflect::{CreateTypeData, TypeInfo, TypeRegistry};
+use bevy_reflect::{TypeInfo, TypeRegistry, enums::VariantInfo};
 
-use crate::{Member, MemberKey, Schema, SymbolInterner, TypeLayout};
+use crate::{Member, MemberKey, Schema, SymbolInterner, TypeLayout, TypeTable};
 
-/// Type data: the type's overlay from `bevy_mod_scripting_ffi`, see [`insert_overlay_layouts`].
-#[derive(Clone, Copy)]
-pub struct ReflectOverlayLayout(pub OverlayEntry);
-
-impl<T: FfiField + 'static> CreateTypeData<T> for ReflectOverlayLayout {
-    fn create_type_data(_: ()) -> Self {
-        Self(OverlayEntry::of::<T>())
-    }
+/// An overlay that disagrees with its type's reflection. The type keeps reflection only: no offsets, no
+/// [`TypeLayout`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverlayMismatch {
+    /// The overlaid type
+    pub type_name: &'static str,
+    /// What disagrees
+    pub reason: OverlayMismatchReason,
 }
 
-/// Adds [`ReflectOverlayLayout`] to every type in `registry` with an overlay in `bevy_mod_scripting_ffi`. Types not
-/// registered are skipped: without a registration they have no table to add a layout to.
-pub fn register_ffi_overlays(registry: &mut TypeRegistry) {
-    for overlay in overlays() {
-        if let Some(registration) = registry.get_mut(overlay.type_id) {
-            registration.insert(ReflectOverlayLayout(overlay));
-        }
+/// See [`OverlayMismatch`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverlayMismatchReason {
+    /// The type has no table: it wasn't registered when the [`reflection`](super::reflection) source ran
+    NotInSchema,
+    /// The overlay is a struct and reflection an enum (or a list, map, ..), or the reverse
+    KindDiffers,
+    /// A reflected variant the overlay doesn't declare
+    VariantNotInOverlay {
+        /// As reflected
+        variant: &'static str,
+    },
+    /// A reflected field the overlay doesn't declare as a checked field: by name, or `_N` for tuple field `N`. An
+    /// `#[opaque]` field only stands for `_N`, since its other names aren't checked against the real type
+    FieldNotInOverlay {
+        /// The field's name, or its index
+        field: String,
+    },
+    /// The overlay declares another number of tuple fields than reflection has, e.g. a `#[reflect(ignore)]` field:
+    /// reflection renumbers the rest, so `_N` can't be matched to them
+    TupleFieldCountDiffers {
+        /// The variant, for enums
+        variant: Option<&'static str>,
+        /// In the overlay
+        declared: usize,
+        /// In reflection
+        reflected: usize,
+    },
+}
+
+impl core::fmt::Display for OverlayMismatch {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "the overlay of `{}` doesn't match its reflection, so it is reached by reflection only: {:?}",
+            self.type_name, self.reason
+        )
     }
 }
 
 /// Adds the field offsets and [`TypeLayout`] of every registered type with [`ReflectOverlayLayout`] to its table, which
-/// the [`reflection`](super::reflection) source built before.
-pub fn insert_overlay_layouts(schema: &mut Schema, registry: &TypeRegistry) {
+/// the [`reflection`](super::reflection) source built before. Returns the overlays that don't match their type's
+/// reflection, whose types keep reflection only: report them, a native type reached by reflection is a silent slowdown.
+pub fn insert_overlay_layouts(
+    schema: &mut Schema,
+    registry: &TypeRegistry,
+) -> Vec<OverlayMismatch> {
+    let mut mismatches = Vec::new();
     for registration in registry.iter() {
         let Some(ReflectOverlayLayout(overlay)) = registration.data::<ReflectOverlayLayout>()
         else {
             continue;
         };
-        let Some(mut type_table) = schema
-            .type_index_of(registration.type_id())
-            .and_then(|type_index| schema.type_table(type_index))
-            .cloned()
-        else {
-            continue;
-        };
-        let symbols = schema.symbols();
-        let variant_tags = match overlay.layout {
-            OverlayLayout::Scalar => Box::default(),
-            OverlayLayout::Struct(layout) => {
-                for (key, member) in type_table.members.iter_mut() {
-                    if let Member::Field(field) = member {
-                        field.offset_in_type = offset_of_field(layout, *key, symbols);
+        let type_info = registration.type_info();
+        match overlaid_type_table(schema, type_info, overlay) {
+            Ok(type_table) => {
+                schema.insert_type_table(type_table);
+            }
+            Err(reason) => mismatches.push(OverlayMismatch {
+                type_name: type_info.type_path(),
+                reason,
+            }),
+        }
+    }
+    mismatches
+}
+
+/// The type's table with the overlay's offsets and [`TypeLayout`], all or nothing.
+fn overlaid_type_table(
+    schema: &Schema,
+    type_info: &TypeInfo,
+    overlay: &OverlayEntry,
+) -> Result<TypeTable, OverlayMismatchReason> {
+    let mut type_table = schema
+        .type_index_of(type_info.type_id())
+        .and_then(|type_index| schema.type_table(type_index))
+        .cloned()
+        .ok_or(OverlayMismatchReason::NotInSchema)?;
+    let symbols = schema.symbols();
+    let variant_tags = match (overlay.layout, type_info) {
+        // reflected without fields, only the whole type's layout to add
+        (OverlayLayout::Scalar, _) | (OverlayLayout::Struct(_), TypeInfo::Opaque(_)) => {
+            Box::default()
+        }
+        (OverlayLayout::Struct(layout), TypeInfo::Struct(_) | TypeInfo::TupleStruct(_)) => {
+            if let TypeInfo::TupleStruct(tuple_struct_info) = type_info {
+                check_tuple_field_count(layout, None, tuple_struct_info.field_len())?;
+            }
+            for (key, member) in type_table.members.iter_mut() {
+                if let Member::Field(field) = member {
+                    field.offset_in_type = Some(offset_of_field(layout, *key, symbols)?);
+                }
+            }
+            Box::default()
+        }
+        (OverlayLayout::Enum(enum_layout), TypeInfo::Enum(enum_info)) => {
+            // the overlay's variant for each Rust variant, by name: overlays can declare variants in another order
+            let overlay_variant_of = enum_info
+                .iter()
+                .map(|variant| {
+                    let overlay_variant = enum_layout
+                        .variants
+                        .iter()
+                        .position(|overlay_variant| overlay_variant.name == variant.name())
+                        .ok_or(OverlayMismatchReason::VariantNotInOverlay {
+                            variant: variant.name(),
+                        })?;
+                    if let VariantInfo::Tuple(tuple_variant) = variant {
+                        check_tuple_field_count(
+                            &enum_layout.variants[overlay_variant].layout,
+                            Some(variant.name()),
+                            tuple_variant.field_len(),
+                        )?;
+                    }
+                    Ok(overlay_variant)
+                })
+                .collect::<Result<Vec<usize>, _>>()?;
+            for (key, member) in type_table.members.iter_mut() {
+                if let Member::VariantFields(accesses) = member {
+                    for access in accesses.iter_mut() {
+                        let overlay_variant = overlay_variant_of[access.variant_index as usize];
+                        access.offset_in_type = Some(offset_of_field(
+                            &enum_layout.variants[overlay_variant].layout,
+                            *key,
+                            symbols,
+                        )?);
                     }
                 }
-                Box::default()
             }
-            OverlayLayout::Enum(enum_layout) => {
-                let TypeInfo::Enum(enum_info) = registration.type_info() else {
-                    continue;
-                };
-                // the overlay's variant for each Rust variant, by name: overlays can declare variants in another order
-                let Some(overlay_variant_of) = enum_info
-                    .iter()
-                    .map(|variant| {
-                        enum_layout
-                            .variants
-                            .iter()
-                            .position(|overlay_variant| overlay_variant.name == variant.name())
-                    })
-                    .collect::<Option<Vec<usize>>>()
-                else {
-                    continue;
-                };
-                for (key, member) in type_table.members.iter_mut() {
-                    if let Member::VariantFields(accesses) = member {
-                        for access in accesses.iter_mut() {
-                            let overlay_variant = overlay_variant_of[access.variant_index as usize];
-                            access.offset_in_type = offset_of_field(
-                                &enum_layout.variants[overlay_variant].layout,
-                                *key,
-                                symbols,
-                            );
-                        }
-                    }
-                }
-                overlay_variant_of
-                    .iter()
-                    .map(|overlay_variant| &overlay.variants[*overlay_variant])
-                    .collect()
-            }
-        };
-        type_table.layout = Some(TypeLayout {
-            size_of_type: overlay.size_of_type as u32,
-            align_of_type: overlay.align_of_type as u32,
-            drop_in_place: None,
-            variant_tags,
-        });
-        schema.insert_type_table(type_table);
+            overlay_variant_of
+                .iter()
+                .map(|overlay_variant| &overlay.variants[*overlay_variant])
+                .collect()
+        }
+        _ => return Err(OverlayMismatchReason::KindDiffers),
+    };
+    type_table.layout = Some(TypeLayout {
+        size_of_type: overlay.size_of_type as u32,
+        align_of_type: overlay.align_of_type as u32,
+        drop_in_place: None,
+        variant_tags,
+    });
+    Ok(type_table)
+}
+
+/// The offset of the checked overlay field declared for `key`. Struct fields are declared by name, tuple fields as
+/// `_0`, `_1`, .. (as `unsafe_c_overlay!` reads them). `#[opaque]` fields only count as `_N`: their other names aren't
+/// checked against the real type. Offsets in an enum variant's layout are from the start of the enum.
+fn offset_of_field(
+    layout: &Layout,
+    key: MemberKey,
+    symbols: &SymbolInterner,
+) -> Result<u32, OverlayMismatchReason> {
+    layout
+        .fields
+        .iter()
+        .find_map(|field| {
+            let FieldKind::Data {
+                offset_in_overlay,
+                opaque,
+                ..
+            } = field.kind
+            else {
+                return None;
+            };
+            let declared_for_key = match key {
+                MemberKey::Name(name) => !opaque && symbols.name_of(name) == Some(field.name),
+                MemberKey::Index(index) => tuple_field_index(field.name) == Some(index),
+            };
+            declared_for_key.then_some(offset_in_overlay as u32)
+        })
+        .ok_or_else(|| OverlayMismatchReason::FieldNotInOverlay {
+            field: match key {
+                MemberKey::Name(name) => symbols.name_of(name).unwrap_or_default().to_owned(),
+                MemberKey::Index(index) => index.to_string(),
+            },
+        })
+}
+
+/// Fails if the overlay declares another number of tuple fields than reflection has.
+fn check_tuple_field_count(
+    layout: &Layout,
+    variant: Option<&'static str>,
+    reflected: usize,
+) -> Result<(), OverlayMismatchReason> {
+    let declared = layout
+        .fields
+        .iter()
+        .filter(|field| {
+            matches!(field.kind, FieldKind::Data { .. }) && tuple_field_index(field.name).is_some()
+        })
+        .count();
+    if declared == reflected {
+        Ok(())
+    } else {
+        Err(OverlayMismatchReason::TupleFieldCountDiffers {
+            variant,
+            declared,
+            reflected,
+        })
     }
 }
 
-/// The offset of the overlay field declared for `key`, `None` if the overlay doesn't declare it. Struct fields are
-/// declared by name, tuple fields as `_0`, `_1`, .. (as `unsafe_c_overlay!` reads them). Offsets in an enum variant's
-/// layout are from the start of the enum.
-fn offset_of_field(layout: &Layout, key: MemberKey, symbols: &SymbolInterner) -> Option<u32> {
-    layout.fields.iter().find_map(|field| {
-        let FieldKind::Data {
-            offset_in_overlay, ..
-        } = field.kind
-        else {
-            return None;
-        };
-        let declared_for_key = match key {
-            MemberKey::Name(name) => symbols.name_of(name) == Some(field.name),
-            MemberKey::Index(index) => {
-                field
-                    .name
-                    .strip_prefix('_')
-                    .and_then(|digits| digits.parse::<u32>().ok())
-                    == Some(index)
-            }
-        };
-        declared_for_key.then_some(offset_in_overlay as u32)
-    })
+/// `N` for an overlay field named `_N`.
+fn tuple_field_index(field_name: &str) -> Option<u32> {
+    field_name.strip_prefix('_')?.parse().ok()
 }
 
 #[cfg(test)]
 mod test {
     use std::any::TypeId;
 
-    use bevy_mod_scripting_ffi::unsafe_c_overlay;
-    use bevy_reflect::Reflect;
+    use bevy_mod_scripting_ffi::{register_overlays, unsafe_c_overlay};
+    use bevy_reflect::{Reflect, TypePath};
 
     use super::*;
     use crate::sources::reflection::insert_registered_types;
@@ -198,23 +300,76 @@ mod test {
         }
     }
 
+    /// Mismatch: an `#[opaque]` name isn't checked, so it can't stand for the reflected `id`
+    #[derive(Reflect, Clone, Copy)]
+    #[repr(C)]
+    struct Hidden {
+        id: u32,
+    }
+
+    unsafe_c_overlay! {
+        // SAFETY: `#[repr(C)]`, one u32
+        #[probe(Hidden { id: 0x1122_3344 })]
+        Hidden as HiddenC {
+            #[opaque] #[probe = 0x1122_3344] id: u32,
+        }
+    }
+
+    /// Mismatch: reflection renumbers the `f32` to field 0
+    #[derive(Reflect, Clone, Copy)]
+    #[repr(C)]
+    struct Skipping(#[reflect(ignore)] u32, f32);
+
+    unsafe_c_overlay! {
+        // SAFETY: `#[repr(C)]`, a u32 then an f32
+        #[probe(Skipping(0x1122_3344, 1.1))]
+        Skipping as SkippingC {
+            #[opaque] #[probe = 0x1122_3344] _0: u32,
+            #[opaque] #[probe = 1.1] _1: f32,
+        }
+    }
+
     #[test]
     fn overlaid_types_get_offsets_and_layouts() {
         let mut registry = TypeRegistry::new();
         registry.register::<Point>();
         registry.register::<Pair>();
         registry.register::<Mode>();
-        registry.register::<Option<u8>>();
-        registry.register::<Option<core::num::NonZeroU32>>();
         registry.register_type_data::<Point, ReflectOverlayLayout>();
         registry.register_type_data::<Pair, ReflectOverlayLayout>();
         registry.register_type_data::<Mode, ReflectOverlayLayout>();
-        // `Option<u8>` from the ffi crate's own overlays
-        register_ffi_overlays(&mut registry);
+        registry.register::<Hidden>();
+        registry.register::<Skipping>();
+        registry.register_type_data::<Hidden, ReflectOverlayLayout>();
+        registry.register_type_data::<Skipping, ReflectOverlayLayout>();
+        // every overlay of the ffi crate, with its type: none may mismatch
+        register_overlays(&mut registry);
 
         let mut schema = Schema::default();
         insert_registered_types(&mut schema, &registry);
-        insert_overlay_layouts(&mut schema, &registry);
+        let mut mismatches = insert_overlay_layouts(&mut schema, &registry);
+
+        // mismatched overlays are reported and not applied, the rest is
+        mismatches.sort_by_key(|mismatch| mismatch.type_name);
+        assert_eq!(
+            mismatches,
+            [
+                OverlayMismatch {
+                    type_name: Hidden::type_path(),
+                    reason: OverlayMismatchReason::FieldNotInOverlay {
+                        field: "id".to_owned()
+                    },
+                },
+                OverlayMismatch {
+                    type_name: Skipping::type_path(),
+                    reason: OverlayMismatchReason::TupleFieldCountDiffers {
+                        variant: None,
+                        declared: 2,
+                        reflected: 1
+                    },
+                },
+            ]
+        );
 
         let name = |name: &str| MemberKey::Name(schema.symbols().symbol_of(name).unwrap());
         let table_of = |type_id: TypeId| {
@@ -240,6 +395,14 @@ mod test {
         assert_eq!(point.layout.as_ref().unwrap().size_of_type, 8);
         let pair = table_of(TypeId::of::<Pair>());
         assert_eq!(field_offset(pair.member(MemberKey::Index(1))), Some(4));
+        let skipping = table_of(TypeId::of::<Skipping>());
+        assert_eq!(field_offset(skipping.member(MemberKey::Index(0))), None);
+        assert!(skipping.layout.is_none());
+        // the ffi crate's own: a checked field, and an opaque `_N`
+        let vec3 = table_of(TypeId::of::<bevy_math::Vec3>());
+        assert_eq!(field_offset(vec3.member(name("z"))), Some(8));
+        let dir3 = table_of(TypeId::of::<bevy_math::Dir3>());
+        assert_eq!(field_offset(dir3.member(MemberKey::Index(0))), Some(0));
 
         // enum variants matched by name: `On` is variant 1 in Rust, 0 in the overlay
         let mode = table_of(TypeId::of::<Mode>());
