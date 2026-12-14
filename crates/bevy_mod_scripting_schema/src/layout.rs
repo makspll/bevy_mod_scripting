@@ -18,8 +18,9 @@ pub struct TypeLayout {
     ///
     /// Needed by script-declared types, which have no Rust type to drop them.
     pub drop_in_place: Option<unsafe fn(*mut u8)>,
-    /// For enums, every variant's tag as it is in memory, in variant order: the enum overlay's `FfiField::VARIANTS`,
-    /// niche enums included (an empty tag is the `#[untagged]` variant). Tells the active variant from a value's bytes.
-    /// Empty for structs.
-    pub variant_tags: &'static [VariantBytes],
+    /// For enums, every variant's tag as it is in memory, by the variant's index in the Rust enum (as
+    /// [`VariantFieldAccess::variant_index`](crate::VariantFieldAccess::variant_index)): the enum overlay's
+    /// `FfiField::VARIANTS` matched by name, since overlays can declare variants in another order. Niche enums included
+    /// (an empty tag is the `#[untagged]` variant). Tells the active variant from a value's bytes. Empty for structs.
+    pub variant_tags: Box<[&'static VariantBytes]>,
 }
