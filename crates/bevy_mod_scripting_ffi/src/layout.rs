@@ -55,6 +55,11 @@ pub enum FieldKind {
         niche_free: bool,
         /// Its [`FfiField::VARIANTS`]
         variants: &'static [VariantBytes],
+        /// `#[opaque]`: a private field, its name and type aren't checked against the real type (only its bytes, by
+        /// the probes)
+        opaque: bool,
+        /// `const` in C: its type is [`FfiField::C_READ_ONLY`], or the overlay is `#[read_only]`
+        c_read_only: bool,
     },
 }
 
@@ -70,8 +75,26 @@ impl Field {
                 offset_in_overlay,
                 niche_free: T::NICHE_FREE,
                 variants: T::VARIANTS,
+                opaque: false,
+                c_read_only: T::C_READ_ONLY,
             },
         }
+    }
+
+    /// Marks a [`Field::data`] `#[opaque]`.
+    pub const fn opaque(mut self) -> Self {
+        if let FieldKind::Data { opaque, .. } = &mut self.kind {
+            *opaque = true;
+        }
+        self
+    }
+
+    /// Marks a [`Field::data`] `const` in C, as every field of a `#[read_only]` overlay is.
+    pub const fn c_read_only(mut self) -> Self {
+        if let FieldKind::Data { c_read_only, .. } = &mut self.kind {
+            *c_read_only = true;
+        }
+        self
     }
 
     /// `#[pad] name: [u8; pad_len]`.

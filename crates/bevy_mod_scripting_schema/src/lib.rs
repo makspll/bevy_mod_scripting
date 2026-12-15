@@ -18,13 +18,19 @@
 
 pub mod identifiers;
 pub mod layout;
+pub mod member_access;
+pub mod place;
 pub mod schema;
 pub mod sources;
 pub mod symbols;
 pub mod type_table;
 
 pub use identifiers::{FunctionId, Symbol, TypeIndex};
-pub use layout::TypeLayout;
-pub use schema::Schema;
+pub use layout::{LayoutSource, TypeLayout};
+pub use member_access::{DeclaredMember, MemberAccess, ReflectMemberAccess};
+pub use place::{ElementKey, Place, PlaceError, Segment, Step};
+pub use schema::{Schema, SchemaError};
 pub use symbols::SymbolInterner;
-pub use type_table::{FieldAccess, Member, MemberKey, TypeTable, VariantFieldAccess};
+pub use type_table::{
+    Backing, ElementAccess, FieldAccess, Member, MemberKey, TypeTable, VariantFieldAccess,
+};

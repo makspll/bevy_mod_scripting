@@ -3,9 +3,18 @@
 //! One description for every source of layouts: `offset_of!` from codegen, the `bevy_mod_scripting_ffi` overlays, and
 //! layouts computed for script-declared types (see [`sources::script`](crate::sources::script)). Field offsets are on
 //! the fields' members ([`FieldAccess::offset_in_type`](crate::FieldAccess::offset_in_type)), this holds what is true
-//! of the whole type.
+//! of the whole type. Layouts [`measured`](crate::sources::measured) from a value are Rust's own: see [`LayoutSource`].
 
 use bevy_mod_scripting_ffi::layout::VariantBytes;
+
+/// Where a [`TypeLayout`] came from, so code reaching values from outside Rust knows whether it may.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutSource {
+    /// A `bevy_mod_scripting_ffi` overlay: a C view of the type, for C and LuaJIT too
+    Overlay,
+    /// [`Measured`](crate::sources::measured) from a value: the `repr(Rust)` layout, for offsets taken in Rust only
+    Measured,
+}
 
 /// The byte layout of a whole type.
 #[derive(Clone, Debug)]
@@ -23,4 +32,6 @@ pub struct TypeLayout {
     /// `FfiField::VARIANTS` matched by name, since overlays can declare variants in another order. Niche enums included
     /// (an empty tag is the `#[untagged]` variant). Tells the active variant from a value's bytes. Empty for structs.
     pub variant_tags: Box<[&'static VariantBytes]>,
+    /// Where the layout came from
+    pub source: LayoutSource,
 }
