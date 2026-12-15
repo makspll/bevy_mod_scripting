@@ -1,0 +1,245 @@
+//! Conversions between Rust types and the protocol.
+
+use crate::{Arg, CallError, Callable, Frame, Sink};
+use std::{collections::HashMap as StdHashMap, hash::BuildHasher, sync::Arc};
+
+/// A type read from an [`Arg`].
+pub trait FromArg: Sized {
+    /// Reads `arg`.
+    fn from_arg(arg: Arg<'_>, frame: &Frame<'_>) -> Result<Self, CallError>;
+
+    /// The value of a missing argument or sequence element; `None` if one is required.
+    fn missing() -> Option<Self> {
+        None
+    }
+}
+
+/// A type written into a [`Sink`].
+pub trait IntoSink {
+    /// Writes `self` into `sink`.
+    fn into_sink(self, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError>;
+}
+
+/// Writes `value` into `sink` the first time it's called, for the `FnMut` fills of lists and maps.
+fn write_once<T: IntoSink>(
+    value: &mut Option<T>,
+    sink: &mut dyn Sink,
+    frame: &Frame<'_>,
+) -> Result<(), CallError> {
+    match value.take() {
+        Some(value) => value.into_sink(sink, frame),
+        None => Ok(()),
+    }
+}
+
+impl FromArg for () {
+    fn from_arg(arg: Arg<'_>, _: &Frame<'_>) -> Result<Self, CallError> {
+        match arg {
+            Arg::Unit => Ok(()),
+            other => Err(CallError::mismatch::<Self>(other.kind())),
+        }
+    }
+}
+
+impl IntoSink for () {
+    fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+        sink.unit();
+        Ok(())
+    }
+}
+
+impl FromArg for bool {
+    fn from_arg(arg: Arg<'_>, _: &Frame<'_>) -> Result<Self, CallError> {
+        match arg {
+            Arg::Bool(value) => Ok(value),
+            other => Err(CallError::mismatch::<Self>(other.kind())),
+        }
+    }
+}
+
+impl IntoSink for bool {
+    fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+        sink.bool(self);
+        Ok(())
+    }
+}
+
+/// Numbers convert with `as`, from integers and floats alike, as the current script conversions do.
+macro_rules! impl_number {
+    ($write:ident: $($number:ty),*) => {$(
+        impl FromArg for $number {
+            fn from_arg(arg: Arg<'_>, _: &Frame<'_>) -> Result<Self, CallError> {
+                match arg {
+                    Arg::Integer(value) => Ok(value as $number),
+                    Arg::Float(value) => Ok(value as $number),
+                    other => Err(CallError::mismatch::<Self>(other.kind())),
+                }
+            }
+        }
+
+        impl IntoSink for $number {
+            fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+                sink.$write(self as _);
+                Ok(())
+            }
+        }
+    )*};
+}
+
+impl_number!(integer: i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+impl_number!(float: f32, f64);
+
+impl FromArg for String {
+    fn from_arg(arg: Arg<'_>, _: &Frame<'_>) -> Result<Self, CallError> {
+        match arg {
+            Arg::Str(value) => Ok(value.to_owned()),
+            other => Err(CallError::mismatch::<Self>(other.kind())),
+        }
+    }
+}
+
+impl IntoSink for String {
+    fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+        sink.str(&self);
+        Ok(())
+    }
+}
+
+impl IntoSink for &str {
+    fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+        sink.str(self);
+        Ok(())
+    }
+}
+
+/// `nil` is `None`, and so is a missing argument.
+impl<T: FromArg> FromArg for Option<T> {
+    fn from_arg(arg: Arg<'_>, frame: &Frame<'_>) -> Result<Self, CallError> {
+        match arg {
+            Arg::Unit => Ok(None),
+            other => T::from_arg(other, frame).map(Some),
+        }
+    }
+
+    fn missing() -> Option<Self> {
+        Some(None)
+    }
+}
+
+impl<T: IntoSink> IntoSink for Option<T> {
+    fn into_sink(self, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError> {
+        match self {
+            Some(value) => value.into_sink(sink, frame),
+            None => {
+                sink.unit();
+                Ok(())
+            }
+        }
+    }
+}
+
+/// A function that fails returns its error from the call.
+impl<T: IntoSink, E: Into<CallError>> IntoSink for Result<T, E> {
+    fn into_sink(self, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError> {
+        self.map_err(Into::into)?.into_sink(sink, frame)
+    }
+}
+
+/// The sequence part of a table.
+impl<T: FromArg> FromArg for Vec<T> {
+    fn from_arg(arg: Arg<'_>, frame: &Frame<'_>) -> Result<Self, CallError> {
+        let Arg::Table(table) = arg else {
+            return Err(CallError::mismatch::<Self>(arg.kind()));
+        };
+        let length = table.len();
+        let mut elements = Vec::with_capacity(length);
+        for index in 0..length {
+            let mut element = None;
+            table.with_index(index, &mut |arg| {
+                element = Some(T::from_arg(arg, frame)?);
+                Ok(())
+            })?;
+            elements.push(
+                element
+                    .or_else(T::missing)
+                    .ok_or(CallError::MissingElement { index })?,
+            );
+        }
+        Ok(elements)
+    }
+}
+
+impl<T: IntoSink> IntoSink for Vec<T> {
+    fn into_sink(self, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError> {
+        let size_hint = self.len();
+        let mut elements = self.into_iter();
+        sink.list(size_hint, &mut |list| {
+            for element in elements.by_ref() {
+                let mut element = Some(element);
+                list.push(&mut |sink| write_once(&mut element, sink, frame))?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Maps read every entry of a table, with keys of any type.
+macro_rules! impl_map {
+    ($($map:ident)::+) => {
+        impl<K, V, S> FromArg for $($map)::+<K, V, S>
+        where
+            K: FromArg + Eq + std::hash::Hash,
+            V: FromArg,
+            S: BuildHasher + Default,
+        {
+            fn from_arg(arg: Arg<'_>, frame: &Frame<'_>) -> Result<Self, CallError> {
+                let Arg::Table(table) = arg else {
+                    return Err(CallError::mismatch::<Self>(arg.kind()));
+                };
+                let mut map = Self::default();
+                table.for_each(&mut |key, value| {
+                    map.insert(K::from_arg(key, frame)?, V::from_arg(value, frame)?);
+                    Ok(())
+                })?;
+                Ok(map)
+            }
+        }
+
+        impl<K: IntoSink, V: IntoSink, S> IntoSink for $($map)::+<K, V, S> {
+            fn into_sink(self, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError> {
+                let size_hint = self.len();
+                let mut entries = self.into_iter();
+                sink.map(size_hint, &mut |map| {
+                    for (key, value) in entries.by_ref() {
+                        let (mut key, mut value) = (Some(key), Some(value));
+                        map.insert(
+                            &mut |sink| write_once(&mut key, sink, frame),
+                            &mut |sink| write_once(&mut value, sink, frame),
+                        )?;
+                    }
+                    Ok(())
+                })
+            }
+        }
+    };
+}
+
+impl_map!(StdHashMap);
+impl_map!(bevy_platform::collections::HashMap);
+
+/// A function argument, retained to keep it past the call.
+impl FromArg for Arc<dyn Callable> {
+    fn from_arg(arg: Arg<'_>, _: &Frame<'_>) -> Result<Self, CallError> {
+        match arg {
+            Arg::Function(function) => Ok(function.retain()),
+            other => Err(CallError::mismatch::<Self>(other.kind())),
+        }
+    }
+}
+
+impl IntoSink for Arc<dyn Callable> {
+    fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+        sink.function(self);
+        Ok(())
+    }
+}

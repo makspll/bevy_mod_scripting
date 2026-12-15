@@ -1,0 +1,76 @@
+//! Errors of a call.
+
+use crate::ArgKind;
+use std::{error::Error, fmt};
+
+/// Why a call failed. The crate owning the world wraps it in its own error.
+#[derive(Debug)]
+pub enum CallError {
+    /// A required argument is missing
+    ArgumentCount {
+        /// Arguments the function needs
+        expected: usize,
+        /// Arguments it was given
+        received: usize,
+    },
+    /// An argument couldn't be converted
+    Argument {
+        /// Its position, from 0
+        position: usize,
+        /// Why
+        error: Box<CallError>,
+    },
+    /// A value isn't of the kind the target type needs
+    Mismatch {
+        /// The target type
+        expected: &'static str,
+        /// What was given
+        received: ArgKind,
+    },
+    /// A sequence has no element at an index below its length
+    MissingElement {
+        /// The index, from 0
+        index: usize,
+    },
+    /// The function needs the world, the call wasn't given one
+    NoWorld,
+    /// Any other error, from the function or the crates above this one
+    Custom(Box<dyn Error + Send + Sync>),
+}
+
+impl CallError {
+    /// `received` can't be converted to `T`.
+    pub fn mismatch<T>(received: ArgKind) -> Self {
+        CallError::Mismatch {
+            expected: std::any::type_name::<T>(),
+            received,
+        }
+    }
+}
+
+impl fmt::Display for CallError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CallError::ArgumentCount { expected, received } => {
+                write!(f, "expected {expected} arguments, received {received}")
+            }
+            CallError::Argument { position, error } => write!(f, "argument {position}: {error}"),
+            CallError::Mismatch { expected, received } => {
+                write!(f, "expected {expected}, received {received:?}")
+            }
+            CallError::MissingElement { index } => write!(f, "no element at index {index}"),
+            CallError::NoWorld => f.write_str("the function needs the world, none was given"),
+            CallError::Custom(error) => error.fmt(f),
+        }
+    }
+}
+
+impl Error for CallError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            CallError::Argument { error, .. } => Some(&**error),
+            CallError::Custom(error) => Some(&**error),
+            _ => None,
+        }
+    }
+}

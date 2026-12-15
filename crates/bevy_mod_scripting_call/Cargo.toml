@@ -1,0 +1,21 @@
+[package]
+name = "bevy_mod_scripting_call"
+description = "The call protocol between scripts and Rust functions: borrowed arguments in, results written straight into the language"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme.workspace = true
+
+[dependencies]
+bevy_mod_scripting_schema = { workspace = true }
+bevy_mod_scripting_world = { workspace = true }
+bevy_platform = { workspace = true }
+variadics_please = { workspace = true }
+
+[lints]
+workspace = true
