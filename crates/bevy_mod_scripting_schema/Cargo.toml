@@ -12,12 +12,21 @@ categories.workspace = true
 readme.workspace = true
 
 [dependencies]
+bevy_ecs = { workspace = true }
 bevy_mod_scripting_ffi = { workspace = true }
 bevy_platform = { workspace = true }
+bevy_ptr = { workspace = true }
 bevy_reflect = { workspace = true }
+smallvec = { workspace = true }
 
 [dev-dependencies]
 bevy_math = { workspace = true }
+bevy_mod_scripting_bindings = { workspace = true }
+criterion = { workspace = true }
+
+[[bench]]
+name = "place"
+harness = false
 
 [lints]
 workspace = true

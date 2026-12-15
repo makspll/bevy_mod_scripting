@@ -2,6 +2,8 @@
 
 use std::any::TypeId;
 
+use bevy_reflect::Reflect;
+
 use crate::{FunctionId, Symbol, TypeIndex, TypeLayout};
 
 /// Every member of one type, resolved when the table is built.
@@ -9,16 +11,143 @@ use crate::{FunctionId, Symbol, TypeIndex, TypeLayout};
 pub struct TypeTable {
     /// This table's index in the [`Schema`](crate::Schema)
     pub type_index: TypeIndex,
-    /// The Rust type, `None` for script-declared types
-    pub type_id: Option<TypeId>,
+    /// What values of the type are: a Rust type, or bytes laid out for a script-declared type
+    pub backing: Backing,
     /// The type's name, for errors and docs
     pub type_name: Symbol,
-    /// Fields and methods, sorted by key. Scripts index fields and methods alike (`r.foo`), so one search answers what a
-    /// key is; where a method and a field share a name, the method was kept when the table was built. Operators are
-    /// methods named after them, as script functions are today.
+    /// Fields, variants and methods, sorted by key. Scripts index them alike (`r.foo`), so one search answers what a key
+    /// is; where names clash, the table keeps methods over variants over fields. Operators are methods named after
+    /// them, as script functions are today.
     pub members: Box<[(MemberKey, Member)]>,
     /// Present when the type's fields can be reached by offset
     pub layout: Option<TypeLayout>,
+    /// Finds a key's position in `members`, rebuilt by [`Schema::insert_type_table`](crate::Schema::insert_type_table)
+    pub(crate) member_slots: MemberSlots,
+}
+
+/// A perfect hash of a table's member keys: one multiply and shift give the only position a key can be at.
+///
+/// Keys are integers already ([`Symbol`]s and indices), so no string is hashed. The seed is searched for when the table
+/// is inserted, until no two keys share a slot.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MemberSlots {
+    seed: u64,
+    shift: u32,
+    /// The member position in each slot, `u16::MAX` where empty. Empty when not built: lookups search instead
+    slots: Box<[u16]>,
+}
+
+impl MemberSlots {
+    const EMPTY: u16 = u16::MAX;
+    const SEEDS_PER_SIZE: u64 = 64;
+    /// Sizes tried, doubling from the smallest: up to 32 times it
+    const SIZES_TRIED: u32 = 6;
+    /// Larger tables are searched instead. Up to this, measured on random symbol sets, a seed is always found within
+    /// [`Self::SIZES_TRIED`], in at most 64 KiB of slots (only tables with hundreds of methods get that large)
+    pub(crate) const MAX_HASHED_KEYS: usize = 512;
+
+    /// The slots of `keys`, empty if there are more than [`Self::MAX_HASHED_KEYS`] or no seed was found (lookups then
+    /// binary search).
+    /// Faster than any stock perfect hashing crate.
+    pub(crate) fn new(keys: impl ExactSizeIterator<Item = MemberKey> + Clone) -> Self {
+        let key_count = keys.len();
+        if key_count == 0 || key_count > Self::MAX_HASHED_KEYS {
+            return Self::default();
+        }
+        // at most half full, growing when no seed separates the keys
+        let smallest_bits = (usize::BITS - (key_count - 1).leading_zeros()) + 1;
+        for size_bits in smallest_bits..smallest_bits + Self::SIZES_TRIED {
+            for attempt in 0..Self::SEEDS_PER_SIZE {
+                let seed = split_mix(attempt) | 1;
+                let shift = u64::BITS - size_bits;
+                let mut slots = vec![Self::EMPTY; 1 << size_bits].into_boxed_slice();
+                let separated = keys.clone().enumerate().all(|(position, key)| {
+                    let slot = &mut slots[slot_of(key, seed, shift)];
+                    let free = *slot == Self::EMPTY;
+                    *slot = position as u16;
+                    free
+                });
+                if separated {
+                    return Self { seed, shift, slots };
+                }
+            }
+        }
+        Self::default()
+    }
+
+    /// The only position `key` can be at: `Some(None)` if its slot is empty, `None` when not built.
+    #[inline]
+    fn position(&self, key: MemberKey) -> Option<Option<usize>> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let position = *self.slots.get(slot_of(key, self.seed, self.shift))?;
+        Some((position != Self::EMPTY).then_some(usize::from(position)))
+    }
+
+    /// A seed was found, so lookups hash rather than search.
+    #[cfg(test)]
+    pub(crate) fn is_built(&self) -> bool {
+        !self.slots.is_empty()
+    }
+}
+
+#[inline]
+fn slot_of(key: MemberKey, seed: u64, shift: u32) -> usize {
+    let key_bits = match key {
+        MemberKey::Name(Symbol(symbol)) => u64::from(symbol),
+        MemberKey::Index(index) => (1 << 32) | u64::from(index),
+        MemberKey::Element => 2 << 32,
+        MemberKey::VariantFieldName {
+            variant_index,
+            name: Symbol(symbol),
+        } => ((3 | u64::from(variant_index) << 3) << 32) | u64::from(symbol),
+        MemberKey::VariantFieldIndex {
+            variant_index,
+            index,
+        } => ((4 | u64::from(variant_index) << 3) << 32) | u64::from(index),
+    };
+    (key_bits.wrapping_mul(seed) >> shift) as usize
+}
+
+/// Seeds for [`MemberSlots`]: well mixed and the same on every run.
+fn split_mix(counter: u64) -> u64 {
+    let mut mixed = counter.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^ (mixed >> 31)
+}
+
+/// What values of a type are, see [`TypeTable::backing`].
+#[derive(Clone, Copy, Debug)]
+pub enum Backing {
+    /// A Rust type, reachable by pointer and by reflection
+    Rust {
+        /// The type
+        type_id: TypeId,
+        /// Turns a pointer to a value of the type into reflection: `bevy_reflect::ReflectFromPtr`'s cast, checked when
+        /// the table was built to be for this very type (type data can be overwritten with another type's). Lets a
+        /// [`Place`](crate::Place) reached by offset go on by reflection. The pointer must point to a value of the type.
+        reflect_from_ptr: fn(*mut ()) -> *mut dyn Reflect,
+    },
+    /// A Rust type without `ReflectFromPtr`, so reached through reflection only, from the value holding it: tuples,
+    /// arrays and `Cow<'static, [T]>` (bevy_reflect 0.20 registers none for them), unregistered and dynamic types
+    ReflectionOnly {
+        /// The type
+        type_id: TypeId,
+    },
+    /// A script-declared type: bytes laid out by [`TypeTable::layout`], reached by offset
+    Script,
+}
+
+impl Backing {
+    /// The Rust type, `None` for script-declared types
+    pub fn type_id(&self) -> Option<TypeId> {
+        match self {
+            Backing::Rust { type_id, .. } | Backing::ReflectionOnly { type_id } => Some(*type_id),
+            Backing::Script => None,
+        }
+    }
 }
 
 /// What a member is found by.
@@ -30,6 +159,47 @@ pub enum MemberKey {
     Index(u32),
     /// Every element of a list, array or map, whose key is only known at access time (`v[i]`, `m[k]`)
     Element,
+    /// A field of one struct variant, by name: `width` after `shape.Rect`
+    VariantFieldName {
+        /// The variant
+        variant_index: u32,
+        /// The field
+        name: Symbol,
+    },
+    /// A field of one tuple variant, by index: `0` after `result.Ok`
+    VariantFieldIndex {
+        /// The variant
+        variant_index: u32,
+        /// The field, 0-based
+        index: u32,
+    },
+}
+
+impl MemberKey {
+    /// This field's key within one variant, `None` for [`MemberKey::Element`] and keys already within a variant.
+    #[inline]
+    pub fn in_variant(self, variant_index: u32) -> Option<Self> {
+        match self {
+            MemberKey::Name(name) => Some(MemberKey::VariantFieldName {
+                variant_index,
+                name,
+            }),
+            MemberKey::Index(index) => Some(MemberKey::VariantFieldIndex {
+                variant_index,
+                index,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The field's key without its variant: as declared in the variant, and as its bare key.
+    pub fn without_variant(self) -> Self {
+        match self {
+            MemberKey::VariantFieldName { name, .. } => MemberKey::Name(name),
+            MemberKey::VariantFieldIndex { index, .. } => MemberKey::Index(index),
+            key => key,
+        }
+    }
 }
 
 /// What a key on a type is.
@@ -37,9 +207,16 @@ pub enum MemberKey {
 pub enum Member {
     /// A field of a struct, tuple struct or tuple
     Field(FieldAccess),
-    /// A field of enum variants: several variants can have a field of the same name, at different indices and of
-    /// different types, so there is one access per variant having it, in variant order. The active variant picks one.
+    /// A field of enum variants. Under its bare key (`shape.radius`): one access per variant having it, in variant
+    /// order, all of one type, the active variant picks one; keys whose type differs between variants have no bare
+    /// entry. Under a [`MemberKey::VariantFieldName`] / [`MemberKey::VariantFieldIndex`] (`shape.Rect.width`): that
+    /// variant's one access.
     VariantFields(Box<[VariantFieldAccess]>),
+    /// A variant of an enum, by its name (`shape.Rect`): the keys after it are its fields
+    Variant {
+        /// The variant
+        variant_index: u32,
+    },
     /// A script function, called as a method or a static function
     Method(FunctionId),
     /// The elements of a list, array, map or set, under [`MemberKey::Element`]
@@ -103,23 +280,44 @@ pub struct VariantFieldAccess {
 
 impl TypeTable {
     /// A table without members, for types with no fields or methods yet.
-    pub fn without_members(type_id: Option<TypeId>, type_name: Symbol) -> Self {
+    pub fn without_members(backing: Backing, type_name: Symbol) -> Self {
         Self {
             // set by `Schema::insert_type_table`
             type_index: TypeIndex(u32::MAX),
-            type_id,
+            backing,
             type_name,
             members: Box::new([]),
             layout: None,
+            member_slots: MemberSlots::default(),
         }
     }
 
+    /// The Rust type, `None` for script-declared types
+    pub fn type_id(&self) -> Option<TypeId> {
+        self.backing.type_id()
+    }
+
     /// What `key` is on this type, `None` if the type has no such member.
+    #[inline]
     pub fn member(&self, key: MemberKey) -> Option<&Member> {
-        // open decision: binary search over a sorted slice, or a hash map per table
-        self.members
-            .binary_search_by_key(&key, |(member_key, _)| *member_key)
-            .ok()
+        self.member_position(key)
             .map(|position| &self.members[position].1)
+    }
+
+    /// Where `key` is in [`TypeTable::members`], `None` if the type has no such member.
+    #[inline]
+    pub fn member_position(&self, key: MemberKey) -> Option<usize> {
+        match self.member_slots.position(key) {
+            // one slot to check: the key there may be another one
+            Some(position) => position.filter(|position| {
+                self.members
+                    .get(*position)
+                    .is_some_and(|(member_key, _)| *member_key == key)
+            }),
+            None => self
+                .members
+                .binary_search_by_key(&key, |(member_key, _)| *member_key)
+                .ok(),
+        }
     }
 }

@@ -4,20 +4,43 @@ use std::any::TypeId;
 
 use bevy_platform::collections::HashMap;
 
-use crate::{SymbolInterner, TypeIndex, TypeTable};
+use crate::{SymbolInterner, TypeIndex, TypeTable, type_table::MemberSlots};
 
 /// Every [`TypeTable`], indexed by [`TypeIndex`], and the [`SymbolInterner`] their names come from.
+///
+/// Append-only: a table never changes once added, so what was resolved against it (a [`Place`](crate::Place)) stays
+/// valid. A new version of a type (a script type declared again) is a new table, at a new index.
 ///
 /// Open decision: how the hot path reaches it (a lock-free snapshot swapped on registration, a `RwLock` like the
 /// `TypeRegistry`, or owned by the world and passed in with each call).
 #[derive(Default, Debug)]
 pub struct Schema {
     type_tables: Vec<TypeTable>,
+    /// Tables from this index on are still being built by a [source](crate::sources), which makes them final before it
+    /// returns
+    final_table_count: usize,
     type_index_by_type_id: HashMap<TypeId, TypeIndex>,
     symbols: SymbolInterner,
-    /// Bumped whenever a table changes, so what was resolved against an older schema can tell
-    generation: u64,
 }
+
+/// Why a table can't be added.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchemaError {
+    /// The Rust type has a table already, at this index: tables never change once added
+    TypeHasTable(TypeIndex),
+}
+
+impl core::fmt::Display for SchemaError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::TypeHasTable(type_index) => {
+                write!(f, "the type has a table already, at {type_index:?}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for SchemaError {}
 
 impl Schema {
     /// The table of `type_index`
@@ -40,38 +63,55 @@ impl Schema {
         &mut self.symbols
     }
 
-    /// Changes whenever a table is added or replaced
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
     /// The index the next table will get, for sources building tables which refer to themselves
     pub fn next_type_index(&self) -> TypeIndex {
         TypeIndex(self.type_tables.len() as u32)
     }
 
-    /// Adds `type_table`, or replaces the table of its Rust type. Returns its index, which
-    /// [`TypeTable::type_index`] is set to.
-    pub fn insert_type_table(&mut self, mut type_table: TypeTable) -> TypeIndex {
-        self.generation += 1;
-        let existing = type_table
-            .type_id
-            .and_then(|type_id| self.type_index_by_type_id.get(&type_id).copied());
-        match existing {
-            Some(type_index) => {
-                type_table.type_index = type_index;
-                self.type_tables[type_index.0 as usize] = type_table;
-                type_index
-            }
-            None => {
-                let type_index = self.next_type_index();
-                type_table.type_index = type_index;
-                if let Some(type_id) = type_table.type_id {
-                    self.type_index_by_type_id.insert(type_id, type_index);
-                }
-                self.type_tables.push(type_table);
-                type_index
-            }
+    /// Adds `type_table`, final. Returns its index, which [`TypeTable::type_index`] is set to.
+    pub fn insert_type_table(&mut self, type_table: TypeTable) -> Result<TypeIndex, SchemaError> {
+        let type_index = self.insert_pending_table(type_table)?;
+        self.finalize_tables();
+        Ok(type_index)
+    }
+
+    /// Adds `type_table`, editable through [`Schema::pending_table_mut`] until [`Schema::finalize_tables`].
+    pub(crate) fn insert_pending_table(
+        &mut self,
+        mut type_table: TypeTable,
+    ) -> Result<TypeIndex, SchemaError> {
+        let type_id = type_table.type_id();
+        if let Some(existing) = type_id.and_then(|type_id| self.type_index_of(type_id)) {
+            return Err(SchemaError::TypeHasTable(existing));
         }
+        let type_index = self.next_type_index();
+        type_table.type_index = type_index;
+        if let Some(type_id) = type_id {
+            self.type_index_by_type_id.insert(type_id, type_index);
+        }
+        self.type_tables.push(type_table);
+        Ok(type_index)
+    }
+
+    /// The table of `type_index` is final: it never changes again.
+    pub(crate) fn is_final(&self, type_index: TypeIndex) -> bool {
+        (type_index.0 as usize) < self.final_table_count
+    }
+
+    /// The table of `type_index` if it isn't final yet: added by the running source.
+    pub(crate) fn pending_table_mut(&mut self, type_index: TypeIndex) -> Option<&mut TypeTable> {
+        if self.is_final(type_index) {
+            return None;
+        }
+        self.type_tables.get_mut(type_index.0 as usize)
+    }
+
+    /// Makes every pending table final, building its member lookup.
+    pub(crate) fn finalize_tables(&mut self) {
+        for type_table in &mut self.type_tables[self.final_table_count..] {
+            type_table.member_slots =
+                MemberSlots::new(type_table.members.iter().map(|(member_key, _)| *member_key));
+        }
+        self.final_table_count = self.type_tables.len();
     }
 }
