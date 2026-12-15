@@ -2,7 +2,10 @@
 //! `bevy_mod_scripting_ffi` overlays.
 //!
 //! Adds [`FieldAccess::offset_in_type`](crate::FieldAccess::offset_in_type) and the [`TypeLayout`] to the type's
-//! [`reflection`](super::reflection) table; the field indices stay, for reflected values of the type.
+//! [`reflection`](super::reflection) table; the field indices stay, for reflected values of the type. Fields `const` in
+//! C (`Dir3`'s vector, `NonZero*` values) are made not [`writable`](crate::FieldAccess::writable). A
+//! [`ReflectMemberAccess`] declaration for an overlaid field must agree with the overlay, since C and LuaJIT reach the
+//! field through the overlay whatever is declared.
 //!
 //! Enum fields get offsets and variant tags from the overlays only: `offset_of!` can't name enum fields on stable, and
 //! the tag encoding (width, niches) is what the overlays probe. Enums the overlays can't describe (e.g. niches with
@@ -23,7 +26,10 @@ use bevy_mod_scripting_ffi::{
 };
 use bevy_reflect::{TypeInfo, TypeRegistry, enums::VariantInfo};
 
-use crate::{Member, MemberKey, Schema, SymbolInterner, TypeLayout, TypeTable};
+use crate::{
+    DeclaredMember, Member, MemberAccess, MemberKey, ReflectMemberAccess, Schema, SymbolInterner,
+    TypeLayout, TypeTable,
+};
 
 /// An overlay that disagrees with its type's reflection. The type keeps reflection only: no offsets, no
 /// [`TypeLayout`].
@@ -63,6 +69,16 @@ pub enum OverlayMismatchReason {
         /// In reflection
         reflected: usize,
     },
+    /// A field's [`ReflectMemberAccess`] declaration differs from its access through the overlay, which C and LuaJIT
+    /// use whatever is declared
+    AccessDiffers {
+        /// The field's name, or its index
+        field: String,
+        /// By [`ReflectMemberAccess`]
+        declared: MemberAccess,
+        /// Through the overlay: readable, writable unless `const` in C
+        overlay: MemberAccess,
+    },
 }
 
 impl core::fmt::Display for OverlayMismatch {
@@ -89,7 +105,8 @@ pub fn insert_overlay_layouts(
             continue;
         };
         let type_info = registration.type_info();
-        match overlaid_type_table(schema, type_info, overlay) {
+        let member_access = registration.data::<ReflectMemberAccess>();
+        match overlaid_type_table(schema, type_info, overlay, member_access) {
             Ok(type_table) => {
                 schema.insert_type_table(type_table);
             }
@@ -107,6 +124,7 @@ fn overlaid_type_table(
     schema: &Schema,
     type_info: &TypeInfo,
     overlay: &OverlayEntry,
+    member_access: Option<&ReflectMemberAccess>,
 ) -> Result<TypeTable, OverlayMismatchReason> {
     let mut type_table = schema
         .type_index_of(type_info.type_id())
@@ -125,7 +143,12 @@ fn overlaid_type_table(
             }
             for (key, member) in type_table.members.iter_mut() {
                 if let Member::Field(field) = member {
-                    field.offset_in_type = Some(offset_of_field(layout, *key, symbols)?);
+                    let overlay_field = overlay_field_of(layout, *key, symbols)?;
+                    field.offset_in_type = Some(overlay_field.offset_in_type);
+                    MemberAccess {
+                        readable: field.readable,
+                        writable: field.writable,
+                    } = access_of_overlaid_field(member_access, *key, &overlay_field, symbols)?;
                 }
             }
             Box::default()
@@ -156,11 +179,16 @@ fn overlaid_type_table(
                 if let Member::VariantFields(accesses) = member {
                     for access in accesses.iter_mut() {
                         let overlay_variant = overlay_variant_of[access.variant_index as usize];
-                        access.offset_in_type = Some(offset_of_field(
+                        let overlay_field = overlay_field_of(
                             &enum_layout.variants[overlay_variant].layout,
                             *key,
                             symbols,
-                        )?);
+                        )?;
+                        access.offset_in_type = Some(overlay_field.offset_in_type);
+                        MemberAccess {
+                            readable: access.readable,
+                            writable: access.writable,
+                        } = access_of_overlaid_field(member_access, *key, &overlay_field, symbols)?;
                     }
                 }
             }
@@ -180,14 +208,14 @@ fn overlaid_type_table(
     Ok(type_table)
 }
 
-/// The offset of the checked overlay field declared for `key`. Struct fields are declared by name, tuple fields as
-/// `_0`, `_1`, .. (as `unsafe_c_overlay!` reads them). `#[opaque]` fields only count as `_N`: their other names aren't
-/// checked against the real type. Offsets in an enum variant's layout are from the start of the enum.
-fn offset_of_field(
+/// The checked overlay field declared for `key`. Struct fields are declared by name, tuple fields as `_0`, `_1`, .. (as
+/// `unsafe_c_overlay!` reads them). `#[opaque]` fields only count as `_N`: their other names aren't checked against the
+/// real type. Offsets in an enum variant's layout are from the start of the enum.
+fn overlay_field_of(
     layout: &Layout,
     key: MemberKey,
     symbols: &SymbolInterner,
-) -> Result<u32, OverlayMismatchReason> {
+) -> Result<OverlayField, OverlayMismatchReason> {
     layout
         .fields
         .iter()
@@ -195,6 +223,7 @@ fn offset_of_field(
             let FieldKind::Data {
                 offset_in_overlay,
                 opaque,
+                c_read_only,
                 ..
             } = field.kind
             else {
@@ -203,15 +232,69 @@ fn offset_of_field(
             let declared_for_key = match key {
                 MemberKey::Name(name) => !opaque && symbols.name_of(name) == Some(field.name),
                 MemberKey::Index(index) => tuple_field_index(field.name) == Some(index),
+                // container elements aren't fields
+                MemberKey::Element => false,
             };
-            declared_for_key.then_some(offset_in_overlay as u32)
+            declared_for_key.then_some(OverlayField {
+                offset_in_type: offset_in_overlay as u32,
+                c_read_only,
+            })
         })
         .ok_or_else(|| OverlayMismatchReason::FieldNotInOverlay {
-            field: match key {
-                MemberKey::Name(name) => symbols.name_of(name).unwrap_or_default().to_owned(),
-                MemberKey::Index(index) => index.to_string(),
-            },
+            field: member_name(key, symbols),
         })
+}
+
+/// What [`overlay_field_of`] found.
+struct OverlayField {
+    offset_in_type: u32,
+    /// `const` in C: scripts mustn't write it either, it guards an invariant of the type
+    c_read_only: bool,
+}
+
+/// The access of an overlaid field: as C and LuaJIT have it through the overlay (readable, writable unless `const`),
+/// whatever is declared. A [`ReflectMemberAccess`] declaration for the field must agree, else scripts on the C path
+/// could read or write what the declaration forbids, or the reverse.
+fn access_of_overlaid_field(
+    member_access: Option<&ReflectMemberAccess>,
+    key: MemberKey,
+    overlay_field: &OverlayField,
+    symbols: &SymbolInterner,
+) -> Result<MemberAccess, OverlayMismatchReason> {
+    let overlay = MemberAccess {
+        readable: true,
+        writable: !overlay_field.c_read_only,
+    };
+    let declared = member_access.and_then(|member_access| {
+        member_access
+            .members
+            .iter()
+            .rev()
+            .find(|(declared_member, _)| match *declared_member {
+                DeclaredMember::Named(field_name) => {
+                    symbols.symbol_of(field_name).map(MemberKey::Name) == Some(key)
+                }
+                DeclaredMember::Indexed(field_index) => MemberKey::Index(field_index) == key,
+            })
+            .map(|(_, access)| *access)
+    });
+    match declared {
+        Some(declared) if declared != overlay => Err(OverlayMismatchReason::AccessDiffers {
+            field: member_name(key, symbols),
+            declared,
+            overlay,
+        }),
+        _ => Ok(overlay),
+    }
+}
+
+/// A member's name for errors.
+fn member_name(key: MemberKey, symbols: &SymbolInterner) -> String {
+    match key {
+        MemberKey::Name(name) => symbols.name_of(name).unwrap_or_default().to_owned(),
+        MemberKey::Index(index) => index.to_string(),
+        MemberKey::Element => "element".to_owned(),
+    }
 }
 
 /// Fails if the overlay declares another number of tuple fields than reflection has.
@@ -344,9 +427,26 @@ mod test {
         registry.register_type_data::<Skipping, ReflectOverlayLayout>();
         // every overlay of the ffi crate, with its type: none may mismatch
         register_overlays(&mut registry);
+        // declared access must agree with the overlay's: `y` does, `Dir2`'s `const` vector can't be writable, and
+        // `Vec2.x` can't be hidden while C reads it
+        let mut declare = |type_id: TypeId, member_access: ReflectMemberAccess| {
+            registry.get_mut(type_id).unwrap().insert(member_access);
+        };
+        declare(
+            TypeId::of::<Point>(),
+            ReflectMemberAccess::default().field_named("y", MemberAccess::READ_WRITE),
+        );
+        declare(
+            TypeId::of::<bevy_math::Dir2>(),
+            ReflectMemberAccess::default().field_at(0, MemberAccess::READ_WRITE),
+        );
+        declare(
+            TypeId::of::<bevy_math::Vec2>(),
+            ReflectMemberAccess::default().field_named("x", MemberAccess::HIDDEN),
+        );
 
         let mut schema = Schema::default();
-        insert_registered_types(&mut schema, &registry);
+        assert_eq!(insert_registered_types(&mut schema, &registry), []);
         let mut mismatches = insert_overlay_layouts(&mut schema, &registry);
 
         // mismatched overlays are reported and not applied, the rest is
@@ -354,6 +454,14 @@ mod test {
         assert_eq!(
             mismatches,
             [
+                OverlayMismatch {
+                    type_name: bevy_math::Dir2::type_path(),
+                    reason: OverlayMismatchReason::AccessDiffers {
+                        field: "0".to_owned(),
+                        declared: MemberAccess::READ_WRITE,
+                        overlay: MemberAccess::READ_ONLY,
+                    },
+                },
                 OverlayMismatch {
                     type_name: Hidden::type_path(),
                     reason: OverlayMismatchReason::FieldNotInOverlay {
@@ -368,6 +476,14 @@ mod test {
                         reflected: 1
                     },
                 },
+                OverlayMismatch {
+                    type_name: bevy_math::Vec2::type_path(),
+                    reason: OverlayMismatchReason::AccessDiffers {
+                        field: "x".to_owned(),
+                        declared: MemberAccess::HIDDEN,
+                        overlay: MemberAccess::READ_WRITE,
+                    },
+                },
             ]
         );
 
@@ -377,36 +493,49 @@ mod test {
                 .type_table(schema.type_index_of(type_id).unwrap())
                 .unwrap()
         };
+        // fields `const` in C aren't writable
         let field_offset = |member: Option<&Member>| match member {
-            Some(Member::Field(field)) => field.offset_in_type,
+            Some(Member::Field(field)) => (field.offset_in_type, field.writable),
             _ => panic!("not a field"),
         };
         let variant_offsets = |member: Option<&Member>| match member {
             Some(Member::VariantFields(accesses)) => accesses
                 .iter()
-                .map(|access| (access.variant_index, access.offset_in_type))
+                .map(|access| (access.variant_index, access.offset_in_type, access.writable))
                 .collect::<Vec<_>>(),
             _ => panic!("not a variant field"),
         };
 
         // struct fields by name, tuple fields by index
         let point = table_of(TypeId::of::<Point>());
-        assert_eq!(field_offset(point.member(name("y"))), Some(4));
+        assert_eq!(field_offset(point.member(name("y"))), (Some(4), true));
         assert_eq!(point.layout.as_ref().unwrap().size_of_type, 8);
         let pair = table_of(TypeId::of::<Pair>());
-        assert_eq!(field_offset(pair.member(MemberKey::Index(1))), Some(4));
+        assert_eq!(
+            field_offset(pair.member(MemberKey::Index(1))),
+            (Some(4), true)
+        );
         let skipping = table_of(TypeId::of::<Skipping>());
-        assert_eq!(field_offset(skipping.member(MemberKey::Index(0))), None);
+        assert_eq!(
+            field_offset(skipping.member(MemberKey::Index(0))),
+            (None, true)
+        );
         assert!(skipping.layout.is_none());
-        // the ffi crate's own: a checked field, and an opaque `_N`
+        // the ffi crate's own: a checked field, and an opaque `_N` of a `#[read_only]` overlay
         let vec3 = table_of(TypeId::of::<bevy_math::Vec3>());
-        assert_eq!(field_offset(vec3.member(name("z"))), Some(8));
+        assert_eq!(field_offset(vec3.member(name("z"))), (Some(8), true));
         let dir3 = table_of(TypeId::of::<bevy_math::Dir3>());
-        assert_eq!(field_offset(dir3.member(MemberKey::Index(0))), Some(0));
+        assert_eq!(
+            field_offset(dir3.member(MemberKey::Index(0))),
+            (Some(0), false)
+        );
 
         // enum variants matched by name: `On` is variant 1 in Rust, 0 in the overlay
         let mode = table_of(TypeId::of::<Mode>());
-        assert_eq!(variant_offsets(mode.member(name("level"))), [(1, Some(4))]);
+        assert_eq!(
+            variant_offsets(mode.member(name("level"))),
+            [(1, Some(4), true)]
+        );
         let tags: Vec<&[u8]> = mode
             .layout
             .as_ref()
@@ -421,14 +550,15 @@ mod test {
         let option = table_of(TypeId::of::<Option<u8>>());
         assert_eq!(
             variant_offsets(option.member(MemberKey::Index(0))),
-            [(1, Some(1))]
+            [(1, Some(1), true)]
         );
 
-        // niche: `Some` is untagged (empty tag), `None` is the zero; the overlay declares `Some` first
+        // niche: `Some` is untagged (empty tag), `None` is the zero; the overlay declares `Some` first. Writing 0 would
+        // make it `None`, so its value isn't writable
         let niche = table_of(TypeId::of::<Option<core::num::NonZeroU32>>());
         assert_eq!(
             variant_offsets(niche.member(MemberKey::Index(0))),
-            [(1, Some(0))]
+            [(1, Some(0), false)]
         );
         let tags: Vec<&[u8]> = niche
             .layout

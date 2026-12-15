@@ -514,6 +514,7 @@ fn c_fields(
 
 fn layout_fields<'a>(
     fields: &'a [Field],
+    read_only: bool,
     owner: &'a Ident,
     p: &'a TokenStream,
 ) -> impl Iterator<Item = TokenStream> + 'a {
@@ -523,7 +524,8 @@ fn layout_fields<'a>(
             Kind::Pad { len } => quote!(#p::Field::pad(#field, (#len) as usize)),
             Kind::Data { ty, opaque, .. } => {
                 let opaque = opaque.then(|| quote!(.opaque()));
-                quote!(#p::Field::data::<#ty>(#field, #p::offset_of!(#owner, #ident)) #opaque)
+                let read_only = read_only.then(|| quote!(.c_read_only()));
+                quote!(#p::Field::data::<#ty>(#field, #p::offset_of!(#owner, #ident)) #opaque #read_only)
             }
             Kind::Zst { .. } => unreachable!("filtered by `sized`"),
         }
@@ -630,7 +632,7 @@ impl Overlay {
         // the declared layout, checked by `Layout::check` in the ffi crate
         let name_str = lit(name.to_string());
         let target_lit = lit(target_str.clone());
-        let layout_fields = layout_fields(fields, name, &p);
+        let layout_fields = layout_fields(fields, *read_only, name, &p);
         let niche_free = fields.iter().filter_map(|Field { kind, .. }| match kind {
             Kind::Data { ty, .. } => Some(quote!(&& <#ty as #ffi::FfiField>::NICHE_FREE)),
             Kind::Pad { .. } | Kind::Zst { .. } => None,
@@ -886,7 +888,7 @@ impl EnumOverlay {
             let (size_of_overlay, align_of_overlay, mut fields) =
                 if data.iter().any(|d| d.ident == v.ident) {
                     let ty = struct_of(v);
-                    let fields = layout_fields(&v.fields, &ty, &p).collect::<Vec<_>>();
+                    let fields = layout_fields(&v.fields, false, &ty, &p).collect::<Vec<_>>();
                     (
                         quote!(#p::size_of::<#ty>()),
                         quote!(#p::align_of::<#ty>()),

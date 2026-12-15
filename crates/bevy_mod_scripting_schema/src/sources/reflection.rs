@@ -4,22 +4,120 @@
 //!   every access, no offset
 //! - tuple structs, tuples: [`Member::Field`] under [`MemberKey::Index`], reachable by index only
 //! - enums: [`Member::VariantFields`], by name for struct variants, by index for tuple variants
-//! - lists, arrays, maps, sets, opaque types: no members (indexed by runtime keys)
+//! - lists, arrays, maps, sets: one [`Member::Element`] under [`MemberKey::Element`], their element (and key) types.
+//!   Set elements are not writable
+//! - opaque types: no members
+//!
+//! Every member is readable and writable unless said otherwise, or declared otherwise by the type's
+//! [`ReflectMemberAccess`].
 //!
 //! Every field's type gets a table too, so a field's type is always known: from the registry, else from the field's own
 //! `TypeInfo`, else (dynamic types) a table with no members.
 
 use std::any::TypeId;
 
-use bevy_reflect::{TypeInfo, TypeRegistry, enums::VariantInfo};
+use bevy_reflect::{Type, TypeInfo, TypeRegistry, enums::VariantInfo};
 
-use crate::{FieldAccess, Member, MemberKey, Schema, TypeIndex, TypeTable, VariantFieldAccess};
+use crate::{
+    DeclaredMember, ElementAccess, FieldAccess, Member, MemberKey, ReflectMemberAccess, Schema,
+    TypeIndex, TypeTable, VariantFieldAccess,
+};
 
-/// Builds the table of every type in `registry` which has none yet.
-pub fn insert_registered_types(schema: &mut Schema, registry: &TypeRegistry) {
+/// Builds the table of every type in `registry` which has none yet, then applies each type's [`ReflectMemberAccess`].
+/// Returns the declarations which can't be applied: report them, a field meant to be hidden or read-only isn't.
+pub fn insert_registered_types(
+    schema: &mut Schema,
+    registry: &TypeRegistry,
+) -> Vec<MemberAccessError> {
     for registration in registry.iter() {
         type_index_from_reflection(schema, registry, registration.type_info());
     }
+    let mut errors = Vec::new();
+    for registration in registry.iter() {
+        if let Some(member_access) = registration.data::<ReflectMemberAccess>() {
+            apply_member_access(schema, registration.type_info(), member_access, &mut errors);
+        }
+    }
+    errors
+}
+
+/// A [`ReflectMemberAccess`] declaration which can't be applied. The member keeps its access from reflection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberAccessError {
+    /// The type declaring it
+    pub type_name: &'static str,
+    /// As declared
+    pub member: DeclaredMember,
+    /// Why it can't be applied
+    pub reason: MemberAccessErrorReason,
+}
+
+/// See [`MemberAccessError`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberAccessErrorReason {
+    /// Reflection has no such field
+    NotAMember,
+}
+
+impl core::fmt::Display for MemberAccessError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "the member access declared for {:?} of `{}` can't be applied: {:?}",
+            self.member, self.type_name, self.reason
+        )
+    }
+}
+
+fn apply_member_access(
+    schema: &mut Schema,
+    type_info: &TypeInfo,
+    member_access: &ReflectMemberAccess,
+    errors: &mut Vec<MemberAccessError>,
+) {
+    let Some(mut type_table) = schema
+        .type_index_of(type_info.type_id())
+        .and_then(|type_index| schema.type_table(type_index))
+        .cloned()
+    else {
+        return;
+    };
+    for (declared_member, access) in &member_access.members {
+        let key = match *declared_member {
+            DeclaredMember::Named(field_name) => {
+                schema.symbols().symbol_of(field_name).map(MemberKey::Name)
+            }
+            DeclaredMember::Indexed(field_index) => Some(MemberKey::Index(field_index)),
+        };
+        let member = key.and_then(|key| {
+            type_table
+                .members
+                .iter_mut()
+                .find(|(member_key, _)| *member_key == key)
+                .map(|(_, member)| member)
+        });
+        let error = |reason| MemberAccessError {
+            type_name: type_info.type_path(),
+            member: *declared_member,
+            reason,
+        };
+        match member {
+            Some(Member::Field(field)) => {
+                (field.readable, field.writable) = (access.readable, access.writable);
+            }
+            Some(Member::VariantFields(accesses)) => {
+                for variant_field in accesses.iter_mut() {
+                    (variant_field.readable, variant_field.writable) =
+                        (access.readable, access.writable);
+                }
+            }
+            // element access comes from reflection only, a field's access covers its elements
+            Some(Member::Method(_) | Member::Element(_)) | None => {
+                errors.push(error(MemberAccessErrorReason::NotAMember))
+            }
+        }
+    }
+    schema.insert_type_table(type_table);
 }
 
 /// The index of the type `type_info` describes, building its table, and those of its fields' types, if it has none.
@@ -134,6 +232,69 @@ fn members_of(
                 members.push((same_key[0].0, Member::VariantFields(accesses)));
             }
         }
+        TypeInfo::List(list_info) => {
+            let element_type =
+                element_type_index(schema, registry, list_info.item_ty(), list_info.item_info());
+            members.push((
+                MemberKey::Element,
+                Member::Element(ElementAccess {
+                    key_type: None,
+                    element_type,
+                    array_length: None,
+                    readable: true,
+                    writable: true,
+                }),
+            ));
+        }
+        TypeInfo::Array(array_info) => {
+            let element_type = element_type_index(
+                schema,
+                registry,
+                array_info.item_ty(),
+                array_info.item_info(),
+            );
+            members.push((
+                MemberKey::Element,
+                Member::Element(ElementAccess {
+                    key_type: None,
+                    element_type,
+                    array_length: Some(array_info.capacity() as u32),
+                    readable: true,
+                    writable: true,
+                }),
+            ));
+        }
+        TypeInfo::Map(map_info) => {
+            let key_type =
+                element_type_index(schema, registry, map_info.key_ty(), map_info.key_info());
+            let element_type =
+                element_type_index(schema, registry, map_info.value_ty(), map_info.value_info());
+            members.push((
+                MemberKey::Element,
+                Member::Element(ElementAccess {
+                    key_type: Some(key_type),
+                    element_type,
+                    array_length: None,
+                    readable: true,
+                    writable: true,
+                }),
+            ));
+        }
+        TypeInfo::Set(set_info) => {
+            // `SetInfo` has no element `TypeInfo`, the registry's is used when there is one
+            let element_type = element_type_index(schema, registry, set_info.value_ty(), None);
+            members.push((
+                MemberKey::Element,
+                Member::Element(ElementAccess {
+                    key_type: Some(element_type),
+                    element_type,
+                    array_length: None,
+                    readable: true,
+                    // bevy_reflect's `Set` has no `get_mut`: an element changed in place would break its hash or order
+                    writable: false,
+                }),
+            ));
+        }
         _ => {}
     }
     members.sort_by_key(|(key, _)| *key);
@@ -145,6 +306,8 @@ fn field_access(field_index: usize, field_type: TypeIndex) -> FieldAccess {
         field_index: field_index as u32,
         field_type,
         offset_in_type: None,
+        readable: true,
+        writable: true,
     }
 }
 
@@ -158,6 +321,8 @@ fn variant_field_access(
         field_index: field_index as u32,
         field_type,
         offset_in_type: None,
+        readable: true,
+        writable: true,
     }
 }
 
@@ -182,11 +347,28 @@ fn field_type_index(
     }
 }
 
+/// [`field_type_index`] of a container's element or key type.
+fn element_type_index(
+    schema: &mut Schema,
+    registry: &TypeRegistry,
+    element_type: Type,
+    element_type_info: Option<&'static TypeInfo>,
+) -> TypeIndex {
+    field_type_index(
+        schema,
+        registry,
+        element_type.id(),
+        element_type_info,
+        element_type.path(),
+    )
+}
+
 #[cfg(test)]
 mod test {
-    use bevy_reflect::Reflect;
+    use bevy_reflect::{Reflect, TypePath};
 
     use super::*;
+    use crate::MemberAccess;
 
     #[derive(Reflect)]
     struct Inner {
@@ -198,6 +380,10 @@ mod test {
         name: String,
         inner: Inner,
         pair: (u8, u16),
+        list: Vec<Inner>,
+        array: [u8; 4],
+        map: std::collections::BTreeMap<u32, Inner>,
+        set: std::collections::HashSet<u32>,
     }
 
     #[derive(Reflect)]
@@ -214,8 +400,31 @@ mod test {
         let mut registry = TypeRegistry::new();
         registry.register::<Outer>();
         registry.register::<Shape>();
+        let mut declare = |type_id: TypeId, member_access: ReflectMemberAccess| {
+            registry.get_mut(type_id).unwrap().insert(member_access);
+        };
+        declare(
+            TypeId::of::<Outer>(),
+            ReflectMemberAccess::default()
+                .field_named("name", MemberAccess::HIDDEN)
+                .field_named("missing", MemberAccess::READ_ONLY),
+        );
+        declare(
+            TypeId::of::<Shape>(),
+            ReflectMemberAccess::default().field_named("width", MemberAccess::READ_ONLY),
+        );
         let mut schema = Schema::default();
-        insert_registered_types(&mut schema, &registry);
+        let errors = insert_registered_types(&mut schema, &registry);
+
+        // declarations reflection can't honour are reported, the rest applied
+        assert_eq!(
+            errors,
+            [MemberAccessError {
+                type_name: Outer::type_path(),
+                member: DeclaredMember::Named("missing"),
+                reason: MemberAccessErrorReason::NotAMember,
+            }]
+        );
 
         let name = |name: &str| MemberKey::Name(schema.symbols().symbol_of(name).unwrap());
         let type_id_of = |type_index: TypeIndex| schema.type_table(type_index).unwrap().type_id;
@@ -237,6 +446,11 @@ mod test {
             panic!("value is a field")
         };
         assert_eq!(type_id_of(value.field_type), Some(TypeId::of::<f32>()));
+        assert!(value.readable && value.writable);
+        let Some(Member::Field(hidden)) = outer.member(name("name")) else {
+            panic!("name is a field")
+        };
+        assert!(!hidden.readable && !hidden.writable);
         assert_eq!(outer.member(name("width")), None);
         assert_eq!(outer.member(MemberKey::Index(0)), None);
 
@@ -251,6 +465,35 @@ mod test {
         assert_eq!(type_id_of(second.field_type), Some(TypeId::of::<u16>()));
         assert_eq!(pair_table.members.len(), 2);
 
+        // containers: one element member, with the element (and key) types, an array's length, and whether it's writable
+        let element_of = |field_name: &str| {
+            let Some(Member::Field(field)) = outer.member(name(field_name)) else {
+                panic!("{field_name} is a field")
+            };
+            match schema
+                .type_table(field.field_type)
+                .unwrap()
+                .member(MemberKey::Element)
+            {
+                Some(Member::Element(element)) => (
+                    element.key_type.and_then(type_id_of),
+                    type_id_of(element.element_type),
+                    element.array_length,
+                    element.writable,
+                ),
+                _ => panic!("{field_name} has elements"),
+            }
+        };
+        let inner_id = Some(TypeId::of::<Inner>());
+        let u32_id = Some(TypeId::of::<u32>());
+        assert_eq!(element_of("list"), (None, inner_id, None, true));
+        assert_eq!(
+            element_of("array"),
+            (None, Some(TypeId::of::<u8>()), Some(4), true)
+        );
+        assert_eq!(element_of("map"), (u32_id, inner_id, None, true));
+        assert_eq!(element_of("set"), (u32_id, u32_id, None, false));
+
         // a name shared by variants: one access per variant, in variant order
         let shape = table_of(TypeId::of::<Shape>());
         let Some(Member::VariantFields(width)) = shape.member(name("width")) else {
@@ -261,6 +504,12 @@ mod test {
             .map(|access| (access.variant_index, access.field_index))
             .collect();
         assert_eq!(variant_and_field, [(1, 0), (2, 1)]);
+        // declared once, for every variant having it
+        assert!(
+            width
+                .iter()
+                .all(|access| access.readable && !access.writable)
+        );
         let Some(Member::VariantFields(height)) = shape.member(name("height")) else {
             panic!("height is a variant field")
         };

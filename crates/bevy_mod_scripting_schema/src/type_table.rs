@@ -28,6 +28,8 @@ pub enum MemberKey {
     Name(Symbol),
     /// Fields of tuples and tuple structs, which are reachable by index only, 0-based (`t[1]` in Lua is index 0)
     Index(u32),
+    /// Every element of a list, array or map, whose key is only known at access time (`v[i]`, `m[k]`)
+    Element,
 }
 
 /// What a key on a type is.
@@ -40,6 +42,26 @@ pub enum Member {
     VariantFields(Box<[VariantFieldAccess]>),
     /// A script function, called as a method or a static function
     Method(FunctionId),
+    /// The elements of a list, array, map or set, under [`MemberKey::Element`]
+    Element(ElementAccess),
+}
+
+/// How elements of a container are reached, see [`Member::Element`]. Knowing the element type at index time lets the
+/// steps after an element use the element type's members (and offsets) again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ElementAccess {
+    /// The type of a map's or set's keys (a set's key is its element), `None` for lists and arrays, whose keys are
+    /// positions
+    pub key_type: Option<TypeIndex>,
+    /// The type of the elements (a map's values)
+    pub element_type: TypeIndex,
+    /// The length of an array, `None` for lists, maps and sets. An array's elements sit at `position * size` of the
+    /// element type, so they can be reached by offset
+    pub array_length: Option<u32>,
+    /// Scripts may read the elements
+    pub readable: bool,
+    /// Scripts may write the elements. Not for sets: changing an element in place would break its hash or order
+    pub writable: bool,
 }
 
 /// How to reach a field: always by index through reflection, by offset as well when the type's layout is known.
@@ -53,6 +75,11 @@ pub struct FieldAccess {
     /// Bytes from the start of the type to the field. Only valid on a pointer to the concrete type, not on a reflected
     /// stand-in such as a `DynamicStruct`, so using it is optional.
     pub offset_in_type: Option<u32>,
+    /// Scripts may read the field
+    pub readable: bool,
+    /// Scripts may write the field. Not for fields guarding an invariant, such as the `const` fields of the type's
+    /// `bevy_mod_scripting_ffi` overlay (`Dir3`'s vector)
+    pub writable: bool,
 }
 
 /// How to reach a field of one enum variant. The active variant can change, so it is checked on every access: through
@@ -68,6 +95,10 @@ pub struct VariantFieldAccess {
     /// Bytes from the start of the enum to the field when the variant is active, as for
     /// [`FieldAccess::offset_in_type`]. Only enums with an `bevy_mod_scripting_ffi` overlay have one.
     pub offset_in_type: Option<u32>,
+    /// As [`FieldAccess::readable`]
+    pub readable: bool,
+    /// As [`FieldAccess::writable`]
+    pub writable: bool,
 }
 
 impl TypeTable {
