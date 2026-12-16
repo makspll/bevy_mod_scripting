@@ -15,6 +15,7 @@ readme.workspace = true
 bevy_mod_scripting_schema = { workspace = true }
 bevy_mod_scripting_world = { workspace = true }
 bevy_platform = { workspace = true }
+bevy_reflect = { workspace = true }
 variadics_please = { workspace = true }
 
 [lints]

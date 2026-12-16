@@ -15,17 +15,21 @@ pub mod arg;
 pub mod callable;
 pub mod convert;
 pub mod error;
+pub mod function;
+pub mod params;
 pub mod registry;
+pub mod script_type_descriptor;
 pub mod sink;
-pub mod typed;
 
 pub use arg::{Arg, ArgFunction, ArgKind, ArgTable, ArgVisitor, Args, RootRef};
 pub use callable::{Callable, Frame};
 pub use convert::{FromArg, IntoSink};
 pub use error::CallError;
-pub use registry::{FunctionRegistry, Functions, Namespace, RegisteredFunction, RegistryError};
+pub use function::IntoCallable;
+pub use params::{CallParam, Rest};
+pub use registry::{FunctionRegistry, FunctionScope, Functions, RegisteredFunction, RegistryError};
+pub use script_type_descriptor::{Param, ScriptTypeDescriptor, Signature};
 pub use sink::{ListSink, MapSink, Sink, SinkFill};
-pub use typed::IntoCallable;
 
 #[cfg(test)]
 mod test {
@@ -173,6 +177,21 @@ mod test {
         let or_seven = (|a: Option<i64>| a.unwrap_or(7)).into_callable();
         assert_eq!(call(&or_seven, &[]).unwrap(), Recorded::Integer(7));
 
+        // the rest of the arguments, and the frame
+        let sum = (|base: f64, rest: Rest<f64>| base + rest.0.iter().sum::<f64>()).into_callable();
+        let three = [Arg::Integer(1), Arg::Float(2.0), Arg::Integer(3)];
+        assert_eq!(call(&sum, &three).unwrap(), Recorded::Float(6.0));
+        assert_eq!(call(&sum, &three[..1]).unwrap(), Recorded::Float(1.0));
+        assert!(matches!(
+            call(&sum, &[Arg::Integer(1), Arg::Bool(true)]),
+            Err(CallError::Argument { position: 1, .. })
+        ));
+        let needs_world = (|frame: &Frame, _: Rest<i64>| frame.world().map(|_| ())).into_callable();
+        assert!(matches!(
+            call(&needs_world, &three),
+            Err(CallError::NoWorld)
+        ));
+
         // tables in, lists and maps out, with non-string keys
         let doubled = (|values: Vec<f64>| {
             values
@@ -208,39 +227,59 @@ mod test {
     #[test]
     fn registry_freezes_into_sorted_ids() {
         let mut registry = FunctionRegistry::default();
-        let on_type = Namespace::OnType(TypeId::of::<f32>());
+        let on_type = FunctionScope::OnType(TypeId::of::<f32>());
+        let bms = FunctionScope::Namespace("bms".into());
         registry
-            .register(on_type, "len", || 1i64)
-            .register(Namespace::Global, "b", || 2i64)
-            .register(Namespace::Global, "a", || 3i64)
-            .register(Namespace::Global, "a", || 4i64)
-            .register(Namespace::Global, "removed", || ());
-        assert!(registry.remove(Namespace::Global, "removed").is_some());
-        assert!(!registry.contains(Namespace::Global, "removed"));
+            .insert(
+                RegisteredFunction::new(on_type.clone(), "len", |values: Vec<f32>| values.len())
+                    .with_docs("The number of values")
+                    .with_arg_names(&["values"]),
+            )
+            .register(bms.clone(), "b", || 2i64)
+            .register(bms.clone(), "a", || 3i64)
+            .register(bms.clone(), "a", || 4i64)
+            .register(bms.clone(), "removed", || ());
+        assert!(registry.remove(&bms, "removed").is_some());
+        assert!(!registry.contains(&bms, "removed"));
 
         let mut functions = registry.freeze().unwrap();
         let names: Vec<_> = functions
             .iter()
             .map(|(id, function)| (id.0, function.name.clone()))
             .collect();
-        assert_eq!(names, [(0, "a".into()), (1, "b".into()), (2, "len".into())]);
+        assert_eq!(names, [(0, "len".into()), (1, "a".into()), (2, "b".into())]);
         let replaced = functions
-            .get(bevy_mod_scripting_schema::FunctionId(0))
+            .get(bevy_mod_scripting_schema::FunctionId(1))
             .unwrap();
         assert_eq!(call(&replaced.callable, &[]).unwrap(), Recorded::Integer(4));
 
+        // the signature comes from the conversions, docs and names from the registration
+        let len = functions
+            .get(bevy_mod_scripting_schema::FunctionId(0))
+            .unwrap();
+        assert!(matches!(
+            &len.signature.params[..],
+            [Param { script_type: ScriptTypeDescriptor::List(element), .. }] if matches!(**element, ScriptTypeDescriptor::Primitive(info) if info.type_id() == TypeId::of::<f32>())
+        ));
+        assert!(matches!(
+            len.signature.returns,
+            ScriptTypeDescriptor::Primitive(info) if info.type_id() == TypeId::of::<usize>()
+        ));
+        assert_eq!(len.docs.as_deref(), Some("The number of values"));
+        assert_eq!(len.signature.params[0].name.as_deref(), Some("values"));
+
         assert_eq!(
-            functions.append(Namespace::Global, "a", || ()),
+            functions.append(RegisteredFunction::new(bms, "a", || ())),
             Err(RegistryError::AlreadyRegistered(
-                bevy_mod_scripting_schema::FunctionId(0)
+                bevy_mod_scripting_schema::FunctionId(1)
             ))
         );
         assert_eq!(
-            functions.append(on_type, "a", || ()),
+            functions.append(RegisteredFunction::new(on_type.clone(), "a", || ())),
             Ok(bevy_mod_scripting_schema::FunctionId(3))
         );
         assert_eq!(
-            functions.id_of(on_type, "a"),
+            functions.id_of(&on_type, "a"),
             Some(bevy_mod_scripting_schema::FunctionId(3))
         );
     }

@@ -3,7 +3,7 @@
 use crate::{Args, CallError, Sink};
 use bevy_mod_scripting_world::WorldGuard;
 
-/// What a call is given besides its arguments, passed explicitly (no thread local). Only functions asking for it
+/// What a call is given besides its arguments. Only functions asking for it
 /// touch it.
 #[derive(Clone, Default)]
 pub struct Frame<'w> {

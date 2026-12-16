@@ -2,83 +2,122 @@
 //!
 //! ```text
 //! open:    register / replace / remove by name     FunctionRegistry
-//! freeze:  ids assigned, sorted by namespace, name  Functions (tables refer to them as Member::Method(id))
+//! freeze:  ids assigned, sorted by scope, name      Functions (tables refer to them as Member::Method(id))
 //! after:   append only                              Functions::append
 //! ```
 
-use crate::{Callable, IntoCallable};
+use crate::{Callable, IntoCallable, Signature};
 use bevy_mod_scripting_schema::FunctionId;
 use bevy_platform::collections::HashMap;
 use std::{any::TypeId, borrow::Cow, collections::BTreeMap, fmt, sync::Arc};
 
-/// The functions a name is looked up among.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Namespace {
-    /// Free functions
-    Global,
-    /// The functions of one type, called as methods or static functions
+/// Where a function lives, the functions its name is looked up among.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FunctionScope {
+    /// On a type, called as a method or static function (`v:length()`, `Vec3.new()`)
     OnType(TypeId),
+    /// A member of a script namespace (`import_namespace("bms").log_info(..)`)
+    Namespace(Cow<'static, str>),
+    /// One of the few functions every script has as a global (`import_namespace`)
+    Builtin,
 }
 
-/// A function and where it's registered.
+/// A function, where it's registered and how it's documented.
 #[derive(Clone)]
 pub struct RegisteredFunction {
     /// Where it's looked up
-    pub namespace: Namespace,
+    pub scope: FunctionScope,
     /// Its name
     pub name: Cow<'static, str>,
     /// The function
     pub callable: Arc<dyn Callable>,
+    /// Its signature, as scripts see it
+    pub signature: Signature,
+    /// Its documentation
+    pub docs: Option<Cow<'static, str>>,
+}
+
+impl RegisteredFunction {
+    /// `function` under `name`, undocumented.
+    pub fn new<Marker, F: IntoCallable<Marker>>(
+        scope: FunctionScope,
+        name: impl Into<Cow<'static, str>>,
+        function: F,
+    ) -> Self {
+        Self {
+            scope,
+            name: name.into(),
+            signature: F::signature(),
+            callable: function.into_callable(),
+            docs: None,
+        }
+    }
+
+    /// Sets the documentation.
+    pub fn with_docs(mut self, docs: impl Into<Cow<'static, str>>) -> Self {
+        self.docs = Some(docs.into());
+        self
+    }
+
+    /// Names the parameters, in order. Names past the last parameter are dropped, parameters past the last name stay
+    /// unnamed.
+    pub fn with_arg_names(mut self, arg_names: &[&'static str]) -> Self {
+        for (param, name) in self.signature.params.iter_mut().zip(arg_names) {
+            param.name = Some(Cow::Borrowed(*name));
+        }
+        self
+    }
 }
 
 impl fmt::Debug for RegisteredFunction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}::{}", self.namespace, self.name)
+        write!(f, "{:?}::{}", self.scope, self.name)
     }
 }
 
 /// Functions while they're registered: names can be replaced and removed.
 #[derive(Default)]
 pub struct FunctionRegistry {
-    functions: BTreeMap<Namespace, BTreeMap<Cow<'static, str>, Arc<dyn Callable>>>,
+    functions: BTreeMap<FunctionScope, BTreeMap<Cow<'static, str>, RegisteredFunction>>,
 }
 
 impl FunctionRegistry {
-    /// Registers `function` under `name`, replacing a function registered there before.
+    /// Registers `function` under `name`, undocumented, replacing a function registered there before.
     pub fn register<Marker>(
         &mut self,
-        namespace: Namespace,
+        scope: FunctionScope,
         name: impl Into<Cow<'static, str>>,
         function: impl IntoCallable<Marker>,
     ) -> &mut Self {
+        self.insert(RegisteredFunction::new(scope, name, function))
+    }
+
+    /// Registers `function`, replacing a function registered under its name before.
+    pub fn insert(&mut self, function: RegisteredFunction) -> &mut Self {
         self.functions
-            .entry(namespace)
+            .entry(function.scope.clone())
             .or_default()
-            .insert(name.into(), function.into_callable());
+            .insert(function.name.clone(), function);
         self
     }
 
     /// Removes the function under `name`.
-    pub fn remove(&mut self, namespace: Namespace, name: &str) -> Option<Arc<dyn Callable>> {
-        self.functions.get_mut(&namespace)?.remove(name)
+    pub fn remove(&mut self, scope: &FunctionScope, name: &str) -> Option<RegisteredFunction> {
+        self.functions.get_mut(scope)?.remove(name)
     }
 
     /// Whether a function is registered under `name`.
-    pub fn contains(&self, namespace: Namespace, name: &str) -> bool {
+    pub fn contains(&self, scope: &FunctionScope, name: &str) -> bool {
         self.functions
-            .get(&namespace)
+            .get(scope)
             .is_some_and(|names| names.contains_key(name))
     }
 
-    /// Ends registration: every function gets its [`FunctionId`], in namespace then name order.
+    /// Ends registration: every function gets its [`FunctionId`], in scope then name order.
     pub fn freeze(self) -> Result<Functions, RegistryError> {
         let mut frozen = Functions::default();
-        for (namespace, names) in self.functions {
-            for (name, callable) in names {
-                frozen
-                    .push(namespace, name, callable)
-                    .ok_or(RegistryError::TooManyFunctions)?;
-            }
+        for function in self.functions.into_values().flat_map(BTreeMap::into_values) {
+            frozen.push(function)?;
         }
         Ok(frozen)
     }
@@ -113,42 +152,28 @@ impl std::error::Error for RegistryError {}
 #[derive(Default)]
 pub struct Functions {
     functions: Vec<RegisteredFunction>,
-    ids: HashMap<Namespace, HashMap<Cow<'static, str>, FunctionId>>,
+    ids: HashMap<FunctionScope, HashMap<Cow<'static, str>, FunctionId>>,
 }
 
 impl Functions {
-    fn push(
-        &mut self,
-        namespace: Namespace,
-        name: Cow<'static, str>,
-        callable: Arc<dyn Callable>,
-    ) -> Option<FunctionId> {
-        let id = FunctionId(u32::try_from(self.functions.len()).ok()?);
+    fn push(&mut self, function: RegisteredFunction) -> Result<FunctionId, RegistryError> {
+        let id = FunctionId(
+            u32::try_from(self.functions.len()).map_err(|_| RegistryError::TooManyFunctions)?,
+        );
         self.ids
-            .entry(namespace)
+            .entry(function.scope.clone())
             .or_default()
-            .insert(name.clone(), id);
-        self.functions.push(RegisteredFunction {
-            namespace,
-            name,
-            callable,
-        });
-        Some(id)
+            .insert(function.name.clone(), id);
+        self.functions.push(function);
+        Ok(id)
     }
 
     /// Adds a function after the freeze, under a name not taken yet.
-    pub fn append<Marker>(
-        &mut self,
-        namespace: Namespace,
-        name: impl Into<Cow<'static, str>>,
-        function: impl IntoCallable<Marker>,
-    ) -> Result<FunctionId, RegistryError> {
-        let name = name.into();
-        if let Some(id) = self.id_of(namespace, &name) {
+    pub fn append(&mut self, function: RegisteredFunction) -> Result<FunctionId, RegistryError> {
+        if let Some(id) = self.id_of(&function.scope, &function.name) {
             return Err(RegistryError::AlreadyRegistered(id));
         }
-        self.push(namespace, name, function.into_callable())
-            .ok_or(RegistryError::TooManyFunctions)
+        self.push(function)
     }
 
     /// The function with `id`.
@@ -157,8 +182,8 @@ impl Functions {
     }
 
     /// The id of the function under `name`.
-    pub fn id_of(&self, namespace: Namespace, name: &str) -> Option<FunctionId> {
-        self.ids.get(&namespace)?.get(name).copied()
+    pub fn id_of(&self, scope: &FunctionScope, name: &str) -> Option<FunctionId> {
+        self.ids.get(scope)?.get(name).copied()
     }
 
     /// Every function, by id.

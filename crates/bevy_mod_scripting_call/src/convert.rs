@@ -1,6 +1,8 @@
-//! Conversions between Rust types and the protocol.
+//! Conversions between Rust types and the protocol. Each conversion also describes how scripts see the type
+//! ([`ScriptTypeDescriptor`]), so documentation can't drift from what the conversion does.
 
-use crate::{Arg, CallError, Callable, Frame, Sink};
+use crate::{Arg, CallError, Callable, Frame, ScriptTypeDescriptor, Sink};
+use bevy_reflect::Typed;
 use std::{collections::HashMap as StdHashMap, hash::BuildHasher, sync::Arc};
 
 /// A type read from an [`Arg`].
@@ -12,12 +14,18 @@ pub trait FromArg: Sized {
     fn missing() -> Option<Self> {
         None
     }
+
+    /// How scripts pass this type.
+    fn script_type() -> ScriptTypeDescriptor;
 }
 
 /// A type written into a [`Sink`].
 pub trait IntoSink {
     /// Writes `self` into `sink`.
     fn into_sink(self, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError>;
+
+    /// How scripts receive this type.
+    fn script_type() -> ScriptTypeDescriptor;
 }
 
 /// Writes `value` into `sink` the first time it's called, for the `FnMut` fills of lists and maps.
@@ -39,12 +47,20 @@ impl FromArg for () {
             other => Err(CallError::mismatch::<Self>(other.kind())),
         }
     }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Unit
+    }
 }
 
 impl IntoSink for () {
     fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
         sink.unit();
         Ok(())
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Unit
     }
 }
 
@@ -55,12 +71,20 @@ impl FromArg for bool {
             other => Err(CallError::mismatch::<Self>(other.kind())),
         }
     }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Primitive(bool::type_info())
+    }
 }
 
 impl IntoSink for bool {
     fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
         sink.bool(self);
         Ok(())
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Primitive(bool::type_info())
     }
 }
 
@@ -75,12 +99,20 @@ macro_rules! impl_number {
                     other => Err(CallError::mismatch::<Self>(other.kind())),
                 }
             }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                ScriptTypeDescriptor::Primitive(<$number>::type_info())
+            }
         }
 
         impl IntoSink for $number {
             fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
                 sink.$write(self as _);
                 Ok(())
+            }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                ScriptTypeDescriptor::Primitive(<$number>::type_info())
             }
         }
     )*};
@@ -96,6 +128,10 @@ impl FromArg for String {
             other => Err(CallError::mismatch::<Self>(other.kind())),
         }
     }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Primitive(String::type_info())
+    }
 }
 
 impl IntoSink for String {
@@ -103,12 +139,20 @@ impl IntoSink for String {
         sink.str(&self);
         Ok(())
     }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Primitive(String::type_info())
+    }
 }
 
 impl IntoSink for &str {
     fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
         sink.str(self);
         Ok(())
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Primitive(<&'static str>::type_info())
     }
 }
 
@@ -124,6 +168,10 @@ impl<T: FromArg> FromArg for Option<T> {
     fn missing() -> Option<Self> {
         Some(None)
     }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Option(Box::new(T::script_type()))
+    }
 }
 
 impl<T: IntoSink> IntoSink for Option<T> {
@@ -136,12 +184,20 @@ impl<T: IntoSink> IntoSink for Option<T> {
             }
         }
     }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Option(Box::new(T::script_type()))
+    }
 }
 
 /// A function that fails returns its error from the call.
 impl<T: IntoSink, E: Into<CallError>> IntoSink for Result<T, E> {
     fn into_sink(self, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError> {
         self.map_err(Into::into)?.into_sink(sink, frame)
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Fallible(Box::new(T::script_type()))
     }
 }
 
@@ -167,6 +223,10 @@ impl<T: FromArg> FromArg for Vec<T> {
         }
         Ok(elements)
     }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::List(Box::new(T::script_type()))
+    }
 }
 
 impl<T: IntoSink> IntoSink for Vec<T> {
@@ -180,6 +240,10 @@ impl<T: IntoSink> IntoSink for Vec<T> {
             }
             Ok(())
         })
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::List(Box::new(T::script_type()))
     }
 }
 
@@ -203,6 +267,10 @@ macro_rules! impl_map {
                 })?;
                 Ok(map)
             }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                ScriptTypeDescriptor::Map(Box::new(K::script_type()), Box::new(V::script_type()))
+            }
         }
 
         impl<K: IntoSink, V: IntoSink, S> IntoSink for $($map)::+<K, V, S> {
@@ -220,6 +288,10 @@ macro_rules! impl_map {
                     Ok(())
                 })
             }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                ScriptTypeDescriptor::Map(Box::new(K::script_type()), Box::new(V::script_type()))
+            }
         }
     };
 }
@@ -235,11 +307,19 @@ impl FromArg for Arc<dyn Callable> {
             other => Err(CallError::mismatch::<Self>(other.kind())),
         }
     }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Function
+    }
 }
 
 impl IntoSink for Arc<dyn Callable> {
     fn into_sink(self, sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
         sink.function(self);
         Ok(())
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Function
     }
 }
