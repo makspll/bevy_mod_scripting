@@ -34,6 +34,7 @@ pub use sink::{ListSink, MapSink, Sink, SinkFill};
 #[cfg(test)]
 mod test {
     use super::*;
+    use bevy_mod_scripting_schema::Schema;
     use std::{any::TypeId, collections::HashMap, sync::Arc};
 
     /// A value written into a sink, for assertions.
@@ -151,6 +152,7 @@ mod test {
 
     fn call(function: &Arc<dyn Callable>, args: &[Arg<'_>]) -> Result<Recorded, CallError> {
         let mut recorded = Recorded::Unit;
+        function.resolve(&Schema::default())?;
         function.call(&Frame::default(), &args, &mut recorded)?;
         Ok(recorded)
     }
@@ -158,6 +160,10 @@ mod test {
     #[test]
     fn typed_functions_convert_through_the_protocol() {
         let add = (|a: i64, b: f32| a as f32 + b).into_callable();
+        assert!(matches!(
+            add.call(&Frame::default(), &&[][..], &mut Recorded::Unit),
+            Err(CallError::Unresolved)
+        ));
         assert_eq!(
             call(&add, &[Arg::Integer(1), Arg::Float(0.5)]).unwrap(),
             Recorded::Float(1.5)
@@ -242,7 +248,8 @@ mod test {
         assert!(registry.remove(&bms, "removed").is_some());
         assert!(!registry.contains(&bms, "removed"));
 
-        let mut functions = registry.freeze().unwrap();
+        let schema = Schema::default();
+        let mut functions = registry.freeze(&schema).unwrap();
         let names: Vec<_> = functions
             .iter()
             .map(|(id, function)| (id.0, function.name.clone()))
@@ -268,16 +275,19 @@ mod test {
         assert_eq!(len.docs.as_deref(), Some("The number of values"));
         assert_eq!(len.signature.params[0].name.as_deref(), Some("values"));
 
-        assert_eq!(
-            functions.append(RegisteredFunction::new(bms, "a", || ())),
+        assert!(matches!(
+            functions.append(RegisteredFunction::new(bms, "a", || ()), &schema),
             Err(RegistryError::AlreadyRegistered(
                 bevy_mod_scripting_schema::FunctionId(1)
             ))
-        );
-        assert_eq!(
-            functions.append(RegisteredFunction::new(on_type.clone(), "a", || ())),
+        ));
+        assert!(matches!(
+            functions.append(
+                RegisteredFunction::new(on_type.clone(), "a", || ()),
+                &schema
+            ),
             Ok(bevy_mod_scripting_schema::FunctionId(3))
-        );
+        ));
         assert_eq!(
             functions.id_of(&on_type, "a"),
             Some(bevy_mod_scripting_schema::FunctionId(3))

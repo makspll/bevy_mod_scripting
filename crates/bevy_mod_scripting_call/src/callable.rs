@@ -1,6 +1,7 @@
 //! Functions callable by scripts.
 
 use crate::{Args, CallError, Sink};
+use bevy_mod_scripting_schema::Schema;
 use bevy_mod_scripting_world::WorldGuard;
 
 /// What a call is given besides its arguments. Only functions asking for it
@@ -28,4 +29,11 @@ pub trait Callable: Send + Sync + 'static {
         args: &dyn Args,
         sink: &mut dyn Sink,
     ) -> Result<(), CallError>;
+
+    /// Resolves what the function needs from the schema (the types of its references), once, when the registry is
+    /// frozen. Calls before it fail with [`CallError::Unresolved`], if the function needs anything.
+    fn resolve(&self, schema: &Schema) -> Result<(), CallError> {
+        let _ = schema;
+        Ok(())
+    }
 }

@@ -13,6 +13,7 @@
 //! is reached under its variant, `result.Ok[0]`: the variant is checked at walk, its field's type is fixed.
 
 use core::{any::Any, ptr::NonNull};
+use std::sync::Arc;
 
 use bevy_ptr::{Ptr, PtrMut};
 use bevy_reflect::{PartialReflect, ReflectMut, ReflectRef, TypeInfo};
@@ -21,7 +22,7 @@ use smallvec::SmallVec;
 use crate::{Backing, Member, MemberKey, Schema, TypeIndex, TypeLayout, TypeTable};
 
 /// A path from a value of a root type to a value inside it. See the [module docs](self).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Place {
     root_type: TypeIndex,
     end_type: TypeIndex,
@@ -31,7 +32,7 @@ pub struct Place {
 }
 
 /// One step of a [`Place`], and the type it leads to.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Segment {
     /// How to take the step
     pub step: Step,
@@ -40,7 +41,7 @@ pub struct Segment {
 }
 
 /// See [`Segment`].
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Step {
     /// Bytes to add to a pointer to a concrete value: consecutive field steps with offsets fold into one
     Offset(u32),
@@ -62,12 +63,12 @@ pub enum Step {
 }
 
 /// Which element of a container a [`Step::Element`] reaches.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum ElementKey {
     /// For lists and arrays, 0-based
     Position(usize),
-    /// For maps and sets, a value of the key type
-    Key(Box<dyn PartialReflect>),
+    /// For maps and sets, a value of the key type. Shared, so places clone cheaply: keys are never changed
+    Key(Arc<dyn PartialReflect>),
 }
 
 /// Why a [`Place`] can't be built or walked.
@@ -614,30 +615,6 @@ impl Place {
         self.writable &= writable;
     }
 
-    /// A copy of the place, `None` if it has an element step (map keys can't be cloned).
-    pub fn try_clone(&self) -> Option<Self> {
-        let mut segments = SmallVec::new();
-        for segment in &self.segments {
-            let step = match &segment.step {
-                Step::Offset(offset) => Step::Offset(*offset),
-                Step::Field(field_index) => Step::Field(*field_index),
-                Step::VariantField {
-                    member_position,
-                    by_tag,
-                } => Step::VariantField {
-                    member_position: *member_position,
-                    by_tag: *by_tag,
-                },
-                Step::Element(_) => return None,
-            };
-            segments.push(Segment {
-                step,
-                type_after: segment.type_after,
-            });
-        }
-        Some(Self { segments, ..*self })
-    }
-
     #[inline]
     fn push_offset(&mut self, offset: u32, type_after: TypeIndex) -> Result<(), PlaceError> {
         if let Some(Segment {
@@ -1077,7 +1054,7 @@ mod test {
         let map_y = |key: u32| {
             place(vec![
                 Path::Name("map"),
-                Path::Element(ElementKey::Key(Box::new(key))),
+                Path::Element(ElementKey::Key(Arc::new(key))),
                 Path::Name("y"),
             ])
             .unwrap()
@@ -1091,14 +1068,14 @@ mod test {
         assert!(matches!(
             place(vec![
                 Path::Name("map"),
-                Path::Element(ElementKey::Key(Box::new(7u64)))
+                Path::Element(ElementKey::Key(Arc::new(7u64)))
             ]),
             Err(PlaceError::KeyTypeDiffers(_))
         ));
         assert!(matches!(
             place(vec![
                 Path::Name("list"),
-                Path::Element(ElementKey::Key(Box::new(7u32)))
+                Path::Element(ElementKey::Key(Arc::new(7u32)))
             ]),
             Err(PlaceError::ElementKeyKind(_))
         ));

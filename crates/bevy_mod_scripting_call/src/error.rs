@@ -34,6 +34,10 @@ pub enum CallError {
     },
     /// The function needs the world, the call wasn't given one
     NoWorld,
+    /// The function was called before being resolved against the schema (see [`crate::Callable::resolve`])
+    Unresolved,
+    /// A type in the function's signature has no table in the schema
+    NoTypeTable(&'static str),
     /// Any other error, from the function or the crates above this one
     Custom(Box<dyn Error + Send + Sync>),
 }
@@ -60,6 +64,8 @@ impl fmt::Display for CallError {
             }
             CallError::MissingElement { index } => write!(f, "no element at index {index}"),
             CallError::NoWorld => f.write_str("the function needs the world, none was given"),
+            CallError::Unresolved => f.write_str("the function wasn't resolved against the schema"),
+            CallError::NoTypeTable(type_name) => write!(f, "{type_name} has no type table"),
             CallError::Custom(error) => error.fmt(f),
         }
     }

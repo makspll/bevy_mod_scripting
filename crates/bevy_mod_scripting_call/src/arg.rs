@@ -106,11 +106,16 @@ pub trait Args {
 }
 
 impl dyn Args + '_ {
-    /// The argument at `index`, converted to `T`.
-    pub fn get<T: crate::FromArg>(&self, index: usize, frame: &Frame<'_>) -> Result<T, CallError> {
+    /// The argument at `index`, converted to `T` with what it resolved from the schema.
+    pub fn get<T: crate::FromArg>(
+        &self,
+        index: usize,
+        resolved: T::Resolved,
+        frame: &Frame<'_>,
+    ) -> Result<T, CallError> {
         let mut converted = None;
         self.with_arg(index, &mut |arg| {
-            converted = Some(T::from_arg(arg, frame)?);
+            converted = Some(T::from_arg(arg, resolved, frame)?);
             Ok(())
         })?;
         converted.ok_or(CallError::ArgumentCount {

@@ -6,8 +6,8 @@
 //! after:   append only                              Functions::append
 //! ```
 
-use crate::{Callable, IntoCallable, Signature};
-use bevy_mod_scripting_schema::FunctionId;
+use crate::{CallError, Callable, IntoCallable, Signature};
+use bevy_mod_scripting_schema::{FunctionId, Schema};
 use bevy_platform::collections::HashMap;
 use std::{any::TypeId, borrow::Cow, collections::BTreeMap, fmt, sync::Arc};
 
@@ -113,23 +113,31 @@ impl FunctionRegistry {
             .is_some_and(|names| names.contains_key(name))
     }
 
-    /// Ends registration: every function gets its [`FunctionId`], in scope then name order.
-    pub fn freeze(self) -> Result<Functions, RegistryError> {
+    /// Ends registration: every function is resolved against `schema` and gets its [`FunctionId`], in scope then name
+    /// order.
+    pub fn freeze(self, schema: &Schema) -> Result<Functions, RegistryError> {
         let mut frozen = Functions::default();
         for function in self.functions.into_values().flat_map(BTreeMap::into_values) {
-            frozen.push(function)?;
+            frozen.push(function, schema)?;
         }
         Ok(frozen)
     }
 }
 
 /// An error changing [`Functions`].
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum RegistryError {
     /// The name is taken: frozen functions are never replaced
     AlreadyRegistered(FunctionId),
     /// More functions than a [`FunctionId`] can number
     TooManyFunctions,
+    /// A function's signature couldn't be resolved against the schema
+    Unresolved {
+        /// The function
+        name: Cow<'static, str>,
+        /// Why
+        error: CallError,
+    },
 }
 
 impl fmt::Display for RegistryError {
@@ -142,6 +150,7 @@ impl fmt::Display for RegistryError {
                 )
             }
             RegistryError::TooManyFunctions => f.write_str("too many functions"),
+            RegistryError::Unresolved { name, error } => write!(f, "{name}: {error}"),
         }
     }
 }
@@ -156,7 +165,18 @@ pub struct Functions {
 }
 
 impl Functions {
-    fn push(&mut self, function: RegisteredFunction) -> Result<FunctionId, RegistryError> {
+    fn push(
+        &mut self,
+        function: RegisteredFunction,
+        schema: &Schema,
+    ) -> Result<FunctionId, RegistryError> {
+        function
+            .callable
+            .resolve(schema)
+            .map_err(|error| RegistryError::Unresolved {
+                name: function.name.clone(),
+                error,
+            })?;
         let id = FunctionId(
             u32::try_from(self.functions.len()).map_err(|_| RegistryError::TooManyFunctions)?,
         );
@@ -168,12 +188,16 @@ impl Functions {
         Ok(id)
     }
 
-    /// Adds a function after the freeze, under a name not taken yet.
-    pub fn append(&mut self, function: RegisteredFunction) -> Result<FunctionId, RegistryError> {
+    /// Adds a function after the freeze, under a name not taken yet, resolved against `schema`.
+    pub fn append(
+        &mut self,
+        function: RegisteredFunction,
+        schema: &Schema,
+    ) -> Result<FunctionId, RegistryError> {
         if let Some(id) = self.id_of(&function.scope, &function.name) {
             return Err(RegistryError::AlreadyRegistered(id));
         }
-        self.push(function)
+        self.push(function, schema)
     }
 
     /// The function with `id`.

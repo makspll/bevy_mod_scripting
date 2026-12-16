@@ -105,7 +105,7 @@ fn place(
         match key {
             GlueKey::Member(member_key) => place.field(schema, *member_key),
             GlueKey::Position(position) => place.element(schema, ElementKey::Position(*position)),
-            GlueKey::Key(key) => place.element(schema, ElementKey::Key(Box::new(*key))),
+            GlueKey::Key(key) => place.element(schema, ElementKey::Key(std::sync::Arc::new(*key))),
         }
         .unwrap();
     }
