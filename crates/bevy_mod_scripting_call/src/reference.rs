@@ -4,8 +4,8 @@
 //! Named this way not to clash with bevy's `Ref` and `Mut`.
 
 use crate::{
-    Arg, Args, CallError, CallParam, Frame, FromArg, IntoSink, ReferenceArg, ScriptTypeDescriptor,
-    Sink,
+    Arg, Args, CallAccess, CallError, CallParam, Frame, FromArg, IntoSink, ReferenceArg,
+    ScriptTypeDescriptor, Sink,
 };
 use bevy_mod_scripting_reference::{Reference, ReferenceError, ReflectAllocationId, ReflectBase};
 use bevy_mod_scripting_schema::{Place, Schema, TypeIndex};
@@ -144,16 +144,17 @@ impl<T: Typed> CallParam for R<'_, T> {
     type Item<'s> = R<'s, T>;
     type Resolved = TypeIndex;
 
-    fn resolve(schema: &Schema) -> Result<TypeIndex, CallError> {
+    unsafe fn resolve(schema: &Schema, access: &mut CallAccess) -> Result<TypeIndex, CallError> {
+        access.scoped();
         type_index_of::<T>(schema)
     }
 
-    fn from_args<'s>(
+    unsafe fn from_args<'s>(
         args: &dyn Args,
         position: &mut usize,
         expected: usize,
         type_index: TypeIndex,
-        frame: &Frame<'_>,
+        frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
     ) -> Result<R<'s, T>, CallError> {
         let pointer = reach::<T>(args, position, expected, type_index, frame, scope, false)?;
@@ -161,8 +162,8 @@ impl<T: Typed> CallParam for R<'_, T> {
         Ok(R(unsafe { &*pointer }))
     }
 
-    fn script_type() -> ScriptTypeDescriptor {
-        ScriptTypeDescriptor::Ref(T::type_info())
+    fn script_type() -> Option<ScriptTypeDescriptor> {
+        Some(ScriptTypeDescriptor::Ref(T::type_info()))
     }
 }
 
@@ -170,16 +171,17 @@ impl<T: Typed> CallParam for M<'_, T> {
     type Item<'s> = M<'s, T>;
     type Resolved = TypeIndex;
 
-    fn resolve(schema: &Schema) -> Result<TypeIndex, CallError> {
+    unsafe fn resolve(schema: &Schema, access: &mut CallAccess) -> Result<TypeIndex, CallError> {
+        access.scoped();
         type_index_of::<T>(schema)
     }
 
-    fn from_args<'s>(
+    unsafe fn from_args<'s>(
         args: &dyn Args,
         position: &mut usize,
         expected: usize,
         type_index: TypeIndex,
-        frame: &Frame<'_>,
+        frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
     ) -> Result<M<'s, T>, CallError> {
         let pointer = reach::<T>(args, position, expected, type_index, frame, scope, true)?;
@@ -187,8 +189,8 @@ impl<T: Typed> CallParam for M<'_, T> {
         Ok(M(unsafe { &mut *pointer }))
     }
 
-    fn script_type() -> ScriptTypeDescriptor {
-        ScriptTypeDescriptor::Mut(T::type_info())
+    fn script_type() -> Option<ScriptTypeDescriptor> {
+        Some(ScriptTypeDescriptor::Mut(T::type_info()))
     }
 }
 
@@ -196,11 +198,15 @@ impl<T: Typed> CallParam for M<'_, T> {
 impl<T: FromReflect + Typed> FromArg for V<T> {
     type Resolved = TypeIndex;
 
-    fn resolve(schema: &Schema) -> Result<TypeIndex, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<TypeIndex, CallError> {
         type_index_of::<T>(schema)
     }
 
-    fn from_arg(arg: Arg<'_>, type_index: TypeIndex, frame: &Frame<'_>) -> Result<Self, CallError> {
+    unsafe fn from_arg(
+        arg: Arg<'_>,
+        type_index: TypeIndex,
+        frame: &Frame<'_>,
+    ) -> Result<Self, CallError> {
         let (base, place) = reference_arg::<T>(arg, type_index)?;
         let world = frame.world()?;
         let schema = frame.schema()?;
@@ -223,11 +229,11 @@ impl<T: FromReflect + Typed> FromArg for V<T> {
 impl<T: FromReflect + Typed> IntoSink for V<T> {
     type Resolved = TypeIndex;
 
-    fn resolve(schema: &Schema) -> Result<TypeIndex, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<TypeIndex, CallError> {
         type_index_of::<T>(schema)
     }
 
-    fn into_sink(
+    unsafe fn into_sink(
         self,
         type_index: TypeIndex,
         sink: &mut dyn Sink,
@@ -256,11 +262,11 @@ impl<'a> Arg<'a> {
 impl FromArg for Reference {
     type Resolved = ();
 
-    fn resolve(_: &Schema) -> Result<(), CallError> {
+    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
         Ok(())
     }
 
-    fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
+    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
         let Arg::Reference(reference) = arg else {
             return Err(CallError::mismatch::<Self>(arg.kind()));
         };
@@ -276,11 +282,11 @@ impl FromArg for Reference {
 impl IntoSink for Reference {
     type Resolved = ();
 
-    fn resolve(_: &Schema) -> Result<(), CallError> {
+    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
         Ok(())
     }
 
-    fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
         sink.reference(self);
         Ok(())
     }
@@ -293,7 +299,7 @@ impl IntoSink for Reference {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{Callable, IntoCallable, ListSink, MapSink};
+    use crate::{Callable, Injected, IntoCallable, ListSink, MapSink};
     use bevy_asset::{Asset, Assets, ReflectAsset};
     use bevy_ecs::{
         component::Component,
@@ -302,7 +308,7 @@ mod test {
         world::World,
     };
     use bevy_mod_scripting_schema::{MemberKey, sources::reflection::insert_registered_types};
-    use bevy_mod_scripting_world::WorldAccessGuard;
+    use bevy_mod_scripting_world::{WorldAccessGuard, WorldGuard};
     use bevy_reflect::Reflect;
     use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};
 
@@ -400,9 +406,36 @@ mod test {
         })
         .into_callable();
         let both = (|_: M<Health>, _: R<Health>| ()).into_callable();
-        for function in [&heal, &current, &doubled, &both] {
+        // injected anywhere, resources declared and claimed once per call
+        let scaled = (|amount: f32, difficulty: Injected<R<Difficulty>>| amount * difficulty.scale)
+            .into_callable();
+        let harden = (|mut difficulty: Injected<M<Difficulty>>,
+                       world: WorldGuard,
+                       by: f32,
+                       schema: &Schema| {
+            assert!(schema.type_index_of(TypeId::of::<Difficulty>()).is_some());
+            assert!(world.is_exclusive());
+            difficulty.scale += by;
+        })
+        .into_callable();
+        let write_twice = (|_: M<f32>, _: Injected<M<Difficulty>>| ()).into_callable();
+        for function in [
+            &heal,
+            &current,
+            &doubled,
+            &both,
+            &scaled,
+            &harden,
+            &write_twice,
+        ] {
             function.resolve(&schema).unwrap();
         }
+        let clashing =
+            (|_: Injected<R<Difficulty>>, _: Injected<M<Difficulty>>| ()).into_callable();
+        assert!(matches!(
+            clashing.resolve(&schema),
+            Err(CallError::CannotClaim { write: true, .. })
+        ));
 
         let current_symbol = schema.symbols().symbol_of("current").unwrap();
         let cache = std::array::from_fn(|_| Rc::new(RefCell::new(())) as Rc<RefCell<dyn Any>>);
@@ -419,10 +452,8 @@ mod test {
                 .unwrap();
             assert!(Reference::resource::<AppTypeRegistry>(&schema).is_err());
 
-            let frame = Frame {
-                world: Some(guard.clone()),
-                schema: Some(&schema),
-            };
+            // SAFETY: the schema was built from this world, the functions resolved against it
+            let frame = unsafe { Frame::new(Some(guard.clone()), Some(&schema)) };
             let call = |function: &Arc<dyn Callable>, frame: &Frame<'_>, args: &[Arg<'_>]| {
                 let mut returned = Returned::default();
                 function.call(frame, &args, &mut returned).map(|_| returned)
@@ -439,6 +470,32 @@ mod test {
             scale.field(&schema, MemberKey::Name(scale_symbol)).unwrap();
             let read = call(&current, &frame, &[Arg::reference(&scale)]).unwrap();
             assert_eq!(read.float, Some(2.0));
+            let read = call(&scaled, &frame, &[Arg::Float(3.0)]).unwrap();
+            assert_eq!(read.float, Some(6.0));
+            call(&harden, &frame, &[Arg::Float(1.0)]).unwrap();
+            let read = call(&scaled, &frame, &[Arg::Float(3.0)]).unwrap();
+            assert_eq!(read.float, Some(9.0));
+            // injected parameters aren't counted as arguments
+            assert!(matches!(
+                call(&harden, &frame, &[]),
+                Err(CallError::ArgumentCount {
+                    expected: 1,
+                    received: 0
+                })
+            ));
+            // the declared write is claimed first, so the reference into the same resource can't be
+            let conflict = call(&write_twice, &frame, &[Arg::reference(&scale)]);
+            assert!(matches!(
+                conflict,
+                Err(CallError::Argument { position: 0, error })
+                    if matches!(*error, CallError::Reference(ReferenceError::CannotClaim { write: true }))
+            ));
+            // SAFETY: as above
+            let no_world = unsafe { Frame::new(None, Some(&schema)) };
+            assert!(matches!(
+                call(&scaled, &no_world, &[Arg::Float(3.0)]),
+                Err(CallError::NoWorld)
+            ));
 
             // assets too, by the id of their `Assets<T>` kept on their table
             let mut gravity = Reference::asset(level.clone(), &schema).unwrap();
@@ -494,10 +551,8 @@ mod test {
                 mismatch,
                 Err(CallError::Argument { position: 0, .. })
             ));
-            let no_schema = Frame {
-                world: Some(guard.clone()),
-                schema: None,
-            };
+            // SAFETY: as above
+            let no_schema = unsafe { Frame::new(Some(guard.clone()), None) };
             assert!(matches!(
                 call(&current, &no_schema, &[Arg::reference(&current_field)]),
                 Err(CallError::NoSchema)

@@ -4,17 +4,24 @@ use crate::{Args, CallError, Sink};
 use bevy_mod_scripting_schema::Schema;
 use bevy_mod_scripting_world::WorldGuard;
 
-/// What a call is given besides its arguments. Only functions asking for it
-/// touch it.
+/// What a call is given besides its arguments. Only functions asking for it touch it. The default has neither world
+/// nor schema.
 #[derive(Clone, Default)]
 pub struct Frame<'w> {
-    /// The world, if the caller has access to it
-    pub world: Option<WorldGuard<'w>>,
-    /// The schema references are walked with, the one their places were built with
-    pub schema: Option<&'w Schema>,
+    world: Option<WorldGuard<'w>>,
+    schema: Option<&'w Schema>,
 }
 
 impl<'w> Frame<'w> {
+    /// A frame with the world, if the caller has access to it, and the schema.
+    ///
+    /// # Safety
+    /// One world and one schema: `schema` was built from `world`, the functions called with the frame were resolved
+    /// against `schema` ([`Callable::resolve`]), and the references passed to them were built with it.
+    pub unsafe fn new(world: Option<WorldGuard<'w>>, schema: Option<&'w Schema>) -> Self {
+        Self { world, schema }
+    }
+
     /// The world, or [`CallError::NoWorld`].
     pub fn world(&self) -> Result<&WorldGuard<'w>, CallError> {
         self.world.as_ref().ok_or(CallError::NoWorld)

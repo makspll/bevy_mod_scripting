@@ -11,6 +11,7 @@
 //! Values kept past a call (stored callbacks, event payloads) are one more implementation of the protocol, in the
 //! crates above this one.
 
+pub mod access;
 pub mod arg;
 pub mod callable;
 pub mod convert;
@@ -22,12 +23,13 @@ pub mod registry;
 pub mod script_type_descriptor;
 pub mod sink;
 
+pub use access::CallAccess;
 pub use arg::{Arg, ArgFunction, ArgKind, ArgTable, ArgVisitor, Args, ReferenceArg};
 pub use callable::{Callable, Frame};
 pub use convert::{FromArg, IntoSink};
 pub use error::CallError;
 pub use function::IntoCallable;
-pub use params::{CallParam, Rest};
+pub use params::{CallParam, Injected, Rest};
 pub use reference::{M, R, V};
 pub use registry::{FunctionRegistry, FunctionScope, Functions, RegisteredFunction, RegistryError};
 pub use script_type_descriptor::{Param, ScriptTypeDescriptor, Signature};
@@ -194,7 +196,8 @@ mod test {
             call(&sum, &[Arg::Integer(1), Arg::Bool(true)]),
             Err(CallError::Argument { position: 1, .. })
         ));
-        let needs_world = (|frame: &Frame, _: Rest<i64>| frame.world().map(|_| ())).into_callable();
+        let needs_world =
+            (|_: bevy_mod_scripting_world::WorldGuard, _: Rest<i64>| ()).into_callable();
         assert!(matches!(
             call(&needs_world, &three),
             Err(CallError::NoWorld)

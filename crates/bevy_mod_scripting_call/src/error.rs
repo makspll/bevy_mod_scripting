@@ -1,6 +1,7 @@
 //! Errors of a call.
 
 use crate::ArgKind;
+use bevy_ecs::component::ComponentId;
 use bevy_mod_scripting_reference::ReferenceError;
 use std::{error::Error, fmt};
 
@@ -43,6 +44,14 @@ pub enum CallError {
     NoTypeTable(&'static str),
     /// A reference couldn't be read
     Reference(ReferenceError),
+    /// A resource the function declares is accessed in a conflicting way: by another of its parameters (when
+    /// resolved), or by an outer call or the system (when called)
+    CannotClaim {
+        /// The resource
+        component_id: ComponentId,
+        /// Whether write access was claimed
+        write: bool,
+    },
     /// Any other error, from the function or the crates above this one
     Custom(Box<dyn Error + Send + Sync>),
 }
@@ -75,6 +84,13 @@ impl fmt::Display for CallError {
             CallError::Unresolved => f.write_str("the function wasn't resolved against the schema"),
             CallError::NoTypeTable(type_name) => write!(f, "{type_name} has no type table"),
             CallError::Reference(error) => error.fmt(f),
+            CallError::CannotClaim {
+                component_id,
+                write,
+            } => {
+                let access = if *write { "write" } else { "read" };
+                write!(f, "can't claim {access} access to {component_id:?}")
+            }
             CallError::Custom(error) => error.fmt(f),
         }
     }

@@ -127,7 +127,10 @@ pub trait Args {
 
 impl dyn Args + '_ {
     /// The argument at `index`, converted to `T` with what it resolved from the schema.
-    pub fn get<T: crate::FromArg>(
+    ///
+    /// # Safety
+    /// As for [`crate::FromArg::from_arg`]: `resolved` came from `T::resolve` against the frame's schema.
+    pub unsafe fn get<T: crate::FromArg>(
         &self,
         index: usize,
         resolved: T::Resolved,
@@ -135,7 +138,8 @@ impl dyn Args + '_ {
     ) -> Result<T, CallError> {
         let mut converted = None;
         self.with_arg(index, &mut |arg| {
-            converted = Some(T::from_arg(arg, resolved, frame)?);
+            // SAFETY: the caller's guarantee
+            converted = Some(unsafe { T::from_arg(arg, resolved, frame) }?);
             Ok(())
         })?;
         converted.ok_or(CallError::ArgumentCount {

@@ -1,10 +1,12 @@
 //! Rust functions as [`Callable`]s: parameters read through [`CallParam`], the result written through [`IntoSink`].
 //!
-//! A function may take the [`Frame`] first (`|frame: &Frame, entity: u64| ..`), and [`crate::Rest`] last for any
-//! number of trailing arguments. What its parameters and result need from the schema is resolved once, by
-//! [`Callable::resolve`] when the registry is frozen.
+//! Parameters may be injected by the call anywhere (`|world: WorldGuard, entity: u64, scale: Injected<R<Scale>>| ..`), and
+//! [`crate::Rest`] goes last for any number of trailing arguments. What its parameters and result need from the schema
+//! is resolved once, by [`Callable::resolve`] when the registry is frozen.
 
-use crate::{Args, CallError, CallParam, Callable, Frame, IntoSink, Param, Signature, Sink};
+use crate::{
+    Args, CallAccess, CallError, CallParam, Callable, Frame, IntoSink, Param, Signature, Sink,
+};
 use bevy_mod_scripting_schema::Schema;
 use bevy_mod_scripting_world::CallScope;
 use std::{
@@ -23,88 +25,104 @@ pub trait IntoCallable<Marker>: Send + Sync + 'static {
         Self: Sized;
 }
 
-/// A typed function, called through the protocol. `Resolved` holds what its parameters and result resolved from the
-/// schema, in order.
+/// What a typed function resolved from the schema.
+struct Resolution<Resolved> {
+    /// What its parameters and result resolved, in order
+    resolved: Resolved,
+    /// What it claims on every call
+    access: CallAccess,
+    /// How many arguments scripts pass, for errors
+    expected: usize,
+}
+
+/// A typed function, called through the protocol.
 struct TypedFunction<F, Marker, Resolved> {
     function: F,
-    resolved: OnceLock<Resolved>,
+    resolution: OnceLock<Resolution<Resolved>>,
     marker: PhantomData<fn() -> Marker>,
 }
 
-/// Extra arguments are ignored. Each arity has two impls: without and with a leading `&Frame`.
+/// Extra arguments are ignored.
 ///
-/// The call opens a [`CallScope`] when the frame has a world. The result is written while the scope is open, since it
-/// may come from a borrowed parameter.
+/// The call opens a [`CallScope`] when the frame has a world and a parameter borrows from it
+/// ([`CallAccess::needs_scope`]), and claims the declared access in it. The result is
+/// written while the scope is open, since it may come from a borrowed parameter.
 macro_rules! impl_typed_function {
     ($($param:ident),*) => {
-        impl_typed_function!(@impl [] [] $($param),*);
-        impl_typed_function!(@impl [frame] [&Frame<'_>,] $($param),*);
-    };
-
-    (@impl [$($frame:ident)?] [$($frame_type:ty,)?] $($param:ident),*) => {
         #[allow(non_snake_case, unused_variables, unused_mut, dead_code)]
         impl<F, R, $($param),*> Callable
             for TypedFunction<
                 F,
-                fn($($frame_type,)? $($param),*) -> R,
+                fn($($param),*) -> R,
                 ($(<$param as CallParam>::Resolved,)* <R as IntoSink>::Resolved,),
             >
         where
-            F: Fn($($frame_type,)? $($param),*) -> R + Send + Sync + 'static,
-            F: for<'s> Fn($($frame_type,)? $(<$param as CallParam>::Item<'s>),*) -> R,
+            F: Fn($($param),*) -> R + Send + Sync + 'static,
+            F: for<'s> Fn($(<$param as CallParam>::Item<'s>),*) -> R,
             R: IntoSink + 'static,
             $($param: CallParam + 'static,)*
         {
             fn call(&self, frame: &Frame<'_>, args: &dyn Args, sink: &mut dyn Sink) -> Result<(), CallError> {
-                const EXPECTED: usize = <[&str]>::len(&[$(stringify!($param)),*]);
-                let ($($param,)* returns,) = *self.resolved.get().ok_or(CallError::Unresolved)?;
+                let resolution = self.resolution.get().ok_or(CallError::Unresolved)?;
+                let ($($param,)* returns,) = resolution.resolved;
+                let expected = resolution.expected;
                 let mut run = |scope: Option<&CallScope<'_>>| -> Result<(), CallError> {
                     let mut position = 0usize;
-                    $(let $frame = frame;)?
-                    $(let $param = <$param as CallParam>::from_args(args, &mut position, EXPECTED, $param, frame, scope)?;)*
-                    (self.function)($($frame,)? $($param),*).into_sink(returns, sink, frame)
+                    // SAFETY: resolved against the frame's schema (`Frame::new`'s contract), the declared access is
+                    // claimed in `scope` before `run`
+                    $(let $param = unsafe { <$param as CallParam>::from_args(args, &mut position, expected, $param, frame, scope) }?;)*
+                    // SAFETY: as above
+                    unsafe { (self.function)($($param),*).into_sink(returns, sink, frame) }
                 };
-                match &frame.world {
-                    Some(world) => world.with_call_scope(|scope| run(Some(scope))),
-                    None => run(None),
+                match frame.world() {
+                    Ok(world) if resolution.access.needs_scope() => world.with_call_scope(|scope| {
+                        resolution.access.claim(scope)?;
+                        run(Some(scope))
+                    }),
+                    _ => run(None),
                 }
             }
 
             fn resolve(&self, schema: &Schema) -> Result<(), CallError> {
-                if self.resolved.get().is_none() {
-                    let resolved = ($(<$param as CallParam>::resolve(schema)?,)* <R as IntoSink>::resolve(schema)?,);
+                if self.resolution.get().is_none() {
+                    let mut access = CallAccess::default();
+                    // SAFETY: frames calling this function carry `schema` (`Frame::new`'s contract)
+                    let resolved = unsafe {
+                        ($(<$param as CallParam>::resolve(schema, &mut access)?,)* <R as IntoSink>::resolve(schema)?,)
+                    };
+                    let expected = 0 $(+ usize::from(<$param as CallParam>::script_type().is_some()))*;
                     // a concurrent resolve resolved the same
-                    let _ = self.resolved.set(resolved);
+                    let _ = self.resolution.set(Resolution { resolved, access, expected });
                 }
                 Ok(())
             }
         }
 
-        impl<F, R, $($param),*> IntoCallable<fn($($frame_type,)? $($param),*) -> R> for F
+        impl<F, R, $($param),*> IntoCallable<fn($($param),*) -> R> for F
         where
-            F: Fn($($frame_type,)? $($param),*) -> R + Send + Sync + 'static,
-            F: for<'s> Fn($($frame_type,)? $(<$param as CallParam>::Item<'s>),*) -> R,
+            F: Fn($($param),*) -> R + Send + Sync + 'static,
+            F: for<'s> Fn($(<$param as CallParam>::Item<'s>),*) -> R,
             R: IntoSink + 'static,
             $($param: CallParam + 'static,)*
         {
             fn into_callable(self) -> Arc<dyn Callable> {
                 Arc::new(TypedFunction::<
                     F,
-                    fn($($frame_type,)? $($param),*) -> R,
+                    fn($($param),*) -> R,
                     ($(<$param as CallParam>::Resolved,)* <R as IntoSink>::Resolved,),
                 > {
                     function: self,
-                    resolved: OnceLock::new(),
+                    resolution: OnceLock::new(),
                     marker: PhantomData,
                 })
             }
 
             fn signature() -> Signature {
+                #[allow(unused_mut, reason = "no parameters")]
+                let mut params: Vec<Param> = Vec::new();
+                $(params.extend(<$param as CallParam>::script_type().map(|script_type| Param { name: None, script_type }));)*
                 Signature {
-                    params: vec![$(Param {
-                        name: None,
-                        script_type: <$param as CallParam>::script_type(),
-                    }),*],
+                    params,
                     returns: <R as IntoSink>::script_type(),
                 }
             }
