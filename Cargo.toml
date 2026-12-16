@@ -151,6 +151,7 @@ bevy_mod_scripting_derive = { path = "crates/bevy_mod_scripting_derive", version
 bevy_mod_scripting_ffi = { path = "crates/bevy_mod_scripting_ffi", version = "0.24.0" }
 bevy_mod_scripting_schema = { path = "crates/bevy_mod_scripting_schema", version = "0.24.0" }
 bevy_mod_scripting_call = { path = "crates/bevy_mod_scripting_call", version = "0.24.0" }
+bevy_mod_scripting_reference = { path = "crates/bevy_mod_scripting_reference", version = "0.24.0" }
 bevy_system_reflection = { path = "crates/bevy_system_reflection", version = "0.24.0", default-features = false }
 ladfile = { path = "crates/ladfile", version = "0.24.0" }
 ladfile_builder = { path = "crates/ladfile_builder", version = "0.24.0" }
@@ -321,6 +322,7 @@ members = [
     "crates/testing_crates/bevy_mod_scripting_ffi_c_tests",
     "crates/bevy_mod_scripting_schema",
     "crates/bevy_mod_scripting_call",
+    "crates/bevy_mod_scripting_reference",
 ]
 resolver = "2"
 exclude = ["crates/macro_tests", "xtask"]

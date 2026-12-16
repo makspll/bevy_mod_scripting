@@ -929,7 +929,10 @@ mod test {
         registry.register::<Result<Vec3, Rect>>();
         register_overlays(&mut registry);
         let mut schema = Schema::default();
-        assert!(insert_registered_types(&mut schema, &registry).is_empty());
+        assert!(
+            insert_registered_types(&mut schema, &registry, &mut bevy_ecs::world::World::new())
+                .is_empty()
+        );
 
         let type_index_of = |type_id: TypeId| schema.type_index_of(type_id).unwrap();
         let place_from = |root_type: TypeIndex, path: Vec<Path>| {

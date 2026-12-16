@@ -18,7 +18,7 @@
 //! ```text
 //! register_overlays(&mut registry);                           // the ffi crate's own overlays, with their types
 //! registry.register_type_data::<MyType, ReflectOverlayLayout>(); // overlays made elsewhere
-//! for error in reflection::insert_registered_types(&mut schema, &registry) { error!("{error}") }
+//! for error in reflection::insert_registered_types(&mut schema, &registry, world) { error!("{error}") }
 //! ```
 
 use bevy_mod_scripting_ffi::{
@@ -463,7 +463,8 @@ mod test {
         );
 
         let mut schema = Schema::default();
-        let mut errors = insert_registered_types(&mut schema, &registry);
+        let mut errors =
+            insert_registered_types(&mut schema, &registry, &mut bevy_ecs::world::World::new());
 
         // mismatched overlays are reported and not applied, the rest is
         errors.sort_by_key(|error| error.type_name);

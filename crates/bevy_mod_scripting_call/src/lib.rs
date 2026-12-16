@@ -17,16 +17,18 @@ pub mod convert;
 pub mod error;
 pub mod function;
 pub mod params;
+pub mod reference;
 pub mod registry;
 pub mod script_type_descriptor;
 pub mod sink;
 
-pub use arg::{Arg, ArgFunction, ArgKind, ArgTable, ArgVisitor, Args, RootRef};
+pub use arg::{Arg, ArgFunction, ArgKind, ArgTable, ArgVisitor, Args, ReferenceArg};
 pub use callable::{Callable, Frame};
 pub use convert::{FromArg, IntoSink};
 pub use error::CallError;
 pub use function::IntoCallable;
 pub use params::{CallParam, Rest};
+pub use reference::{M, R, V};
 pub use registry::{FunctionRegistry, FunctionScope, Functions, RegisteredFunction, RegistryError};
 pub use script_type_descriptor::{Param, ScriptTypeDescriptor, Signature};
 pub use sink::{ListSink, MapSink, Sink, SinkFill};
@@ -66,7 +68,7 @@ mod test {
         fn str(&mut self, value: &str) {
             *self = Recorded::Str(value.to_owned());
         }
-        fn reference(&mut self, _: &dyn RootRef, _: bevy_mod_scripting_schema::Place) {
+        fn reference(&mut self, _: bevy_mod_scripting_reference::Reference) {
             *self = Recorded::Other;
         }
         fn type_index(&mut self, _: bevy_mod_scripting_schema::TypeIndex) {

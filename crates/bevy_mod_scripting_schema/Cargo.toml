@@ -12,7 +12,8 @@ categories.workspace = true
 readme.workspace = true
 
 [dependencies]
-bevy_ecs = { workspace = true }
+bevy_asset = { workspace = true }
+bevy_ecs = { workspace = true, features = ["bevy_reflect"] }
 bevy_mod_scripting_ffi = { workspace = true }
 bevy_platform = { workspace = true }
 bevy_ptr = { workspace = true }

@@ -10,12 +10,19 @@ use bevy_mod_scripting_world::WorldGuard;
 pub struct Frame<'w> {
     /// The world, if the caller has access to it
     pub world: Option<WorldGuard<'w>>,
+    /// The schema references are walked with, the one their places were built with
+    pub schema: Option<&'w Schema>,
 }
 
 impl<'w> Frame<'w> {
     /// The world, or [`CallError::NoWorld`].
     pub fn world(&self) -> Result<&WorldGuard<'w>, CallError> {
         self.world.as_ref().ok_or(CallError::NoWorld)
+    }
+
+    /// The schema, or [`CallError::NoSchema`].
+    pub fn schema(&self) -> Result<&'w Schema, CallError> {
+        self.schema.ok_or(CallError::NoSchema)
     }
 }
 

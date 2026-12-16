@@ -1,7 +1,8 @@
 //! Where results go, written straight into the language's own values.
 
-use crate::{CallError, Callable, RootRef};
-use bevy_mod_scripting_schema::{Place, TypeIndex};
+use crate::{CallError, Callable};
+use bevy_mod_scripting_reference::Reference;
+use bevy_mod_scripting_schema::TypeIndex;
 use std::sync::Arc;
 
 /// Writes one value into a [`Sink`].
@@ -22,8 +23,8 @@ pub trait Sink {
     fn float(&mut self, value: f64);
     /// A string, copied by the language.
     fn str(&mut self, value: &str);
-    /// A value in the world. The language copies the root, knowing its concrete type.
-    fn reference(&mut self, root: &dyn RootRef, place: Place);
+    /// A value in the world. The language keeps the reference, and passes it back with [`crate::Arg::reference`].
+    fn reference(&mut self, reference: Reference);
     /// A type itself.
     fn type_index(&mut self, type_index: TypeIndex);
     /// A function.

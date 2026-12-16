@@ -1,8 +1,9 @@
 //! Arguments, borrowed from the language's own values for the duration of a call.
 
 use crate::{CallError, Callable, Frame, Sink};
+use bevy_mod_scripting_reference::ReflectBase;
 use bevy_mod_scripting_schema::{Place, TypeIndex};
-use std::{any::Any, fmt, sync::Arc};
+use std::{fmt, sync::Arc};
 
 /// One argument. Composite values are views: reading them asks the language, nothing is copied up front.
 #[derive(Clone, Copy)]
@@ -18,12 +19,7 @@ pub enum Arg<'a> {
     /// A string, borrowed from the language
     Str(&'a str),
     /// A value in the world: what it is rooted in and the path from there
-    Reference {
-        /// The component, resource or allocation the value lives in
-        root: &'a dyn RootRef,
-        /// The path from the root to the value
-        place: &'a Place,
-    },
+    Reference(ReferenceArg<'a>),
     /// A type itself, to reach its static members
     Type(TypeIndex),
     /// A table: a sequence, a map, or both. The target type decides how to read it.
@@ -41,7 +37,7 @@ impl Arg<'_> {
             Arg::Integer(_) => ArgKind::Integer,
             Arg::Float(_) => ArgKind::Float,
             Arg::Str(_) => ArgKind::Str,
-            Arg::Reference { .. } => ArgKind::Reference,
+            Arg::Reference(_) => ArgKind::Reference,
             Arg::Type(_) => ArgKind::Type,
             Arg::Table(_) => ArgKind::Table,
             Arg::Function(_) => ArgKind::Function,
@@ -59,6 +55,34 @@ impl fmt::Debug for Arg<'_> {
             Arg::Type(type_index) => write!(f, "Type({type_index:?})"),
             other => write!(f, "{:?}", other.kind()),
         }
+    }
+}
+
+/// A reference argument: a root and a place starting at its type, which reading the value relies on.
+#[derive(Clone, Copy)]
+pub struct ReferenceArg<'a> {
+    root: &'a ReflectBase,
+    place: &'a Place,
+}
+
+impl<'a> ReferenceArg<'a> {
+    /// A reference to the value `place` reaches from `root`.
+    ///
+    /// # Safety
+    /// `place` starts at the type of the value `root` is rooted in. [`Arg::reference`] builds one safely from a
+    /// [`bevy_mod_scripting_reference::Reference`].
+    pub unsafe fn new(root: &'a ReflectBase, place: &'a Place) -> Self {
+        Self { root, place }
+    }
+
+    /// What the value is rooted in: the component, resource, asset or allocation it lives in.
+    pub fn root(&self) -> &'a ReflectBase {
+        self.root
+    }
+
+    /// The path from the root to the value.
+    pub fn place(&self) -> &'a Place {
+        self.place
     }
 }
 
@@ -84,10 +108,6 @@ pub enum ArgKind {
     /// [`Arg::Function`]
     Function,
 }
-
-/// Where a reference is rooted (a component, resource or allocation). Opaque here: the crate defining roots downcasts
-/// it through [`Any`].
-pub trait RootRef: Any {}
 
 /// Visits one argument. Views pass values through a callback since a language value can't always be borrowed
 /// past the call that reads it (a Lua value lives on the stack).

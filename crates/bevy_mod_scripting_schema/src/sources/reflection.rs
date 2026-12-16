@@ -19,6 +19,8 @@
 
 use std::any::TypeId;
 
+use bevy_asset::ReflectAsset;
+use bevy_ecs::{reflect::ReflectComponent, world::World};
 use bevy_reflect::{ReflectFromPtr, Type, TypeInfo, TypeRegistry, enums::VariantInfo};
 
 use super::layouts::OverlayMismatchReason;
@@ -29,11 +31,13 @@ use crate::{
 
 /// Builds the table of every type in `registry` which has none yet: from reflection, with offsets
 /// [`measured`](super::measured), each type's [`ReflectMemberAccess`] and its [overlay](super::layouts), then adds them
-/// all, final. Returns what can't be applied as registered: report it, a field meant to be hidden or read-only isn't, a
-/// type meant to be reached by pointer isn't.
+/// all, final. Components and resources are registered in `world`, their ids kept in their tables. Returns what can't
+/// be applied as registered: report it, a field meant to be hidden or read-only isn't, a type meant to be reached by
+/// pointer isn't.
 pub fn insert_registered_types(
     schema: &mut Schema,
     registry: &TypeRegistry,
+    world: &mut World,
 ) -> Vec<ReflectionError> {
     for registration in registry.iter() {
         type_index_from_reflection(schema, registry, registration.type_info());
@@ -52,6 +56,24 @@ pub fn insert_registered_types(
         }
         if let Some(member_access) = registration.data::<ReflectMemberAccess>() {
             apply_member_access(schema, registration.type_info(), member_access, &mut errors);
+        }
+        // resources reflect as components too
+        if let Some(reflect_component) = registration.data::<ReflectComponent>()
+            && let Some(table) = schema
+                .type_index_of(registration.type_id())
+                .and_then(|type_index| schema.pending_table_mut(type_index))
+        {
+            table.component_id = Some(reflect_component.register_component(world));
+        }
+        // `Assets<T>` isn't reflected: its id is kept on the asset's table, if `init_asset` added it already
+        if let Some(reflect_asset) = registration.data::<ReflectAsset>()
+            && let Some(table) = schema
+                .type_index_of(registration.type_id())
+                .and_then(|type_index| schema.pending_table_mut(type_index))
+        {
+            table.assets_component_id = world
+                .components()
+                .get_id(reflect_asset.assets_resource_type_id());
         }
     }
     super::layouts::insert_overlay_layouts(schema, registry, &mut errors);
@@ -500,7 +522,7 @@ mod test {
             <ReflectFromPtr as CreateTypeData<Outer>>::create_type_data(()),
         );
         let mut schema = Schema::default();
-        let mut errors = insert_registered_types(&mut schema, &registry);
+        let mut errors = insert_registered_types(&mut schema, &registry, &mut World::new());
 
         // type data reflection can't honour is reported, the rest applied
         errors.sort_by_key(|error| error.type_name);
@@ -519,7 +541,7 @@ mod test {
         );
         // tables are final: registering again adds none, and a type with a table can't get another
         let table_count = schema.next_type_index();
-        insert_registered_types(&mut schema, &registry);
+        insert_registered_types(&mut schema, &registry, &mut World::new());
         assert_eq!(schema.next_type_index(), table_count);
         let outer_index = schema.type_index_of(TypeId::of::<Outer>()).unwrap();
         let outer_copy = schema.type_table(outer_index).unwrap().clone();

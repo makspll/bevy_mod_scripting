@@ -11,6 +11,14 @@ pub enum ScriptTypeDescriptor {
     Unit,
     /// A number, boolean or string
     Primitive(&'static TypeInfo),
+    /// A reference to a value, read in place
+    Ref(&'static TypeInfo),
+    /// A reference to a value, written in place
+    Mut(&'static TypeInfo),
+    /// A value, copied out of a reference or allocated for the script
+    Val(&'static TypeInfo),
+    /// A reference to a value of any type
+    Reference,
     /// `nil` or a value
     Option(Box<ScriptTypeDescriptor>),
     /// A sequence

@@ -4,6 +4,7 @@
 
 use std::{any::TypeId, borrow::Cow, collections::BTreeMap, hint::black_box};
 
+use bevy_ecs::world::World;
 use bevy_math::{Rect, Vec3};
 use bevy_mod_scripting_bindings::{ReferencePart, ReferencePath};
 use bevy_mod_scripting_ffi::register_overlays;
@@ -123,7 +124,7 @@ fn benches(criterion: &mut Criterion) {
     registry.register::<Player>();
     register_overlays(&mut registry);
     let mut schema = Schema::default();
-    assert!(insert_registered_types(&mut schema, &registry).is_empty());
+    assert!(insert_registered_types(&mut schema, &registry, &mut World::new()).is_empty());
 
     let player = Player {
         name: "a".into(),

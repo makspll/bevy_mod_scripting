@@ -2,6 +2,7 @@
 
 use std::any::TypeId;
 
+use bevy_ecs::component::ComponentId;
 use bevy_reflect::Reflect;
 
 use crate::{FunctionId, Symbol, TypeIndex, TypeLayout};
@@ -21,6 +22,11 @@ pub struct TypeTable {
     pub members: Box<[(MemberKey, Member)]>,
     /// Present when the type's fields can be reached by offset
     pub layout: Option<TypeLayout>,
+    /// The id of the type as a component (resources are components) in the world the schema was built for: BMS
+    /// assumes one world
+    pub component_id: Option<ComponentId>,
+    /// For asset types, the component id of their `Assets<T>` resource, if it was in the world when the table was built
+    pub assets_component_id: Option<ComponentId>,
     /// Finds a key's position in `members`, rebuilt by [`Schema::insert_type_table`](crate::Schema::insert_type_table)
     pub(crate) member_slots: MemberSlots,
 }
@@ -288,6 +294,8 @@ impl TypeTable {
             type_name,
             members: Box::new([]),
             layout: None,
+            component_id: None,
+            assets_component_id: None,
             member_slots: MemberSlots::default(),
         }
     }

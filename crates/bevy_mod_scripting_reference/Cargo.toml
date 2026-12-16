@@ -1,0 +1,25 @@
+[package]
+name = "bevy_mod_scripting_reference"
+description = "References to values in the world for scripts: their roots, values allocated for scripts, and the R/M/V call parameters"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme.workspace = true
+
+[dependencies]
+bevy_mod_scripting_derive = { workspace = true }
+bevy_mod_scripting_display = { workspace = true }
+bevy_mod_scripting_schema = { workspace = true }
+bevy_mod_scripting_world = { workspace = true }
+bevy_asset = { workspace = true }
+bevy_ecs = { workspace = true }
+bevy_ptr = { workspace = true }
+bevy_reflect = { workspace = true }
+
+[lints]
+workspace = true
