@@ -29,7 +29,7 @@ pub use identifiers::{FunctionId, Symbol, TypeIndex};
 pub use layout::{LayoutSource, TypeLayout};
 pub use member_access::{DeclaredMember, MemberAccess, ReflectMemberAccess};
 pub use place::{ElementKey, Place, PlaceError, Segment, Step};
-pub use schema::{Schema, SchemaError};
+pub use schema::{Schema, SchemaError, SchemaId};
 pub use symbols::SymbolInterner;
 pub use type_table::{
     Backing, ElementAccess, FieldAccess, Member, MemberKey, TypeTable, VariantFieldAccess,

@@ -225,9 +225,11 @@ impl<T: Resource> CallParam for Injected<R<'_, T>> {
         _: &mut usize,
         _: usize,
         component_id: ComponentId,
-        _: &'s Frame<'s>,
+        frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
     ) -> Result<Injected<R<'s, T>>, CallError> {
+        // the id is the frame schema's only if the frame has one: the call checks it against the resolution
+        frame.schema()?;
         let world = scope.ok_or(CallError::NoWorld)?.world();
         // SAFETY: read access to the resource is claimed in the scope when the call starts, for 's
         let resource = unsafe { ReflectBase::Resource(component_id).ptr(&world)? };
@@ -255,9 +257,11 @@ impl<T: Resource> CallParam for Injected<M<'_, T>> {
         _: &mut usize,
         _: usize,
         component_id: ComponentId,
-        _: &'s Frame<'s>,
+        frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
     ) -> Result<Injected<M<'s, T>>, CallError> {
+        // the id is the frame schema's only if the frame has one: the call checks it against the resolution
+        frame.schema()?;
         let world = scope.ok_or(CallError::NoWorld)?.world();
         // SAFETY: write access to the resource is claimed in the scope when the call starts, for 's
         let resource = unsafe { ReflectBase::Resource(component_id).ptr_mut(&world)? };

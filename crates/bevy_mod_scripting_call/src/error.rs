@@ -40,6 +40,8 @@ pub enum CallError {
     NoSchema,
     /// The function was called before being resolved against the schema (see [`crate::Callable::resolve`])
     Unresolved,
+    /// The function (or the [`crate::Reprs`]) was resolved against another schema than the frame's
+    OtherSchema,
     /// A type in the function's signature has no table in the schema
     NoTypeTable(&'static str),
     /// A reference couldn't be read
@@ -82,6 +84,9 @@ impl fmt::Display for CallError {
                 f.write_str("the function reads references, no schema was given")
             }
             CallError::Unresolved => f.write_str("the function wasn't resolved against the schema"),
+            CallError::OtherSchema => {
+                f.write_str("resolved against another schema than the call's")
+            }
             CallError::NoTypeTable(type_name) => write!(f, "{type_name} has no type table"),
             CallError::Reference(error) => error.fmt(f),
             CallError::CannotClaim {

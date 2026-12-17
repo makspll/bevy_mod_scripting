@@ -16,8 +16,8 @@ impl<'w> Frame<'w> {
     /// A frame with the world, if the caller has access to it, and the schema.
     ///
     /// # Safety
-    /// One world and one schema: `schema` was built from `world`, the functions called with the frame were resolved
-    /// against `schema` ([`Callable::resolve`]), and the references passed to them were built with it.
+    /// `schema` was built from `world`: its component ids are `world`'s. Which schema functions, references and
+    /// [`crate::Reprs`] were resolved against is checked when they're used ([`CallError::OtherSchema`]).
     pub unsafe fn new(world: Option<WorldGuard<'w>>, schema: Option<&'w Schema>) -> Self {
         Self { world, schema }
     }

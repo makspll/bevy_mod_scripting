@@ -40,7 +40,7 @@ impl Reference {
         let type_index = type_index_of::<T>(schema)?;
         Ok(Self {
             base: ReflectBase::Owned(ReflectAllocationId::new(value)),
-            place: Place::root(type_index),
+            place: Place::root(schema, type_index),
         })
     }
 
@@ -58,7 +58,7 @@ impl Reference {
             ))?;
         Ok(Self {
             base: ReflectBase::Owned(ReflectAllocationId::new_boxed(value)),
-            place: Place::root(type_index),
+            place: Place::root(schema, type_index),
         })
     }
 
@@ -70,7 +70,7 @@ impl Reference {
         let (type_index, component_id) = Self::schema_component::<T>(schema)?;
         Ok(Self {
             base: ReflectBase::Component(entity, component_id),
-            place: Place::root(type_index),
+            place: Place::root(schema, type_index),
         })
     }
 
@@ -79,7 +79,7 @@ impl Reference {
         let (type_index, component_id) = Self::schema_component::<T>(schema)?;
         Ok(Self {
             base: ReflectBase::Resource(component_id),
-            place: Place::root(type_index),
+            place: Place::root(schema, type_index),
         })
     }
 
@@ -106,7 +106,7 @@ impl Reference {
             ))?;
         Ok(Self {
             base: ReflectBase::Asset(handle.untyped(), assets_id),
-            place: Place::root(type_index),
+            place: Place::root(schema, type_index),
         })
     }
 

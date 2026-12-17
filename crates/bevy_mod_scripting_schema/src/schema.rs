@@ -1,6 +1,9 @@
 //! The store of all type tables.
 
-use std::any::TypeId;
+use std::{
+    any::TypeId,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 use bevy_platform::collections::HashMap;
 
@@ -13,14 +16,50 @@ use crate::{SymbolInterner, TypeIndex, TypeTable, type_table::MemberSlots};
 ///
 /// Open decision: how the hot path reaches it (a lock-free snapshot swapped on registration, a `RwLock` like the
 /// `TypeRegistry`, or owned by the world and passed in with each call).
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct Schema {
+    id: SchemaId,
     type_tables: Vec<TypeTable>,
     /// Tables from this index on are still being built by a [source](crate::sources), which makes them final before it
     /// returns
     final_table_count: usize,
     type_index_by_type_id: HashMap<TypeId, TypeIndex>,
     symbols: SymbolInterner,
+}
+
+/// Which [`Schema`] something was resolved against: unique per schema in the process, so a [`Place`](crate::Place)
+/// is never walked with another schema's tables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SchemaId(u32);
+
+impl SchemaId {
+    /// Given to every schema once the ids ran out, rather than reusing one; never [`SchemaId::matches`]
+    const EXHAUSTED: Self = Self(u32::MAX);
+
+    /// Whether this and `other` are the same schema's id.
+    #[inline]
+    pub fn matches(self, other: SchemaId) -> bool {
+        self == other && self != Self::EXHAUSTED
+    }
+}
+
+impl Default for Schema {
+    fn default() -> Self {
+        /// The next id, stopping at [`SchemaId::EXHAUSTED`] instead of wrapping around
+        static NEXT_ID: AtomicU32 = AtomicU32::new(0);
+        let id = NEXT_ID
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+                (id != SchemaId::EXHAUSTED.0).then(|| id + 1)
+            })
+            .unwrap_or(SchemaId::EXHAUSTED.0);
+        Self {
+            id: SchemaId(id),
+            type_tables: Vec::new(),
+            final_table_count: 0,
+            type_index_by_type_id: HashMap::default(),
+            symbols: SymbolInterner::default(),
+        }
+    }
 }
 
 /// Why a table can't be added.
@@ -43,6 +82,12 @@ impl core::fmt::Display for SchemaError {
 impl core::error::Error for SchemaError {}
 
 impl Schema {
+    /// This schema's id
+    #[inline]
+    pub fn id(&self) -> SchemaId {
+        self.id
+    }
+
     /// The table of `type_index`
     pub fn type_table(&self, type_index: TypeIndex) -> Option<&TypeTable> {
         self.type_tables.get(type_index.0 as usize)

@@ -19,11 +19,12 @@ use bevy_ptr::{Ptr, PtrMut};
 use bevy_reflect::{PartialReflect, ReflectMut, ReflectRef, TypeInfo};
 use smallvec::SmallVec;
 
-use crate::{Backing, Member, MemberKey, Schema, TypeIndex, TypeLayout, TypeTable};
+use crate::{Backing, Member, MemberKey, Schema, SchemaId, TypeIndex, TypeLayout, TypeTable};
 
 /// A path from a value of a root type to a value inside it. See the [module docs](self).
 #[derive(Clone, Debug)]
 pub struct Place {
+    schema: SchemaId,
     root_type: TypeIndex,
     end_type: TypeIndex,
     segments: SmallVec<[Segment; 3]>,
@@ -117,6 +118,8 @@ pub enum PlaceError {
     NotConcrete(TypeIndex),
     /// The type isn't [`Backing::Rust`], so a value of it reached by offset can't go on by reflection
     NoReflectFromPtr(TypeIndex),
+    /// The place was built against another schema, whose type indices mean other types
+    OtherSchema,
 }
 
 impl core::fmt::Display for PlaceError {
@@ -128,15 +131,30 @@ impl core::fmt::Display for PlaceError {
 impl core::error::Error for PlaceError {}
 
 impl Place {
-    /// The place of a whole value of `root_type`.
+    /// The place of a whole value of `root_type`, in `schema`.
     #[inline]
-    pub fn root(root_type: TypeIndex) -> Self {
+    pub fn root(schema: &Schema, root_type: TypeIndex) -> Self {
         Self {
+            schema: schema.id(),
             root_type,
             end_type: root_type,
             segments: SmallVec::new(),
             readable: true,
             writable: true,
+        }
+    }
+
+    /// The schema the place was built against, the only one it walks with.
+    pub fn schema(&self) -> SchemaId {
+        self.schema
+    }
+
+    /// [`PlaceError::OtherSchema`] unless `schema` is the place's.
+    #[inline]
+    fn check_schema(&self, schema: &Schema) -> Result<(), PlaceError> {
+        match self.schema.matches(schema.id()) {
+            true => Ok(()),
+            false => Err(PlaceError::OtherSchema),
         }
     }
 
@@ -168,6 +186,7 @@ impl Place {
     /// Steps into the field `key` of the value here.
     #[inline]
     pub fn field(&mut self, schema: &Schema, key: MemberKey) -> Result<(), PlaceError> {
+        self.check_schema(schema)?;
         let type_table = type_table(schema, self.end_type)?;
         let member_position = type_table.member_position(key);
         match member_position.and_then(|position| type_table.members.get(position)) {
@@ -277,6 +296,7 @@ impl Place {
     /// Steps into the element `key` of the container here. Array positions are checked now, and reached by offset when
     /// the element type has a layout.
     pub fn element(&mut self, schema: &Schema, key: ElementKey) -> Result<(), PlaceError> {
+        self.check_schema(schema)?;
         let type_index = self.end_type;
         let Some(Member::Element(element)) =
             type_table(schema, type_index)?.member(MemberKey::Element)
@@ -330,9 +350,11 @@ impl Place {
     /// Walks from `root` to a pointer to the place's value, of type [`Place::end_type`], for reading.
     ///
     /// # Safety
-    /// `root` points to a value of [`Place::root_type`], valid for `'w` and not written during `'w`.
+    /// `root` points to a value of [`Place::root_type`] (in the place's schema, checked to be `schema`), valid for `'w`
+    /// and not written during `'w`.
     #[inline]
     pub unsafe fn walk<'w>(&self, schema: &Schema, root: Ptr<'w>) -> Result<Ptr<'w>, PlaceError> {
+        self.check_schema(schema)?;
         if !self.readable {
             return Err(PlaceError::NotReadable);
         }
@@ -469,13 +491,15 @@ impl Place {
     /// Walks from `root` to a pointer to the place's value, of type [`Place::end_type`], for writing.
     ///
     /// # Safety
-    /// `root` points to a value of [`Place::root_type`], valid for `'w` and not accessed otherwise during `'w`.
+    /// `root` points to a value of [`Place::root_type`] (in the place's schema, checked to be `schema`), valid for `'w`
+    /// and not accessed otherwise during `'w`.
     #[inline]
     pub unsafe fn walk_mut<'w>(
         &self,
         schema: &Schema,
         root: PtrMut<'w>,
     ) -> Result<PtrMut<'w>, PlaceError> {
+        self.check_schema(schema)?;
         if !self.writable {
             return Err(PlaceError::NotWritable);
         }
@@ -936,7 +960,7 @@ mod test {
 
         let type_index_of = |type_id: TypeId| schema.type_index_of(type_id).unwrap();
         let place_from = |root_type: TypeIndex, path: Vec<Path>| {
-            let mut place = Place::root(root_type);
+            let mut place = Place::root(&schema, root_type);
             for step in path {
                 match step {
                     Path::Name(name) => {

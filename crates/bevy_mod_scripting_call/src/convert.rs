@@ -5,7 +5,10 @@
 use crate::{Arg, CallError, Callable, Frame, ScriptTypeDescriptor, Sink};
 use bevy_mod_scripting_schema::Schema;
 use bevy_reflect::Typed;
-use std::{collections::HashMap as StdHashMap, hash::BuildHasher, sync::Arc};
+use std::{
+    borrow::Cow, collections::HashMap as StdHashMap, ffi::OsString, hash::BuildHasher,
+    path::PathBuf, sync::Arc,
+};
 
 /// A type read from an [`Arg`].
 pub trait FromArg: Sized {
@@ -181,7 +184,7 @@ macro_rules! impl_number {
     )*};
 }
 
-impl_number!(integer: i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+impl_number!(integer: i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
 impl_number!(float: f32, f64);
 
 impl FromArg for String {
@@ -211,6 +214,50 @@ impl IntoSink for String {
         ScriptTypeDescriptor::Primitive(String::type_info())
     }
 }
+
+/// Text types other than `String`, from and to script strings.
+macro_rules! impl_text {
+    ($($text:ty: from |$from:ident| $from_str:expr, into |$into:ident| $into_str:expr;)*) => {$(
+        impl FromArg for $text {
+            nothing_to_resolve!();
+
+            unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
+                match arg {
+                    Arg::Str($from) => $from_str.ok_or(CallError::mismatch::<Self>(arg.kind())),
+                    other => Err(CallError::mismatch::<Self>(other.kind())),
+                }
+            }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                ScriptTypeDescriptor::Primitive(<$text>::type_info())
+            }
+        }
+
+        impl IntoSink for $text {
+            nothing_to_resolve!();
+
+            unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+                let $into = &self;
+                sink.str(&$into_str);
+                Ok(())
+            }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                ScriptTypeDescriptor::Primitive(<$text>::type_info())
+            }
+        }
+    )*};
+}
+
+impl_text!(
+    char: from |text| {
+        let mut chars = text.chars();
+        chars.next().filter(|_| chars.next().is_none())
+    }, into |character| character.to_string();
+    Cow<'static, str>: from |text| Some(Cow::Owned(text.to_owned())), into |text| text;
+    PathBuf: from |text| Some(PathBuf::from(text)), into |path| path.to_string_lossy();
+    OsString: from |text| Some(OsString::from(text)), into |text| text.to_string_lossy();
+);
 
 impl IntoSink for &str {
     nothing_to_resolve!();

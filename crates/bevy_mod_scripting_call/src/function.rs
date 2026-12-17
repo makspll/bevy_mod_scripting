@@ -7,7 +7,7 @@
 use crate::{
     Args, CallAccess, CallError, CallParam, Callable, Frame, IntoSink, Param, Signature, Sink,
 };
-use bevy_mod_scripting_schema::Schema;
+use bevy_mod_scripting_schema::{Schema, SchemaId};
 use bevy_mod_scripting_world::CallScope;
 use std::{
     marker::PhantomData,
@@ -27,6 +27,8 @@ pub trait IntoCallable<Marker>: Send + Sync + 'static {
 
 /// What a typed function resolved from the schema.
 struct Resolution<Resolved> {
+    /// The schema resolved against, the only one the function is called with
+    schema: SchemaId,
     /// What its parameters and result resolved, in order
     resolved: Resolved,
     /// What it claims on every call
@@ -64,12 +66,16 @@ macro_rules! impl_typed_function {
         {
             fn call(&self, frame: &Frame<'_>, args: &dyn Args, sink: &mut dyn Sink) -> Result<(), CallError> {
                 let resolution = self.resolution.get().ok_or(CallError::Unresolved)?;
+                // without a schema, parameters using what they resolved fail with `NoSchema` themselves
+                if let Ok(schema) = frame.schema() && !resolution.schema.matches(schema.id()) {
+                    return Err(CallError::OtherSchema);
+                }
                 let ($($param,)* returns,) = resolution.resolved;
                 let expected = resolution.expected;
                 let mut run = |scope: Option<&CallScope<'_>>| -> Result<(), CallError> {
                     let mut position = 0usize;
-                    // SAFETY: resolved against the frame's schema (`Frame::new`'s contract), the declared access is
-                    // claimed in `scope` before `run`
+                    // SAFETY: resolved against the frame's schema (checked above), the declared access is claimed in
+                    // `scope` before `run`
                     $(let $param = unsafe { <$param as CallParam>::from_args(args, &mut position, expected, $param, frame, scope) }?;)*
                     // SAFETY: as above
                     unsafe { (self.function)($($param),*).into_sink(returns, sink, frame) }
@@ -84,17 +90,24 @@ macro_rules! impl_typed_function {
             }
 
             fn resolve(&self, schema: &Schema) -> Result<(), CallError> {
-                if self.resolution.get().is_none() {
-                    let mut access = CallAccess::default();
-                    // SAFETY: frames calling this function carry `schema` (`Frame::new`'s contract)
-                    let resolved = unsafe {
-                        ($(<$param as CallParam>::resolve(schema, &mut access)?,)* <R as IntoSink>::resolve(schema)?,)
+                if let Some(resolution) = self.resolution.get() {
+                    return match resolution.schema.matches(schema.id()) {
+                        true => Ok(()),
+                        false => Err(CallError::OtherSchema),
                     };
-                    let expected = 0 $(+ usize::from(<$param as CallParam>::script_type().is_some()))*;
-                    // a concurrent resolve resolved the same
-                    let _ = self.resolution.set(Resolution { resolved, access, expected });
                 }
-                Ok(())
+                let mut access = CallAccess::default();
+                // SAFETY: only called with frames carrying `schema`, checked per call
+                let resolved = unsafe {
+                    ($(<$param as CallParam>::resolve(schema, &mut access)?,)* <R as IntoSink>::resolve(schema)?,)
+                };
+                let expected = 0 $(+ usize::from(<$param as CallParam>::script_type().is_some()))*;
+                let resolution = Resolution { schema: schema.id(), resolved, access, expected };
+                // a concurrent resolve may have won, against another schema
+                match self.resolution.set(resolution) {
+                    Ok(()) => Ok(()),
+                    Err(_) => self.resolve(schema),
+                }
             }
         }
 

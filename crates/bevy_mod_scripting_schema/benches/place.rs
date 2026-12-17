@@ -101,7 +101,7 @@ fn place(
     root_type: bevy_mod_scripting_schema::TypeIndex,
     keys: &[GlueKey],
 ) -> Place {
-    let mut place = Place::root(root_type);
+    let mut place = Place::root(schema, root_type);
     for key in keys {
         match key {
             GlueKey::Member(member_key) => place.field(schema, *member_key),

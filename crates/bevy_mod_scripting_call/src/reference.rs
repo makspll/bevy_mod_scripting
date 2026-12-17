@@ -237,11 +237,12 @@ impl<T: FromReflect + Typed> IntoSink for V<T> {
         self,
         type_index: TypeIndex,
         sink: &mut dyn Sink,
-        _: &Frame<'_>,
+        frame: &Frame<'_>,
     ) -> Result<(), CallError> {
+        let place = Place::root(frame.schema()?, type_index);
         let base = ReflectBase::Owned(ReflectAllocationId::new(self.0));
-        // SAFETY: the allocation holds a `T`, the type at `type_index`
-        sink.reference(unsafe { Reference::new(base, Place::root(type_index)) });
+        // SAFETY: the allocation holds a `T`, the type at `type_index` in the frame's schema (the caller's guarantee)
+        sink.reference(unsafe { Reference::new(base, place) });
         Ok(())
     }
 
@@ -299,7 +300,7 @@ impl IntoSink for Reference {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{Callable, Injected, IntoCallable, ListSink, MapSink};
+    use crate::{Callable, Injected, IntoCallable, ListSink, MapSink, ReprRegistry};
     use bevy_asset::{Asset, Assets, ReflectAsset};
     use bevy_ecs::{
         component::Component,
@@ -307,7 +308,9 @@ mod test {
         resource::Resource,
         world::World,
     };
-    use bevy_mod_scripting_schema::{MemberKey, sources::reflection::insert_registered_types};
+    use bevy_mod_scripting_schema::{
+        MemberKey, PlaceError, sources::reflection::insert_registered_types,
+    };
     use bevy_mod_scripting_world::{WorldAccessGuard, WorldGuard};
     use bevy_reflect::Reflect;
     use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};
@@ -331,15 +334,33 @@ mod test {
         max: f32,
     }
 
+    #[derive(Component, Reflect, Default)]
+    #[reflect(Component)]
+    struct Loadout {
+        cap: Option<f32>,
+        bonus: Option<Bonus>,
+        base: Bonus,
+        history: Vec<f32>,
+        nested: Option<Option<f32>>,
+    }
+
+    #[derive(Reflect, Clone, Debug, Default, PartialEq)]
+    struct Bonus {
+        amount: f32,
+    }
+
     /// Keeps what a call returned.
     #[derive(Default)]
     struct Returned {
+        nil: bool,
         float: Option<f64>,
         reference: Option<Reference>,
     }
 
     impl Sink for Returned {
-        fn unit(&mut self) {}
+        fn unit(&mut self) {
+            self.nil = true;
+        }
         fn bool(&mut self, _: bool) {}
         fn integer(&mut self, _: i64) {}
         fn float(&mut self, value: f64) {
@@ -374,6 +395,7 @@ mod test {
         registry.write().register::<Health>();
         registry.write().register::<Difficulty>();
         registry.write().register::<Level>();
+        registry.write().register::<Loadout>();
         // as `init_asset` does, before the schema is built
         world.init_resource::<Assets<Level>>();
         let level = world
@@ -390,11 +412,18 @@ mod test {
         );
         world.insert_resource(Difficulty { scale: 2.0 });
         let entity = world
-            .spawn(Health {
-                current: 1.0,
-                max: 10.0,
-            })
+            .spawn((
+                Health {
+                    current: 1.0,
+                    max: 10.0,
+                },
+                Loadout {
+                    base: Bonus { amount: 1.0 },
+                    ..Default::default()
+                },
+            ))
             .id();
+        let reprs = ReprRegistry::default().build(&schema, &registry.read());
 
         let heal = (|mut health: M<Health>, amount: f32| health.current += amount).into_callable();
         let current = (|current: R<f32>| *current).into_callable();
@@ -557,7 +586,85 @@ mod test {
                 call(&current, &no_schema, &[Arg::reference(&current_field)]),
                 Err(CallError::NoSchema)
             ));
+
+            // fields read and written in place: values copied, options `nil` or their inner value, the rest references
+            let field = |reference: &Reference, name: &str| {
+                let mut reference = reference.clone();
+                let symbol = schema.symbols().symbol_of(name).unwrap();
+                reference.field(&schema, MemberKey::Name(symbol)).unwrap();
+                reference
+            };
+            let get = |reference: &Reference| {
+                let mut returned = Returned::default();
+                reprs
+                    .get(&frame, reference, &mut returned)
+                    .map(|_| returned)
+            };
+            assert_eq!(get(&current_field).unwrap().float, Some(4.0));
+            let max = field(&whole, "max");
+            reprs.set(&frame, &max, Arg::Integer(12)).unwrap();
+            assert_eq!(get(&max).unwrap().float, Some(12.0));
+            assert!(matches!(
+                reprs.set(&frame, &max, Arg::Str("x")),
+                Err(CallError::Mismatch { .. })
+            ));
+
+            // another schema's indices mean other types: functions, reprs and places refuse it
+            let other = Schema::default();
+            // SAFETY: the other schema has no component ids
+            let other_frame = unsafe { Frame::new(Some(guard.clone()), Some(&other)) };
+            assert!(matches!(
+                current.resolve(&other),
+                Err(CallError::OtherSchema)
+            ));
+            assert!(matches!(
+                call(&current, &other_frame, &[Arg::reference(&current_field)]),
+                Err(CallError::OtherSchema)
+            ));
+            assert!(matches!(
+                reprs.set(&other_frame, &max, Arg::Integer(1)),
+                Err(CallError::OtherSchema)
+            ));
+            assert!(matches!(
+                max.clone().field(&other, MemberKey::Index(0)),
+                Err(PlaceError::OtherSchema)
+            ));
+
+            let loadout = Reference::component::<Loadout>(entity, &schema).unwrap();
+            let cap = field(&loadout, "cap");
+            assert!(get(&cap).unwrap().nil);
+            let nested = field(&loadout, "nested");
+            assert!(get(&nested).unwrap().nil);
+            reprs.set(&frame, &nested, Arg::Float(5.0)).unwrap();
+            assert_eq!(get(&nested).unwrap().float, Some(5.0));
+            reprs.set(&frame, &cap, Arg::Float(3.0)).unwrap();
+            assert_eq!(get(&cap).unwrap().float, Some(3.0));
+
+            // a struct copied from the same root into an option, then read through `Some[0]`
+            let base = field(&loadout, "base");
+            assert!(get(&base).unwrap().reference.is_some());
+            let bonus = field(&loadout, "bonus");
+            assert!(get(&bonus).unwrap().nil);
+            reprs.set(&frame, &bonus, Arg::reference(&base)).unwrap();
+            let inner = get(&bonus).unwrap().reference.unwrap();
+            assert_eq!(get(&field(&inner, "amount")).unwrap().float, Some(1.0));
+            reprs.set(&frame, &bonus, Arg::Unit).unwrap();
+            assert!(get(&bonus).unwrap().nil);
+
+            // lists from tables
+            let history = field(&loadout, "history");
+            let table = crate::test::Table {
+                sequence: &[Arg::Float(1.0), Arg::Integer(2)],
+                entries: &[],
+            };
+            reprs.set(&frame, &history, Arg::Table(&table)).unwrap();
         });
-        assert_eq!(world.get::<Health>(entity).unwrap().current, 4.0);
+        let health = world.get::<Health>(entity).unwrap();
+        assert_eq!((health.current, health.max), (4.0, 12.0));
+        let loadout = world.get::<Loadout>(entity).unwrap();
+        assert_eq!(
+            (loadout.cap, &loadout.bonus, &loadout.history),
+            (Some(3.0), &None, &vec![1.0, 2.0])
+        );
     }
 }

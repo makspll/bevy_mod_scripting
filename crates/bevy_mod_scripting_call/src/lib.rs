@@ -20,6 +20,7 @@ pub mod function;
 pub mod params;
 pub mod reference;
 pub mod registry;
+pub mod repr;
 pub mod script_type_descriptor;
 pub mod sink;
 
@@ -32,6 +33,7 @@ pub use function::IntoCallable;
 pub use params::{CallParam, Injected, Rest};
 pub use reference::{M, R, V};
 pub use registry::{FunctionRegistry, FunctionScope, Functions, RegisteredFunction, RegistryError};
+pub use repr::{ReprRegistry, Reprs, ScriptRepr, ValueRepr};
 pub use script_type_descriptor::{Param, ScriptTypeDescriptor, Signature};
 pub use sink::{ListSink, MapSink, Sink, SinkFill};
 
@@ -125,9 +127,9 @@ mod test {
     }
 
     /// A table argument: a sequence part and map entries.
-    struct Table<'a> {
-        sequence: &'a [Arg<'a>],
-        entries: &'a [(Arg<'a>, Arg<'a>)],
+    pub(crate) struct Table<'a> {
+        pub(crate) sequence: &'a [Arg<'a>],
+        pub(crate) entries: &'a [(Arg<'a>, Arg<'a>)],
     }
 
     impl ArgTable for Table<'_> {
@@ -154,9 +156,12 @@ mod test {
         }
     }
 
+    /// The one schema the functions here are resolved against.
+    static SCHEMA: std::sync::LazyLock<Schema> = std::sync::LazyLock::new(Schema::default);
+
     fn call(function: &Arc<dyn Callable>, args: &[Arg<'_>]) -> Result<Recorded, CallError> {
         let mut recorded = Recorded::Unit;
-        function.resolve(&Schema::default())?;
+        function.resolve(&SCHEMA)?;
         function.call(&Frame::default(), &args, &mut recorded)?;
         Ok(recorded)
     }
@@ -253,8 +258,8 @@ mod test {
         assert!(registry.remove(&bms, "removed").is_some());
         assert!(!registry.contains(&bms, "removed"));
 
-        let schema = Schema::default();
-        let mut functions = registry.freeze(&schema).unwrap();
+        let schema = &*SCHEMA;
+        let mut functions = registry.freeze(schema).unwrap();
         let names: Vec<_> = functions
             .iter()
             .map(|(id, function)| (id.0, function.name.clone()))
@@ -281,16 +286,13 @@ mod test {
         assert_eq!(len.signature.params[0].name.as_deref(), Some("values"));
 
         assert!(matches!(
-            functions.append(RegisteredFunction::new(bms, "a", || ()), &schema),
+            functions.append(RegisteredFunction::new(bms, "a", || ()), schema),
             Err(RegistryError::AlreadyRegistered(
                 bevy_mod_scripting_schema::FunctionId(1)
             ))
         ));
         assert!(matches!(
-            functions.append(
-                RegisteredFunction::new(on_type.clone(), "a", || ()),
-                &schema
-            ),
+            functions.append(RegisteredFunction::new(on_type.clone(), "a", || ()), schema),
             Ok(bevy_mod_scripting_schema::FunctionId(3))
         ));
         assert_eq!(
