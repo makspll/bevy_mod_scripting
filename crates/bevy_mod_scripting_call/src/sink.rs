@@ -41,6 +41,15 @@ pub trait Sink {
         size_hint: usize,
         fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
     ) -> Result<(), CallError>;
+    /// Several values, a Rust tuple (`return a, b` in Lua), filled by `fill`. A list in languages without multiple
+    /// returns.
+    fn multiple(
+        &mut self,
+        size_hint: usize,
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
+    ) -> Result<(), CallError> {
+        self.list(size_hint, fill)
+    }
 }
 
 /// The list being filled by [`Sink::list`].

@@ -536,3 +536,38 @@ impl IntoSink for Arc<dyn Callable> {
         ScriptTypeDescriptor::Function
     }
 }
+
+/// Tuples are several values (`return a, b` in Lua), through [`Sink::multiple`].
+macro_rules! impl_tuple {
+    ($(($T:ident, $value:ident, $resolved:ident)),*) => {
+        impl<$($T: IntoSink),*> IntoSink for ($($T,)*) {
+            type Resolved = ($($T::Resolved,)*);
+
+            unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+                // SAFETY: the caller's guarantee, for each value
+                unsafe { Ok(($($T::resolve(schema)?,)*)) }
+            }
+
+            unsafe fn into_sink(
+                self,
+                ($($resolved,)*): Self::Resolved,
+                sink: &mut dyn Sink,
+                frame: &Frame<'_>,
+            ) -> Result<(), CallError> {
+                let ($($value,)*) = self;
+                $(let mut $value = Some($value);)*
+                sink.multiple([$(stringify!($T)),*].len(), &mut |values| {
+                    // SAFETY: the caller's guarantee, for each value
+                    $(values.push(&mut |sink| unsafe { write_once(&mut $value, $resolved, sink, frame) })?;)*
+                    Ok(())
+                })
+            }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                ScriptTypeDescriptor::Tuple(vec![$($T::script_type()),*])
+            }
+        }
+    };
+}
+
+variadics_please::all_tuples!(impl_tuple, 1, 12, T, value, resolved);

@@ -31,6 +31,10 @@ pub enum ScriptTypeDescriptor {
     Rest(Box<ScriptTypeDescriptor>),
     /// A function, signature unknown
     Function,
+    /// Several values, returned together (`return a, b` in Lua)
+    Tuple(Vec<ScriptTypeDescriptor>),
+    /// Any value: kept as it is
+    Any,
 }
 
 /// A parameter of a function, as scripts see it.

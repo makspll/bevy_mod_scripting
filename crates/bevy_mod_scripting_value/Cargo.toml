@@ -1,0 +1,21 @@
+[package]
+name = "bevy_mod_scripting_value"
+description = "Script values kept past a call: callback arguments, event payloads, captured results"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme.workspace = true
+
+[dependencies]
+bevy_mod_scripting_call = { workspace = true }
+bevy_mod_scripting_reference = { workspace = true }
+bevy_mod_scripting_schema = { workspace = true }
+bevy_reflect = { workspace = true }
+
+[lints]
+workspace = true
