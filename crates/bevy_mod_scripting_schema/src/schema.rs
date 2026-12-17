@@ -2,16 +2,19 @@
 
 use std::{
     any::TypeId,
+    borrow::Cow,
     sync::atomic::{AtomicU32, Ordering},
 };
 
 use bevy_platform::collections::HashMap;
 
-use crate::{SymbolInterner, TypeIndex, TypeTable, type_table::MemberSlots};
+use crate::{
+    FunctionId, Member, MemberKey, SymbolInterner, TypeIndex, TypeTable, type_table::MemberSlots,
+};
 
 /// Every [`TypeTable`], indexed by [`TypeIndex`], and the [`SymbolInterner`] their names come from.
 ///
-/// Append-only: a table never changes once added, so what was resolved against it (a [`Place`](crate::Place)) stays
+/// Append-only: a table never changes once final, so what was resolved against it (a [`Place`](crate::Place)) stays
 /// valid. A new version of a type (a script type declared again) is a new table, at a new index.
 ///
 /// Open decision: how the hot path reaches it (a lock-free snapshot swapped on registration, a `RwLock` like the
@@ -20,8 +23,8 @@ use crate::{SymbolInterner, TypeIndex, TypeTable, type_table::MemberSlots};
 pub struct Schema {
     id: SchemaId,
     type_tables: Vec<TypeTable>,
-    /// Tables from this index on are still being built by a [source](crate::sources), which makes them final before it
-    /// returns
+    /// Tables from this index on are still being built (by a [source](crate::sources), then methods added), until
+    /// [`Schema::finalize_tables`]
     final_table_count: usize,
     type_index_by_type_id: HashMap<TypeId, TypeIndex>,
     symbols: SymbolInterner,
@@ -151,8 +154,31 @@ impl Schema {
         self.type_tables.get_mut(type_index.0 as usize)
     }
 
-    /// Makes every pending table final, building its member lookup.
-    pub(crate) fn finalize_tables(&mut self) {
+    /// Adds `function` to the pending table of `type_index` as the [`Member::Method`] `name`, in place of a field or
+    /// variant of that name: scripts reach both through one key (`v.length`, `v:length()`), methods win. `false` if
+    /// the table is final or missing.
+    pub fn insert_method(
+        &mut self,
+        type_index: TypeIndex,
+        name: impl Into<Cow<'static, str>>,
+        function: FunctionId,
+    ) -> bool {
+        let key = MemberKey::Name(self.symbols.intern(name));
+        let Some(type_table) = self.pending_table_mut(type_index) else {
+            return false;
+        };
+        let mut members = std::mem::take(&mut type_table.members).into_vec();
+        match members.binary_search_by_key(&key, |(member_key, _)| *member_key) {
+            Ok(position) => members[position].1 = Member::Method(function),
+            Err(position) => members.insert(position, (key, Member::Method(function))),
+        }
+        type_table.members = members.into();
+        true
+    }
+
+    /// Makes every pending table final, building its member lookup. Sources leave their tables pending so methods
+    /// can be added ([`Schema::insert_method`]); lookups in pending tables search instead of hashing.
+    pub fn finalize_tables(&mut self) {
         for type_table in &mut self.type_tables[self.final_table_count..] {
             type_table.member_slots =
                 MemberSlots::new(type_table.members.iter().map(|(member_key, _)| *member_key));

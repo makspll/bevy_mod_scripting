@@ -40,7 +40,7 @@ pub use sink::{ListSink, MapSink, Sink, SinkFill};
 #[cfg(test)]
 mod test {
     use super::*;
-    use bevy_mod_scripting_schema::Schema;
+    use bevy_mod_scripting_schema::{FunctionId, Member, MemberKey, Schema};
     use std::{any::TypeId, collections::HashMap, sync::Arc};
 
     /// A value written into a sink, for assertions.
@@ -258,21 +258,58 @@ mod test {
         assert!(registry.remove(&bms, "removed").is_some());
         assert!(!registry.contains(&bms, "removed"));
 
-        let schema = &*SCHEMA;
-        let mut functions = registry.freeze(schema).unwrap();
+        #[derive(bevy_reflect::Reflect)]
+        struct Named {
+            len: f32,
+        }
+        registry.register(FunctionScope::OnType(TypeId::of::<Named>()), "len", || 1i64);
+        let mut type_registry = bevy_reflect::TypeRegistry::new();
+        type_registry.register::<Named>();
+        let mut schema = Schema::default();
+        bevy_mod_scripting_schema::sources::reflection::insert_registered_types(
+            &mut schema,
+            &type_registry,
+            &mut bevy_ecs::world::World::new(),
+        );
+        let mut functions = registry.freeze(&mut schema).unwrap();
+        // methods are members of their type, over a field of the same name
+        let len = MemberKey::Name(schema.symbols().symbol_of("len").unwrap());
+        let member_of = |scope: &FunctionScope, type_id| {
+            let type_index = schema.type_index_of(type_id).unwrap();
+            let member = schema.type_table(type_index).unwrap().member(len).cloned();
+            assert_eq!(member, functions.id_of(scope, "len").map(Member::Method));
+        };
+        member_of(&on_type, TypeId::of::<f32>());
+        member_of(
+            &FunctionScope::OnType(TypeId::of::<Named>()),
+            TypeId::of::<Named>(),
+        );
+        let schema = &schema;
         let names: Vec<_> = functions
             .iter()
             .map(|(id, function)| (id.0, function.name.clone()))
             .collect();
-        assert_eq!(names, [(0, "len".into()), (1, "a".into()), (2, "b".into())]);
-        let replaced = functions
-            .get(bevy_mod_scripting_schema::FunctionId(1))
+        // `OnType` scopes first, in `TypeId` order
+        assert_eq!(
+            names,
+            [
+                (0, "len".into()),
+                (1, "len".into()),
+                (2, "a".into()),
+                (3, "b".into())
+            ]
+        );
+        let replaced = functions.get(FunctionId(2)).unwrap();
+        let (mut recorded, no_args): (_, &[Arg<'_>]) = (Recorded::Unit, &[]);
+        replaced
+            .callable
+            .call(&Frame::default(), &no_args, &mut recorded)
             .unwrap();
-        assert_eq!(call(&replaced.callable, &[]).unwrap(), Recorded::Integer(4));
+        assert_eq!(recorded, Recorded::Integer(4));
 
         // the signature comes from the conversions, docs and names from the registration
         let len = functions
-            .get(bevy_mod_scripting_schema::FunctionId(0))
+            .get(functions.id_of(&on_type, "len").unwrap())
             .unwrap();
         assert!(matches!(
             &len.signature.params[..],
@@ -287,17 +324,12 @@ mod test {
 
         assert!(matches!(
             functions.append(RegisteredFunction::new(bms, "a", || ()), schema),
-            Err(RegistryError::AlreadyRegistered(
-                bevy_mod_scripting_schema::FunctionId(1)
-            ))
+            Err(RegistryError::AlreadyRegistered(FunctionId(2)))
         ));
         assert!(matches!(
             functions.append(RegisteredFunction::new(on_type.clone(), "a", || ()), schema),
-            Ok(bevy_mod_scripting_schema::FunctionId(3))
+            Ok(FunctionId(4))
         ));
-        assert_eq!(
-            functions.id_of(&on_type, "a"),
-            Some(bevy_mod_scripting_schema::FunctionId(3))
-        );
+        assert_eq!(functions.id_of(&on_type, "a"), Some(FunctionId(4)));
     }
 }

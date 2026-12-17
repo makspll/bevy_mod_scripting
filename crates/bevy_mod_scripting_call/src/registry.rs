@@ -114,12 +114,21 @@ impl FunctionRegistry {
     }
 
     /// Ends registration: every function is resolved against `schema` and gets its [`FunctionId`], in scope then name
-    /// order.
-    pub fn freeze(self, schema: &Schema) -> Result<Functions, RegistryError> {
+    /// order. Functions on a type become [`Member::Method`](bevy_mod_scripting_schema::Member::Method)s of its table,
+    /// over a field of the same name, then every table is made final.
+    pub fn freeze(self, schema: &mut Schema) -> Result<Functions, RegistryError> {
         let mut frozen = Functions::default();
         for function in self.functions.into_values().flat_map(BTreeMap::into_values) {
             frozen.push(function, schema)?;
         }
+        for (id, function) in frozen.iter() {
+            if let FunctionScope::OnType(type_id) = function.scope
+                && let Some(type_index) = schema.type_index_of(type_id)
+            {
+                schema.insert_method(type_index, function.name.clone(), id);
+            }
+        }
+        schema.finalize_tables();
         Ok(frozen)
     }
 }
@@ -188,7 +197,8 @@ impl Functions {
         Ok(id)
     }
 
-    /// Adds a function after the freeze, under a name not taken yet, resolved against `schema`.
+    /// Adds a function after the freeze, under a name not taken yet, resolved against `schema`. Tables are final by
+    /// then: one on a type is found by [`Functions::id_of`], not as a member of the type.
     pub fn append(
         &mut self,
         function: RegisteredFunction,

@@ -957,6 +957,7 @@ mod test {
             insert_registered_types(&mut schema, &registry, &mut bevy_ecs::world::World::new())
                 .is_empty()
         );
+        schema.finalize_tables();
 
         let type_index_of = |type_id: TypeId| schema.type_index_of(type_id).unwrap();
         let place_from = |root_type: TypeIndex, path: Vec<Path>| {

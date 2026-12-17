@@ -125,6 +125,7 @@ fn benches(criterion: &mut Criterion) {
     register_overlays(&mut registry);
     let mut schema = Schema::default();
     assert!(insert_registered_types(&mut schema, &registry, &mut World::new()).is_empty());
+    schema.finalize_tables();
 
     let player = Player {
         name: "a".into(),

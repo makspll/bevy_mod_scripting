@@ -117,6 +117,7 @@ fn benches(criterion: &mut Criterion) {
     world.insert_resource(AppScriptFunctionRegistry::default());
     let mut schema = Schema::default();
     assert!(insert_registered_types(&mut schema, &registry.read(), &mut world).is_empty());
+    schema.finalize_tables();
     let reprs = ReprRegistry::default().build(&schema, &registry.read());
     let entity = world.spawn(Stats::default()).id();
 

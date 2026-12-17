@@ -31,7 +31,7 @@ use crate::{
 
 /// Builds the table of every type in `registry` which has none yet: from reflection, with offsets
 /// [`measured`](super::measured), each type's [`ReflectMemberAccess`] and its [overlay](super::layouts), then adds them
-/// all, final. Components and resources are registered in `world`, their ids kept in their tables. Returns what can't
+/// all, pending: methods are added next, then [`Schema::finalize_tables`]. Components and resources are registered in `world`, their ids kept in their tables. Returns what can't
 /// be applied as registered: report it, a field meant to be hidden or read-only isn't, a type meant to be reached by
 /// pointer isn't.
 pub fn insert_registered_types(
@@ -77,7 +77,6 @@ pub fn insert_registered_types(
         }
     }
     super::layouts::insert_overlay_layouts(schema, registry, &mut errors);
-    schema.finalize_tables();
     errors
 }
 
