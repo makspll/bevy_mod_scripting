@@ -12,9 +12,12 @@
 use crate::{Arg, ArgTable, CallError, Frame, FromArg, IntoSink, ReferenceArg, Sink};
 use bevy_ecs::ptr::{Ptr, PtrMut};
 use bevy_mod_scripting_reference::{Reference, ReferenceError};
-use bevy_mod_scripting_schema::{Backing, MemberKey, PlaceError, Schema, SchemaId, TypeIndex};
+use bevy_mod_scripting_schema::{
+    Backing, ElementKey, MemberKey, PlaceError, Schema, SchemaId, TypeIndex,
+};
+use bevy_platform::collections::HashMap as BevyHashMap;
 use bevy_reflect::{
-    PartialReflect, Reflect, TypeInfo, TypeRegistry,
+    PartialReflect, Reflect, ReflectMut, Type, TypeInfo, TypeRegistry,
     array::DynamicArray,
     enums::{DynamicEnum, DynamicVariant, VariantInfo},
     list::DynamicList,
@@ -22,7 +25,14 @@ use bevy_reflect::{
     set::{DynamicSet, Set},
     tuple::DynamicTuple,
 };
-use std::{any::TypeId, borrow::Cow, collections::HashMap, ffi::OsString, path::PathBuf};
+use std::{
+    any::{Any, TypeId},
+    borrow::Cow,
+    collections::HashMap,
+    collections::HashMap as StdHashMap,
+    ffi::OsString,
+    path::PathBuf,
+};
 
 /// How scripts see values of one type, see the [module docs](self).
 #[derive(Clone, Copy)]
@@ -38,6 +48,9 @@ pub enum ScriptRepr {
     },
     /// A reference into the value
     Reference,
+    /// A reference when read; written whole from a table through its conversion (`Vec<f32>`, `HashMap<String, f32>`),
+    /// without reflection. Otherwise as [`ScriptRepr::Reference`]
+    Container(ContainerRepr),
 }
 
 /// The typed conversions of a value type, see [`ReprRegistry::register_value`].
@@ -45,7 +58,11 @@ pub enum ScriptRepr {
 pub struct ValueRepr {
     read: unsafe fn(Ptr<'_>, &mut dyn Sink, &Frame<'_>) -> Result<(), CallError>,
     write: unsafe fn(&Frame<'_>, &Reference, Arg<'_>) -> Result<(), CallError>,
+    /// Into a value already write-claimed, an element of a list or array being written
+    write_in_place: unsafe fn(PtrMut<'_>, Arg<'_>, &Frame<'_>) -> Result<(), CallError>,
     boxed: fn(Arg<'_>, &Frame<'_>) -> Result<Box<dyn PartialReflect>, CallError>,
+    /// `size_of::<T>()`: the stride of arrays of it
+    size: usize,
 }
 
 impl ValueRepr {
@@ -56,9 +73,41 @@ impl ValueRepr {
         Self {
             read: read_value::<T>,
             write: write_value::<T>,
+            write_in_place: write_in_place_value::<T>,
+            boxed: boxed_value::<T>,
+            size: size_of::<T>(),
+        }
+    }
+}
+
+/// The typed conversions of a container of values, see [`ScriptRepr::Container`].
+#[derive(Clone, Copy)]
+pub struct ContainerRepr {
+    write: unsafe fn(&Frame<'_>, &Reference, Arg<'_>) -> Result<(), CallError>,
+    boxed: fn(Arg<'_>, &Frame<'_>) -> Result<Box<dyn PartialReflect>, CallError>,
+}
+
+impl ContainerRepr {
+    fn of<T: FromArg<Resolved: NothingResolved> + PartialReflect>() -> Self {
+        Self {
+            write: write_value::<T>,
             boxed: boxed_value::<T>,
         }
     }
+}
+
+/// What a conversion resolves to when nothing in it depends on the schema: `()`, or a map's `((), ())`.
+trait NothingResolved: Copy {
+    /// The only value
+    const NOTHING: Self;
+}
+
+impl NothingResolved for () {
+    const NOTHING: Self = ();
+}
+
+impl<A: NothingResolved, B: NothingResolved> NothingResolved for (A, B) {
+    const NOTHING: Self = (A::NOTHING, B::NOTHING);
 }
 
 /// # Safety
@@ -76,13 +125,13 @@ unsafe fn read_value<T: IntoSink<Resolved = ()> + Clone>(
 ///
 /// # Safety
 /// `reference` reaches a `T`.
-unsafe fn write_value<T: FromArg<Resolved = ()>>(
+unsafe fn write_value<T: FromArg<Resolved: NothingResolved>>(
     frame: &Frame<'_>,
     reference: &Reference,
     arg: Arg<'_>,
 ) -> Result<(), CallError> {
-    // SAFETY: `()` is what `T` resolves to whatever the schema
-    let converted = unsafe { T::from_arg(arg, (), frame) }?;
+    // SAFETY: what `T` resolves to doesn't depend on the schema
+    let converted = unsafe { T::from_arg(arg, T::Resolved::NOTHING, frame) }?;
     with_target(frame, reference, |target| {
         // SAFETY: the caller's guarantee
         *unsafe { target.deref_mut::<T>() } = converted;
@@ -90,24 +139,42 @@ unsafe fn write_value<T: FromArg<Resolved = ()>>(
     })
 }
 
-fn boxed_value<T: FromArg<Resolved = ()> + PartialReflect>(
+/// # Safety
+/// `target` points to a `T`, write-claimed.
+unsafe fn write_in_place_value<T: FromArg<Resolved = ()>>(
+    target: PtrMut<'_>,
+    arg: Arg<'_>,
+    frame: &Frame<'_>,
+) -> Result<(), CallError> {
+    // SAFETY: `()` is what `T` resolves to whatever the schema
+    let converted = unsafe { T::from_arg(arg, (), frame) }?;
+    // SAFETY: the caller's guarantee
+    *unsafe { target.deref_mut::<T>() } = converted;
+    Ok(())
+}
+
+fn boxed_value<T: FromArg<Resolved: NothingResolved> + PartialReflect>(
     arg: Arg<'_>,
     frame: &Frame<'_>,
 ) -> Result<Box<dyn PartialReflect>, CallError> {
-    // SAFETY: `()` is what `T` resolves to whatever the schema
-    Ok(Box::new(unsafe { T::from_arg(arg, (), frame) }?))
+    // SAFETY: what `T` resolves to doesn't depend on the schema
+    Ok(Box::new(unsafe {
+        T::from_arg(arg, T::Resolved::NOTHING, frame)
+    }?))
 }
 
 /// The value types, built into [`Reprs`] for a schema. By default the numbers, `bool`, `char`, `()` and the text
 /// types (`String`, `Cow<'static, str>`, `PathBuf`, `OsString`).
 pub struct ReprRegistry {
     values: HashMap<TypeId, ValueRepr>,
+    containers: HashMap<TypeId, ContainerRepr>,
 }
 
 impl Default for ReprRegistry {
     fn default() -> Self {
         let mut registry = Self {
             values: HashMap::new(),
+            containers: HashMap::new(),
         };
         registry
             .register_value::<i8>()
@@ -136,15 +203,29 @@ impl Default for ReprRegistry {
 }
 
 impl ReprRegistry {
-    /// Makes `T`, and `Option<T>`, value types: copied out of and into places by their conversions.
+    /// Makes `T`, and `Option<T>`, value types: copied out of and into places by their conversions. `Vec<T>` and
+    /// `HashMap<String, T>` (std's and bevy's) become typed [containers](ScriptRepr::Container).
     pub fn register_value<T>(&mut self) -> &mut Self
     where
         T: FromArg<Resolved = ()> + IntoSink<Resolved = ()> + Reflect + Clone,
         Option<T>: Reflect,
+        Vec<T>: Reflect,
+        StdHashMap<String, T>: Reflect,
+        BevyHashMap<String, T>: Reflect,
     {
         self.values.insert(TypeId::of::<T>(), ValueRepr::of::<T>());
         self.values
             .insert(TypeId::of::<Option<T>>(), ValueRepr::of::<Option<T>>());
+        self.containers
+            .insert(TypeId::of::<Vec<T>>(), ContainerRepr::of::<Vec<T>>());
+        self.containers.insert(
+            TypeId::of::<StdHashMap<String, T>>(),
+            ContainerRepr::of::<StdHashMap<String, T>>(),
+        );
+        self.containers.insert(
+            TypeId::of::<BevyHashMap<String, T>>(),
+            ContainerRepr::of::<BevyHashMap<String, T>>(),
+        );
         self
     }
 
@@ -172,6 +253,9 @@ impl ReprRegistry {
     fn repr_of(&self, schema: &Schema, type_info: &TypeInfo) -> ScriptRepr {
         if let Some(value) = self.values.get(&type_info.type_id()) {
             return ScriptRepr::Value(*value);
+        }
+        if let Some(container) = self.containers.get(&type_info.type_id()) {
+            return ScriptRepr::Container(*container);
         }
         if let TypeInfo::Enum(enum_info) = type_info
             && enum_info.type_path_table().module_path() == Some("core::option")
@@ -245,7 +329,7 @@ impl Reprs {
     ) -> Result<(), CallError> {
         self.check_schema(frame)?;
         match self.repr(reference.place().end_type()) {
-            ScriptRepr::Reference => {
+            ScriptRepr::Reference | ScriptRepr::Container(_) => {
                 sink.reference(reference.clone());
                 Ok(())
             }
@@ -274,7 +358,7 @@ impl Reprs {
                     .map_err(ReferenceError::from)?;
                 match self.repr(inner) {
                     // handed out unread, so check `Some` first
-                    ScriptRepr::Reference => {
+                    ScriptRepr::Reference | ScriptRepr::Container(_) => {
                         match self.is_some(frame, &some_reference, option_type)? {
                             true => sink.reference(some_reference),
                             false => sink.unit(),
@@ -321,8 +405,9 @@ impl Reprs {
         }
     }
 
-    /// Writes `value` into the place `reference` reaches: value types through their conversion, the others through
-    /// reflection, `value` read into an owned value first (so `t.a = t.b` on one root doesn't conflict).
+    /// Writes `value` into the place `reference` reaches: value types and typed containers through their conversion,
+    /// other lists, arrays, maps and sets from tables element by element (no dynamic value), the rest through reflection,
+    /// `value` read into an owned value first (so `t.a = t.b` on one root doesn't conflict).
     pub fn set(
         &self,
         frame: &Frame<'_>,
@@ -331,9 +416,21 @@ impl Reprs {
     ) -> Result<(), CallError> {
         self.check_schema(frame)?;
         let end_type = reference.place().end_type();
-        if let ScriptRepr::Value(repr) = self.repr(end_type) {
+        match (self.repr(end_type), value) {
             // SAFETY: the reference ends at the value type
-            return unsafe { (repr.write)(frame, reference, value) };
+            (ScriptRepr::Value(repr), value) => {
+                return unsafe { (repr.write)(frame, reference, value) };
+            }
+            // SAFETY: the reference ends at the container type
+            (ScriptRepr::Container(repr), Arg::Table(_)) => {
+                return unsafe { (repr.write)(frame, reference, value) };
+            }
+            (ScriptRepr::Reference, Arg::Table(table))
+                if self.set_from_table(frame, reference, end_type, table)? =>
+            {
+                return Ok(());
+            }
+            _ => {}
         }
         let converted = self.boxed(frame, end_type, value)?;
         let reflect_from_ptr = reflect_from_ptr(frame.schema()?, end_type)?;
@@ -367,12 +464,217 @@ impl Reprs {
                 let some = DynamicVariant::Tuple(DynamicTuple::from_iter([inner]));
                 Ok(self.option(type_index, DynamicEnum::new("Some", some)))
             }
-            (ScriptRepr::Reference, Arg::Reference(source)) => copied(frame, source),
+            (ScriptRepr::Container(container), Arg::Table(_)) => (container.boxed)(arg, frame),
+            (ScriptRepr::Reference | ScriptRepr::Container(_), Arg::Reference(source)) => {
+                copied(frame, source)
+            }
             (ScriptRepr::Reference, Arg::Table(table)) => {
                 self.built_from_table(frame, type_index, table)
             }
-            (ScriptRepr::Reference, arg) => Err(self.mismatch(type_index, arg)),
+            (ScriptRepr::Reference | ScriptRepr::Container(_), arg) => {
+                Err(self.mismatch(type_index, arg))
+            }
         }
+    }
+
+    /// Writes `table` into the list, array, map or set `reference` reaches, without building a dynamic one: elements
+    /// of value types in place through their conversion, others converted before claiming, then applied, pushed or
+    /// inserted. Like `try_apply`, a failing element leaves the ones before it written. `false` if `type_index` isn't
+    /// a container, or an element converted to a stand-in (a dynamic value): reflection may still convert those.
+    fn set_from_table(
+        &self,
+        frame: &Frame<'_>,
+        reference: &Reference,
+        type_index: TypeIndex,
+        table: &dyn ArgTable,
+    ) -> Result<bool, CallError> {
+        let schema = frame.schema()?;
+        let mismatch = || self.mismatch(type_index, Arg::Table(table));
+        match self.type_info(type_index) {
+            Some(TypeInfo::List(list)) => {
+                let element = element_index(schema, list.item_ty())?;
+                self.set_list(frame, reference, type_index, element, table)
+            }
+            // arrays have no `ReflectFromPtr`: values by stride, the rest each through its own place
+            Some(TypeInfo::Array(array)) => {
+                if table.len() != array.capacity() {
+                    return Err(mismatch());
+                }
+                let element = element_index(schema, array.item_ty())?;
+                if let ScriptRepr::Value(value) = self.repr(element) {
+                    with_target(frame, reference, |mut target| {
+                        for index in 0..table.len() {
+                            // SAFETY: the target is a concrete array of the element's value type (walks check
+                            // concrete types), its elements `size` apart
+                            let mut slot =
+                                unsafe { target.reborrow().byte_add(index * value.size) };
+                            // SAFETY: a value of the element's value type, write-claimed
+                            let found = table.with_index(index, &mut |arg| unsafe {
+                                (value.write_in_place)(slot.reborrow(), arg, frame)
+                            })?;
+                            if !found {
+                                return Err(CallError::MissingElement { index });
+                            }
+                        }
+                        Ok(())
+                    })?;
+                    return Ok(true);
+                }
+                // all converted first, so `a = {a[2], a[1]}` reads `a` before writing it
+                let elements = self.boxed_sequence(frame, element, table)?;
+                for (index, value) in elements.into_iter().enumerate() {
+                    let mut element_reference = reference.clone();
+                    element_reference
+                        .element(schema, ElementKey::Position(index))
+                        .map_err(ReferenceError::from)?;
+                    write_reflected(frame, &element_reference, element, |target| {
+                        target
+                            .try_apply(&*value)
+                            .map_err(|error| CallError::Custom(Box::new(error)))
+                    })?;
+                }
+                Ok(true)
+            }
+            Some(TypeInfo::Map(map)) => {
+                let key = element_index(schema, map.key_ty())?;
+                let value = element_index(schema, map.value_ty())?;
+                let entries = self.boxed_entries(frame, key, value, table)?;
+                let concrete = entries.iter().all(|(entry_key, entry_value)| {
+                    is_concrete(schema, key, &**entry_key)
+                        && is_concrete(schema, value, &**entry_value)
+                });
+                if !concrete {
+                    return Ok(false);
+                }
+                write_reflected(frame, reference, type_index, |target| {
+                    let ReflectMut::Map(target) = target.reflect_mut() else {
+                        return Err(mismatch());
+                    };
+                    target.drain();
+                    for (entry_key, entry_value) in entries {
+                        target.insert_boxed(entry_key, entry_value);
+                    }
+                    Ok(())
+                })
+                .map(|()| true)
+            }
+            Some(TypeInfo::Set(set)) => {
+                let element = element_index(schema, set.value_ty())?;
+                let elements = self.boxed_sequence(frame, element, table)?;
+                if !elements
+                    .iter()
+                    .all(|value| is_concrete(schema, element, &**value))
+                {
+                    return Ok(false);
+                }
+                write_reflected(frame, reference, type_index, |target| {
+                    let ReflectMut::Set(target) = target.reflect_mut() else {
+                        return Err(mismatch());
+                    };
+                    target.drain();
+                    for value in elements {
+                        target.insert_boxed(value);
+                    }
+                    Ok(())
+                })
+                .map(|()| true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// [`Reprs::set_from_table`] for a list of `element`s: values written in place, the rest applied.
+    fn set_list(
+        &self,
+        frame: &Frame<'_>,
+        reference: &Reference,
+        type_index: TypeIndex,
+        element: TypeIndex,
+        table: &dyn ArgTable,
+    ) -> Result<bool, CallError> {
+        let schema = frame.schema()?;
+        let length = table.len();
+        let mismatch = || self.mismatch(type_index, Arg::Table(table));
+        if let ScriptRepr::Value(value) = self.repr(element) {
+            // value conversions don't read the world, so they run under the claim
+            return write_reflected(frame, reference, type_index, |target| {
+                truncate(target, length).ok_or_else(mismatch)?;
+                for index in 0..length {
+                    let found = table.with_index(index, &mut |arg| match slot(target, index) {
+                        Some(slot) => {
+                            let slot = concrete_mut(schema, element, slot)?;
+                            // SAFETY: a value of the element's value type, under the target's write claim
+                            unsafe { (value.write_in_place)(slot, arg, frame) }
+                        }
+                        None => push(target, (value.boxed)(arg, frame)?).ok_or_else(mismatch),
+                    })?;
+                    if !found {
+                        return Err(CallError::MissingElement { index });
+                    }
+                }
+                Ok(())
+            })
+            .map(|()| true);
+        }
+        let elements = self.boxed_sequence(frame, element, table)?;
+        if !elements
+            .iter()
+            .all(|value| is_concrete(schema, element, &**value))
+        {
+            return Ok(false);
+        }
+        write_reflected(frame, reference, type_index, |target| {
+            truncate(target, length).ok_or_else(mismatch)?;
+            for (index, value) in elements.into_iter().enumerate() {
+                match slot(target, index) {
+                    Some(slot) => slot
+                        .try_apply(&*value)
+                        .map_err(|error| CallError::Custom(Box::new(error)))?,
+                    None => push(target, value).ok_or_else(mismatch)?,
+                }
+            }
+            Ok(())
+        })
+        .map(|()| true)
+    }
+
+    /// A table's sequence part as owned values of `element`.
+    fn boxed_sequence(
+        &self,
+        frame: &Frame<'_>,
+        element: TypeIndex,
+        table: &dyn ArgTable,
+    ) -> Result<Vec<Box<dyn PartialReflect>>, CallError> {
+        let mut elements = Vec::with_capacity(table.len());
+        for index in 0..table.len() {
+            let found = table.with_index(index, &mut |arg| {
+                elements.push(self.boxed(frame, element, arg)?);
+                Ok(())
+            })?;
+            if !found {
+                return Err(CallError::MissingElement { index });
+            }
+        }
+        Ok(elements)
+    }
+
+    /// A table's entries as owned keys of `key` and values of `value`.
+    fn boxed_entries(
+        &self,
+        frame: &Frame<'_>,
+        key: TypeIndex,
+        value: TypeIndex,
+        table: &dyn ArgTable,
+    ) -> Result<Vec<(Box<dyn PartialReflect>, Box<dyn PartialReflect>)>, CallError> {
+        let mut entries = Vec::new();
+        table.for_each(&mut |entry_key, entry_value| {
+            entries.push((
+                self.boxed(frame, key, entry_key)?,
+                self.boxed(frame, value, entry_value)?,
+            ));
+            Ok(())
+        })?;
+        Ok(entries)
     }
 
     fn option(&self, type_index: TypeIndex, mut option: DynamicEnum) -> Box<dyn PartialReflect> {
@@ -388,67 +690,128 @@ impl Reprs {
         table: &dyn ArgTable,
     ) -> Result<Box<dyn PartialReflect>, CallError> {
         let schema = frame.schema()?;
-        let type_index_of = |type_id: TypeId, type_path: &'static str| {
-            schema
-                .type_index_of(type_id)
-                .ok_or(CallError::NoTypeTable(type_path))
-        };
-        let sequence = |element: TypeIndex| {
-            let mut elements = Vec::with_capacity(table.len());
-            for index in 0..table.len() {
-                table.with_index(index, &mut |arg| {
-                    elements.push(self.boxed(frame, element, arg)?);
-                    Ok(())
-                })?;
-            }
-            Ok::<_, CallError>(elements)
-        };
         let type_info = self.type_info(type_index);
         Ok(match type_info {
             Some(TypeInfo::List(list)) => {
-                let item = list.item_ty();
+                let element = element_index(schema, list.item_ty())?;
                 let mut dynamic = DynamicList::default();
-                for element in sequence(type_index_of(item.id(), item.path())?)? {
-                    dynamic.push_box(element);
+                for value in self.boxed_sequence(frame, element, table)? {
+                    dynamic.push_box(value);
                 }
                 dynamic.set_represented_type(type_info);
                 Box::new(dynamic)
             }
             Some(TypeInfo::Array(array)) => {
-                let item = array.item_ty();
-                let elements = sequence(type_index_of(item.id(), item.path())?)?;
+                let element = element_index(schema, array.item_ty())?;
+                let elements = self.boxed_sequence(frame, element, table)?;
                 let mut dynamic = DynamicArray::new(elements.into_boxed_slice());
                 dynamic.set_represented_type(type_info);
                 Box::new(dynamic)
             }
             Some(TypeInfo::Set(set)) => {
-                let item = set.value_ty();
+                let element = element_index(schema, set.value_ty())?;
                 let mut dynamic = DynamicSet::default();
-                for element in sequence(type_index_of(item.id(), item.path())?)? {
-                    dynamic.insert_boxed(element);
+                for value in self.boxed_sequence(frame, element, table)? {
+                    dynamic.insert_boxed(value);
                 }
                 dynamic.set_represented_type(type_info);
                 Box::new(dynamic)
             }
             Some(TypeInfo::Map(map)) => {
-                let (key, value) = (map.key_ty(), map.value_ty());
-                let (key_type, value_type) = (
-                    type_index_of(key.id(), key.path())?,
-                    type_index_of(value.id(), value.path())?,
-                );
+                let key = element_index(schema, map.key_ty())?;
+                let value = element_index(schema, map.value_ty())?;
                 let mut dynamic = DynamicMap::default();
-                table.for_each(&mut |key, value| {
-                    dynamic.insert_boxed(
-                        self.boxed(frame, key_type, key)?,
-                        self.boxed(frame, value_type, value)?,
-                    );
-                    Ok(())
-                })?;
+                for (entry_key, entry_value) in self.boxed_entries(frame, key, value, table)? {
+                    dynamic.insert_boxed(entry_key, entry_value);
+                }
                 dynamic.set_represented_type(type_info);
                 Box::new(dynamic)
             }
             _ => return Err(self.mismatch(type_index, Arg::Table(table))),
         })
+    }
+}
+
+/// The type index of a container's element (or key) type.
+fn element_index(schema: &Schema, element: Type) -> Result<TypeIndex, CallError> {
+    schema
+        .type_index_of(element.id())
+        .ok_or(CallError::NoTypeTable(element.path()))
+}
+
+/// Whether `value` is of the concrete type of `type_index`, which lists, maps and sets take without converting
+/// (they panic on a stand-in they can't convert).
+fn is_concrete(schema: &Schema, type_index: TypeIndex, value: &dyn PartialReflect) -> bool {
+    value.try_as_reflect().is_some_and(|value| {
+        Some(<dyn Any>::type_id(value.as_any())) == table_type_id(schema, type_index)
+    })
+}
+
+/// A pointer to `value`, checked to be of the concrete type of `type_index`. Taken from its `dyn Any`, whose type id
+/// can't differ from what it points to (unlike a `Reflect` impl's `as_any`, which may hand out a field).
+fn concrete_mut<'a>(
+    schema: &Schema,
+    type_index: TypeIndex,
+    value: &'a mut dyn PartialReflect,
+) -> Result<PtrMut<'a>, CallError> {
+    let table_type_id = table_type_id(schema, type_index);
+    value
+        .try_as_reflect_mut()
+        .map(Reflect::as_any_mut)
+        .filter(|any| Some(<dyn Any>::type_id(&**any)) == table_type_id)
+        .map(PtrMut::from)
+        .ok_or(ReferenceError::from(PlaceError::NotConcrete(type_index)).into())
+}
+
+/// The Rust type of `type_index`'s table.
+fn table_type_id(schema: &Schema, type_index: TypeIndex) -> Option<TypeId> {
+    schema
+        .type_table(type_index)
+        .and_then(|table| table.backing.type_id())
+}
+
+/// Runs `write` with the value `reference` reaches, of `type_index`, by reflection, its root write-claimed meanwhile.
+fn write_reflected(
+    frame: &Frame<'_>,
+    reference: &Reference,
+    type_index: TypeIndex,
+    write: impl FnOnce(&mut dyn PartialReflect) -> Result<(), CallError>,
+) -> Result<(), CallError> {
+    let reflect_from_ptr = reflect_from_ptr(frame.schema()?, type_index)?;
+    with_target(frame, reference, |target| {
+        // SAFETY: the target is of the type `reflect_from_ptr` is for, written for the closure only
+        let target = unsafe { &mut *reflect_from_ptr(target.as_ptr().cast()) };
+        write(target.as_partial_reflect_mut())
+    })
+}
+
+/// Pops a list down to `length`. `None` if not a list.
+fn truncate(target: &mut dyn PartialReflect, length: usize) -> Option<()> {
+    let ReflectMut::List(list) = target.reflect_mut() else {
+        return None;
+    };
+    while list.len() > length {
+        list.pop();
+    }
+    Some(())
+}
+
+/// The element at `index` of a list.
+fn slot(target: &mut dyn PartialReflect, index: usize) -> Option<&mut dyn PartialReflect> {
+    match target.reflect_mut() {
+        ReflectMut::List(list) => list.get_mut(index),
+        _ => None,
+    }
+}
+
+/// Appends a value of the list's concrete element type. `None` if not a list.
+fn push(target: &mut dyn PartialReflect, value: Box<dyn PartialReflect>) -> Option<()> {
+    match target.reflect_mut() {
+        ReflectMut::List(list) => {
+            list.push(value);
+            Some(())
+        }
+        _ => None,
     }
 }
 

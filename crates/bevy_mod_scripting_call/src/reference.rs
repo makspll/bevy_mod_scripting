@@ -313,7 +313,7 @@ mod test {
     };
     use bevy_mod_scripting_world::{WorldAccessGuard, WorldGuard};
     use bevy_reflect::Reflect;
-    use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};
+    use std::{any::Any, cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
     #[derive(Asset, Reflect)]
     #[reflect(Asset)]
@@ -342,6 +342,10 @@ mod test {
         base: Bonus,
         history: Vec<f32>,
         nested: Option<Option<f32>>,
+        array: [f32; 2],
+        bonuses: Vec<Bonus>,
+        pair: [Bonus; 2],
+        by_level: BTreeMap<u32, f32>,
     }
 
     #[derive(Reflect, Clone, Debug, Default, PartialEq)]
@@ -651,20 +655,51 @@ mod test {
             reprs.set(&frame, &bonus, Arg::Unit).unwrap();
             assert!(get(&bonus).unwrap().nil);
 
-            // lists from tables
-            let history = field(&loadout, "history");
+            // containers from tables: `Vec<f32>` by its conversion, the others element by element
             let table = crate::test::Table {
                 sequence: &[Arg::Float(1.0), Arg::Integer(2)],
                 entries: &[],
             };
-            reprs.set(&frame, &history, Arg::Table(&table)).unwrap();
+            for name in ["history", "array"] {
+                reprs
+                    .set(&frame, &field(&loadout, name), Arg::Table(&table))
+                    .unwrap();
+            }
+            let short = crate::test::Table {
+                sequence: &[Arg::Float(1.0)],
+                entries: &[],
+            };
+            assert!(matches!(
+                reprs.set(&frame, &field(&loadout, "array"), Arg::Table(&short)),
+                Err(CallError::Mismatch { .. })
+            ));
+            let copies = crate::test::Table {
+                sequence: &[Arg::reference(&base), Arg::reference(&base)],
+                entries: &[],
+            };
+            let bonuses = field(&loadout, "bonuses");
+            reprs.set(&frame, &bonuses, Arg::Table(&copies)).unwrap();
+            reprs.set(&frame, &bonuses, Arg::Table(&copies)).unwrap();
+            reprs
+                .set(&frame, &field(&loadout, "pair"), Arg::Table(&copies))
+                .unwrap();
+            let levels = crate::test::Table {
+                sequence: &[],
+                entries: &[(Arg::Integer(3), Arg::Float(1.5))],
+            };
+            reprs
+                .set(&frame, &field(&loadout, "by_level"), Arg::Table(&levels))
+                .unwrap();
         });
         let health = world.get::<Health>(entity).unwrap();
         assert_eq!((health.current, health.max), (4.0, 12.0));
         let loadout = world.get::<Loadout>(entity).unwrap();
         assert_eq!(
-            (loadout.cap, &loadout.bonus, &loadout.history),
-            (Some(3.0), &None, &vec![1.0, 2.0])
+            (loadout.cap, &loadout.bonus, &loadout.history, loadout.array),
+            (Some(3.0), &None, &vec![1.0, 2.0], [1.0, 2.0])
         );
+        assert_eq!(loadout.bonuses, vec![Bonus { amount: 1.0 }; 2]);
+        assert_eq!(loadout.pair, [Bonus { amount: 1.0 }, Bonus { amount: 1.0 }]);
+        assert_eq!(loadout.by_level, BTreeMap::from([(3, 1.5)]));
     }
 }
