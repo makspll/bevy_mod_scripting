@@ -4,9 +4,9 @@
 use bevy_ecs::{entity::Entity, reflect::AppTypeRegistry, world::World};
 use bevy_math::Vec2;
 use bevy_mod_scripting_bindings::{
-    InteropError, ReflectReference, ScriptQueryBuilder, WorldExtensions, WorldGuard,
-    conversions::from::{M, R, V},
-    function::{generics::ValueOf, script_function::FunctionCallContext},
+    CallError, FunctionCallContext, Reference, ScriptQueryBuilder, WorldExtensions,
+    function::generics::ValueOf,
+    {M, R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_window::{PrimaryWindow, Window};
@@ -14,13 +14,14 @@ use bevy_window::{PrimaryWindow, Window};
 use crate::component_registration;
 
 /// The entity of the primary window, or nil if there is none.
-fn primary_window_entity(world: &WorldGuard) -> Result<Option<Entity>, InteropError> {
-    let Some(primary) = component_registration::<PrimaryWindow>(world) else {
+fn primary_window_entity(ctxt: FunctionCallContext) -> Result<Option<Entity>, CallError> {
+    let world = ctxt.world()?;
+    let Some(primary) = component_registration::<PrimaryWindow>(&world) else {
         return Ok(None);
     };
     let mut query = ScriptQueryBuilder::new();
     query.with_component(primary);
-    if let Some(result) = world.query(query)?.into_iter().next() {
+    if let Some(result) = world.query(ctxt.schema()?, query)?.into_iter().next() {
         return Ok(Some(result.entity));
     }
     Ok(None)
@@ -70,24 +71,24 @@ impl Window {
     }
 
     /// Moves the cursor to the position in logical pixels, or hides it outside the window when given nil.
-    fn set_cursor_position(mut _self: M<Window>, position: Option<R<Vec2>>) {
+    fn set_cursor_position(mut _self: M<Window>, position: Option<V<Vec2>>) {
         _self.set_cursor_position(position.map(|position| *position));
     }
 
     /// The primary window, or nil if there is none.
-    fn primary(ctxt: FunctionCallContext) -> Result<Option<ValueOf<Window>>, InteropError> {
-        let world = ctxt.world()?;
-        match primary_window_entity(&world)? {
-            Some(entity) => Ok(Some(ValueOf::new(ReflectReference::new_component_ref::<
-                Window,
-            >(entity, world.clone())?))),
+    fn primary(ctxt: FunctionCallContext) -> Result<Option<ValueOf<Window>>, CallError> {
+        match primary_window_entity(ctxt)? {
+            Some(entity) => Ok(Some(ValueOf::new(Reference::component::<Window>(
+                entity,
+                ctxt.schema()?,
+            )?))),
             None => Ok(None),
         }
     }
 
     /// The entity of the primary window, or nil if there is none.
-    fn primary_entity(ctxt: FunctionCallContext) -> Result<Option<V<Entity>>, InteropError> {
-        Ok(primary_window_entity(&ctxt.world()?)?.map(V))
+    fn primary_entity(ctxt: FunctionCallContext) -> Result<Option<V<Entity>>, CallError> {
+        Ok(primary_window_entity(ctxt)?.map(V))
     }
 }
 

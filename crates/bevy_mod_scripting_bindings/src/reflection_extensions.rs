@@ -8,7 +8,7 @@ use std::{
 use bevy_mod_scripting_world::WorldGuard;
 use bevy_reflect::{PartialReflect, Reflect, ReflectFromReflect, ReflectMut, ReflectRef, TypeInfo};
 
-use crate::{ReflectReference, error::InteropError};
+use crate::error::CallError;
 
 /// Extension trait for [`PartialReflect`] providing additional functionality for working with specific types.
 pub trait PartialReflectExt {
@@ -16,13 +16,13 @@ pub trait PartialReflectExt {
     fn try_map_get(
         &self,
         key: &dyn PartialReflect,
-    ) -> Result<Option<&dyn PartialReflect>, InteropError>;
+    ) -> Result<Option<&dyn PartialReflect>, CallError>;
 
     /// Try to remove the value at the given key, if the type supports removing with the given key.
     fn try_remove_boxed(
         &mut self,
         key: Box<dyn PartialReflect>,
-    ) -> Result<Option<Box<dyn PartialReflect>>, InteropError>;
+    ) -> Result<Option<Box<dyn PartialReflect>>, CallError>;
 
     /// Convert index keys to 0-indexed keys if this type is an index key.
     fn convert_to_0_indexed_key(&mut self);
@@ -31,60 +31,55 @@ pub trait PartialReflectExt {
     fn from_reflect_or_clone(
         reflect: &dyn PartialReflect,
         world: WorldGuard,
-    ) -> Result<Box<dyn PartialReflect>, InteropError>;
-
-    /// Allocate a new boxed reflect reference from a boxed reflect.
-    fn allocate(boxed: Box<dyn Reflect>, world: WorldGuard) -> ReflectReference;
+    ) -> Result<Box<dyn PartialReflect>, CallError>;
 
     /// Check if the represented type is from the given crate and has the given type identifier,
     /// returns false if not representing any type or if the type is not from the given crate or does not have the given type identifier.
     fn is_type(&self, crate_name: Option<&str>, type_ident: &str) -> bool;
 
     /// Equivalent to [`PartialReflectExt::is_type`] but returns an appropriate error if the type is not the expected one.  
-    fn expect_type(&self, crate_name: Option<&str>, type_ident: &str) -> Result<(), InteropError>;
+    fn expect_type(&self, crate_name: Option<&str>, type_ident: &str) -> Result<(), CallError>;
 
     /// If the type is an option, returns either the inner value or None if the option is None.
     /// Errors if the type is not an option.
-    fn as_option(&self) -> Result<Option<&dyn PartialReflect>, InteropError>;
+    fn as_option(&self) -> Result<Option<&dyn PartialReflect>, CallError>;
 
     /// Similar to [`PartialReflectExt::as_option`] but for mutable references.
-    fn as_option_mut(&mut self) -> Result<Option<&mut dyn PartialReflect>, InteropError>;
+    fn as_option_mut(&mut self) -> Result<Option<&mut dyn PartialReflect>, CallError>;
 
     /// If the type is an iterable list-like type, returns an iterator over the elements.
-    fn as_list(&self) -> Result<impl Iterator<Item = &dyn PartialReflect>, InteropError>;
+    fn as_list(&self) -> Result<impl Iterator<Item = &dyn PartialReflect>, CallError>;
 
     /// If the type is a usize, returns the value as a usize otherwise throws a convenient error
-    fn as_usize(&self) -> Result<usize, InteropError>;
+    fn as_usize(&self) -> Result<usize, CallError>;
 
     /// If the type is an iterable list-like type, sets the elements of the list to the elements of the other list-like type.
     /// This acts as a set operation, so the left list will have the same length as the right list after this operation.
-    fn set_as_list<
-        F: Fn(&mut dyn PartialReflect, &dyn PartialReflect) -> Result<(), InteropError>,
-    >(
+    fn set_as_list<F: Fn(&mut dyn PartialReflect, &dyn PartialReflect) -> Result<(), CallError>>(
         &mut self,
         other: Box<dyn PartialReflect>,
         apply: F,
-    ) -> Result<(), InteropError>;
+    ) -> Result<(), CallError>;
 
     /// Inserts into the type at the given key, if the type supports inserting with the given key
     fn try_insert_boxed(
         &mut self,
         index: Box<dyn PartialReflect>,
         value: Box<dyn PartialReflect>,
-    ) -> Result<(), InteropError>;
+    ) -> Result<(), CallError>;
 
     /// Tries to insert the given value into the type, if the type is a container type.
     /// The insertion will happen at the natural `end` of the container.
     /// For lists, this is the length of the list.
     /// For sets, this will simply insert the value into the set.
     /// For maps, there is no natural `end`, so the push will error out
-    fn try_push_boxed(&mut self, value: Box<dyn PartialReflect>) -> Result<(), InteropError>;
+    fn try_push_boxed(&mut self, value: Box<dyn PartialReflect>) -> Result<(), CallError>;
 
     /// If the type has a natural last element to pop, pops the last element and returns it as a boxed value.
-    fn try_pop_boxed(&mut self) -> Result<Box<dyn PartialReflect>, InteropError>;
+    fn try_pop_boxed(&mut self) -> Result<Box<dyn PartialReflect>, CallError>;
 
     /// If the type is a container type, empties the contents
-    fn try_clear(&mut self) -> Result<(), InteropError>;
+    fn try_clear(&mut self) -> Result<(), CallError>;
 
     /// If the type is a container type, returns the type id of the elements in the container.
     /// For maps, this is the type id of the values.
@@ -99,7 +94,7 @@ pub trait PartialReflectExt {
     fn from_reflect(
         reflect: &dyn PartialReflect,
         world: WorldGuard,
-    ) -> Result<Box<dyn Reflect>, InteropError>;
+    ) -> Result<Box<dyn Reflect>, CallError>;
 }
 
 impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
@@ -110,9 +105,9 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
         })
     }
 
-    fn expect_type(&self, crate_name: Option<&str>, type_ident: &str) -> Result<(), InteropError> {
+    fn expect_type(&self, crate_name: Option<&str>, type_ident: &str) -> Result<(), CallError> {
         if !self.is_type(crate_name, type_ident) {
-            return Err(InteropError::string_type_mismatch(
+            return Err(CallError::string_type_mismatch(
                 type_ident.to_owned(),
                 self.get_represented_type_info().map(|ti| ti.type_id()),
             ));
@@ -120,7 +115,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
         Ok(())
     }
 
-    fn as_option(&self) -> Result<Option<&dyn PartialReflect>, InteropError> {
+    fn as_option(&self) -> Result<Option<&dyn PartialReflect>, CallError> {
         if let ReflectRef::Enum(e) = self.reflect_ref()
             && e.is_type(Some("core"), "Option")
         {
@@ -131,13 +126,13 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
             }
         }
 
-        Err(InteropError::string_type_mismatch(
+        Err(CallError::string_type_mismatch(
             "Option<T>".to_owned(),
             self.get_represented_type_info().map(|ti| ti.type_id()),
         ))
     }
 
-    fn as_option_mut(&mut self) -> Result<Option<&mut dyn PartialReflect>, InteropError> {
+    fn as_option_mut(&mut self) -> Result<Option<&mut dyn PartialReflect>, CallError> {
         let type_info = self.get_represented_type_info().map(|ti| ti.type_path());
         match self.reflect_mut() {
             ReflectMut::Enum(e) => {
@@ -147,31 +142,29 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
                     Ok(None)
                 }
             }
-            _ => Err(InteropError::string_type_mismatch(
+            _ => Err(CallError::string_type_mismatch(
                 "Option<T>".to_owned(),
                 type_info.map(|t| t.type_id()),
             )),
         }
     }
 
-    fn as_list(&self) -> Result<impl Iterator<Item = &dyn PartialReflect>, InteropError> {
+    fn as_list(&self) -> Result<impl Iterator<Item = &dyn PartialReflect>, CallError> {
         if let ReflectRef::List(l) = self.reflect_ref() {
             Ok(l.iter())
         } else {
-            Err(InteropError::string_type_mismatch(
+            Err(CallError::string_type_mismatch(
                 "List<T>".to_owned(),
                 self.get_represented_type_info().map(|ti| ti.type_id()),
             ))
         }
     }
 
-    fn set_as_list<
-        F: Fn(&mut dyn PartialReflect, &dyn PartialReflect) -> Result<(), InteropError>,
-    >(
+    fn set_as_list<F: Fn(&mut dyn PartialReflect, &dyn PartialReflect) -> Result<(), CallError>>(
         &mut self,
         mut other: Box<dyn PartialReflect>,
         apply: F,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         match (self.reflect_mut(), other.reflect_mut()) {
             (ReflectMut::List(l), ReflectMut::List(r)) => {
                 let to_be_inserted_elems = max(r.len() as isize - l.len() as isize, 0) as usize;
@@ -200,29 +193,29 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
                     let right = r.get(i);
                     match (left, right) {
                         (Some(left), Some(right)) => apply(left, right)?,
-                        _ => return Err(InteropError::invariant("set_as_list failed")),
+                        _ => return Err(CallError::invariant("set_as_list failed")),
                     };
                 }
 
                 Ok(())
             }
-            (ReflectMut::List(_), _) => Err(InteropError::string_type_mismatch(
+            (ReflectMut::List(_), _) => Err(CallError::string_type_mismatch(
                 "List<T>".to_owned(),
                 other.get_represented_type_info().map(|ti| ti.type_id()),
             )),
-            (_, _) => Err(InteropError::string_type_mismatch(
+            (_, _) => Err(CallError::string_type_mismatch(
                 "List<T>".to_owned(),
                 self.get_represented_type_info().map(|ti| ti.type_id()),
             )),
         }
     }
 
-    fn as_usize(&self) -> Result<usize, InteropError> {
+    fn as_usize(&self) -> Result<usize, CallError> {
         self.as_partial_reflect()
             .try_downcast_ref::<usize>()
             .copied()
             .ok_or_else(|| {
-                InteropError::type_mismatch(
+                CallError::type_mismatch(
                     TypeId::of::<usize>(),
                     self.get_represented_type_info().map(|ti| ti.type_id()),
                 )
@@ -233,7 +226,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
         &mut self,
         key: Box<dyn PartialReflect>,
         value: Box<dyn PartialReflect>,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         match self.reflect_mut() {
             ReflectMut::List(l) => {
                 l.insert(key.as_usize()?, value);
@@ -247,7 +240,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
                 s.insert_boxed(value);
                 Ok(())
             }
-            _ => Err(InteropError::unsupported_operation(
+            _ => Err(CallError::unsupported_operation(
                 self.get_represented_type_info().map(|ti| ti.type_id()),
                 Some(value),
                 "insert".to_owned(),
@@ -255,7 +248,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
         }
     }
 
-    fn try_push_boxed(&mut self, value: Box<dyn PartialReflect>) -> Result<(), InteropError> {
+    fn try_push_boxed(&mut self, value: Box<dyn PartialReflect>) -> Result<(), CallError> {
         match self.reflect_mut() {
             ReflectMut::List(l) => {
                 l.push(value);
@@ -265,7 +258,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
                 s.insert_boxed(value);
                 Ok(())
             }
-            _ => Err(InteropError::unsupported_operation(
+            _ => Err(CallError::unsupported_operation(
                 self.get_represented_type_info().map(|ti| ti.type_id()),
                 Some(value),
                 "push".to_owned(),
@@ -282,7 +275,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
         }
     }
 
-    fn try_clear(&mut self) -> Result<(), InteropError> {
+    fn try_clear(&mut self) -> Result<(), CallError> {
         match self.reflect_mut() {
             ReflectMut::List(l) => {
                 let _ = l.drain();
@@ -296,7 +289,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
                 let _ = s.drain();
                 Ok(())
             }
-            _ => Err(InteropError::unsupported_operation(
+            _ => Err(CallError::unsupported_operation(
                 self.get_represented_type_info().map(|ti| ti.type_id()),
                 None,
                 "clear".to_owned(),
@@ -307,10 +300,10 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
     fn try_map_get(
         &self,
         key: &dyn PartialReflect,
-    ) -> Result<Option<&dyn PartialReflect>, InteropError> {
+    ) -> Result<Option<&dyn PartialReflect>, CallError> {
         match self.reflect_ref() {
             ReflectRef::Map(m) => Ok(m.get(key)),
-            _ => Err(InteropError::unsupported_operation(
+            _ => Err(CallError::unsupported_operation(
                 self.get_represented_type_info().map(|ti| ti.type_id()),
                 None,
                 "map_get".to_owned(),
@@ -318,16 +311,16 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
         }
     }
 
-    fn try_pop_boxed(&mut self) -> Result<Box<dyn PartialReflect>, InteropError> {
+    fn try_pop_boxed(&mut self) -> Result<Box<dyn PartialReflect>, CallError> {
         match self.reflect_mut() {
             ReflectMut::List(l) => l.pop().ok_or_else(|| {
-                InteropError::unsupported_operation(
+                CallError::unsupported_operation(
                     self.get_represented_type_info().map(|ti| ti.type_id()),
                     None,
                     "pop from empty list".to_owned(),
                 )
             }),
-            _ => Err(InteropError::unsupported_operation(
+            _ => Err(CallError::unsupported_operation(
                 self.get_represented_type_info().map(|ti| ti.type_id()),
                 None,
                 "pop".to_owned(),
@@ -338,7 +331,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
     fn try_remove_boxed(
         &mut self,
         key: Box<dyn PartialReflect>,
-    ) -> Result<Option<Box<dyn PartialReflect>>, InteropError> {
+    ) -> Result<Option<Box<dyn PartialReflect>>, CallError> {
         match self.reflect_mut() {
             ReflectMut::List(l) => Ok(Some(l.remove(key.as_usize()?))),
             ReflectMut::Map(m) => Ok(m.remove(key.as_partial_reflect())),
@@ -346,7 +339,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
                 let removed = s.remove(key.as_partial_reflect());
                 Ok(removed.then_some(key))
             }
-            _ => Err(InteropError::unsupported_operation(
+            _ => Err(CallError::unsupported_operation(
                 self.get_represented_type_info().map(|ti| ti.type_id()),
                 Some(key),
                 "remove".to_owned(),
@@ -377,9 +370,9 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
     fn from_reflect(
         reflect: &dyn PartialReflect,
         world: WorldGuard,
-    ) -> Result<Box<dyn Reflect>, InteropError> {
+    ) -> Result<Box<dyn Reflect>, CallError> {
         let type_info = reflect.get_represented_type_info().ok_or_else(|| {
-            InteropError::failed_from_reflect(
+            CallError::failed_from_reflect(
                 None,
                 "tried to construct a concrete type from dynamic type with no type information"
                     .to_owned(),
@@ -392,13 +385,10 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
 
         let from_reflect_type_data: &ReflectFromReflect =
             type_registry.get_type_data(type_id).ok_or_else(|| {
-                InteropError::missing_type_data(type_id, "ReflectFromReflect".to_owned())
+                CallError::missing_type_data(type_id, "ReflectFromReflect".to_owned())
             })?;
         from_reflect_type_data.from_reflect(reflect).ok_or_else(|| {
-            InteropError::failed_from_reflect(
-                Some(type_id),
-                "from_reflect returned None".to_owned(),
-            )
+            CallError::failed_from_reflect(Some(type_id), "from_reflect returned None".to_owned())
         })
     }
 
@@ -406,7 +396,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
     fn from_reflect_or_clone(
         reflect: &dyn PartialReflect,
         world: WorldGuard,
-    ) -> Result<Box<dyn PartialReflect>, InteropError> {
+    ) -> Result<Box<dyn PartialReflect>, CallError> {
         // try from reflect
         match <dyn PartialReflect>::from_reflect(reflect, world.clone()) {
             Ok(v) => Ok(v.into_partial_reflect()),
@@ -414,16 +404,12 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
                 .reflect_clone()
                 .map(|v| v.into_partial_reflect())
                 .map_err(|e| {
-                    InteropError::failed_from_reflect(
+                    CallError::failed_from_reflect(
                         reflect.get_represented_type_info().map(|ti| ti.type_id()),
                         e.to_string(),
                     )
                 }),
         }
-    }
-
-    fn allocate(boxed: Box<dyn Reflect>, _world: WorldGuard) -> ReflectReference {
-        ReflectReference::new_allocated_boxed(boxed)
     }
 }
 

@@ -5,15 +5,12 @@
 
 use std::any::TypeId;
 
-use bevy_mod_scripting_bindings::{
-    docgen::typed_through::{ThroughTypeInfo, primitive_kind_of},
-    function::generics::is_generic_marker,
-};
+use bevy_mod_scripting_bindings::{ScriptTypeDescriptor, function::generics::is_generic_marker};
 use bevy_platform::collections::HashSet;
 use bevy_reflect::{GenericInfo, TypeInfo, TypeRegistry, Typed};
 use ladfile::*;
 
-use crate::LadFileBuilder;
+use crate::{LadFileBuilder, primitive_kind_of};
 
 /// Whether the type stands for a generic parameter when declaring a generic type, see [`LadFileBuilder::add_generic_type`].
 pub(crate) fn is_param_marker(type_registry: &TypeRegistry, type_id: TypeId) -> bool {
@@ -29,18 +26,30 @@ pub(crate) fn marker_param(type_path: &str) -> LadNamedType {
 }
 
 /// The types a description names, i.e. `Handle<A>` in `Option<Handle<A>>`.
-pub(crate) fn named_type_infos(through_type: &ThroughTypeInfo, named: &mut Vec<&'static TypeInfo>) {
-    match through_type {
-        ThroughTypeInfo::Ref(type_info)
-        | ThroughTypeInfo::Mut(type_info)
-        | ThroughTypeInfo::Val(type_info)
-        | ThroughTypeInfo::Opaque(type_info)
-        | ThroughTypeInfo::Fields { type_info, .. }
-        | ThroughTypeInfo::TypeOf { of: type_info, .. } => named.push(type_info),
-        _ => {}
-    }
-    for child in through_type.children() {
-        named_type_infos(child, named);
+pub(crate) fn named_type_infos(
+    script_type: &ScriptTypeDescriptor,
+    named: &mut Vec<&'static TypeInfo>,
+) {
+    use ScriptTypeDescriptor as D;
+    match script_type {
+        D::Ref(type_info) | D::Mut(type_info) | D::Val(type_info) => named.push(type_info),
+        D::TypeOf(type_info, erased) => {
+            named.push(type_info);
+            named_type_infos(erased, named);
+        }
+        D::Option(inner) | D::List(inner) | D::Fallible(inner) | D::Rest(inner) => {
+            named_type_infos(inner, named)
+        }
+        D::Map(key, value) => {
+            named_type_infos(key, named);
+            named_type_infos(value, named);
+        }
+        D::Tuple(inner) | D::Union(inner) => {
+            for inner in inner {
+                named_type_infos(inner, named);
+            }
+        }
+        D::Unit | D::Primitive(_) | D::Reference | D::Function | D::Any => {}
     }
 }
 

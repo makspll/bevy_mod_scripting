@@ -7,7 +7,7 @@ use std::{any::TypeId, sync::Arc};
 use bevy_app::{App, Plugin};
 use bevy_ecs::{component::Component, resource::Resource};
 use bevy_mod_scripting_bindings::{
-    InteropError, ScriptComponentRegistration, ScriptTypeRegistration, WorldExtensions, WorldGuard,
+    CallError, ScriptComponentRegistration, ScriptTypeRegistration, WorldExtensions, WorldGuard,
 };
 
 mod button;
@@ -72,13 +72,10 @@ pub(crate) fn with_resource_or<Res: Resource, O>(
     world: &WorldGuard,
     default: O,
     f: impl FnOnce(&Res) -> O,
-) -> Result<O, InteropError> {
+) -> Result<O, CallError> {
     match world.with_resource(f) {
         Ok(value) => Ok(value),
-        Err(
-            InteropError::MissingResource { .. }
-            | InteropError::UnregisteredComponentOrResourceType { .. },
-        ) => Ok(default),
+        Err(CallError::MissingResource { .. }) => Ok(default),
         Err(error) => Err(error),
     }
 }

@@ -10,9 +10,8 @@ use bevy_ecs::{
     entity::Entity, hierarchy::ChildOf, name::Name, reflect::AppTypeRegistry, world::World,
 };
 use bevy_mod_scripting_bindings::{
-    InteropError, ScriptQueryBuilder, ScriptTypeRegistration, WorldExtensions,
-    conversions::from::{M, R, Union, V},
-    function::script_function::FunctionCallContext,
+    CallError, FunctionCallContext, ScriptQueryBuilder, ScriptTypeRegistration, WorldExtensions,
+    with_reflect, {M, R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -116,7 +115,7 @@ impl Name {
     /// Whether the name is the same as another name or a string.
     ///
     /// In Lua, `==` only compares a name with another name, use `name:eq("text")` for strings.
-    fn eq(_self: R<Name>, other: Union<R<Name>, String>) -> bool {
+    fn eq(_self: R<Name>, other: Union<V<Name>, String>) -> bool {
         match other.into_left() {
             Ok(other) => *_self == *other,
             Err(other) => _self.as_str() == other,
@@ -149,7 +148,7 @@ impl World {
     fn find_entity_by_name(
         ctxt: FunctionCallContext,
         name: String,
-    ) -> Result<Option<V<Entity>>, InteropError> {
+    ) -> Result<Option<V<Entity>>, CallError> {
         let world = ctxt.world()?;
         let registration = {
             let registry = world.type_registry();
@@ -157,21 +156,21 @@ impl World {
             registry
                 .get(std::any::TypeId::of::<Name>())
                 .cloned()
-                .ok_or_else(|| InteropError::str("the Name component is not registered"))?
+                .ok_or_else(|| CallError::str("the Name component is not registered"))?
         };
         let component = world
             .get_component_type(ScriptTypeRegistration::new(Arc::new(registration)))?
-            .map_err(|_| InteropError::str("Name is not registered as a component"))?;
+            .map_err(|_| CallError::str("Name is not registered as a component"))?;
         let mut query = ScriptQueryBuilder::new();
         query.component(component);
-        for result in world.query(query)? {
+        for result in world.query(ctxt.schema()?, query)? {
             let Some(Some(name_reference)) = result.components.first() else {
                 continue;
             };
-            let matches = name_reference.with_reflect(world.clone(), |value| {
-                value
+            let matches = with_reflect(ctxt.frame(), name_reference, |value| {
+                Ok(value
                     .try_downcast_ref::<Name>()
-                    .is_some_and(|value| value.as_str() == name)
+                    .is_some_and(|value| value.as_str() == name))
             })?;
             if matches {
                 return Ok(Some(V(result.entity)));

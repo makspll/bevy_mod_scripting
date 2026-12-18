@@ -5,9 +5,9 @@ use std::time::Duration;
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    InteropError, ReflectReference,
-    conversions::from::{M, R, V},
-    function::{generics::ValueOf, script_function::FunctionCallContext},
+    CallError, FunctionCallContext, Reference,
+    function::generics::ValueOf,
+    {M, R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_time::{Fixed, Real, Time, Virtual};
@@ -97,9 +97,9 @@ impl Time<Virtual> {
     }
 
     /// Sets the speed of the clock relative to real time. Errors if `speed` is negative or not finite.
-    fn set_relative_speed(mut _self: M<Time<Virtual>>, speed: f32) -> Result<(), InteropError> {
+    fn set_relative_speed(mut _self: M<Time<Virtual>>, speed: f32) -> Result<(), CallError> {
         if !speed.is_finite() || speed < 0.0 {
-            return Err(InteropError::str(
+            return Err(CallError::str(
                 "the relative speed must be a finite, non-negative number",
             ));
         }
@@ -132,12 +132,12 @@ impl Time<Fixed> {
     }
 
     /// Sets the length of one fixed update step, in seconds. Errors if `seconds` is not positive or not finite.
-    fn set_timestep_seconds(mut _self: M<Time<Fixed>>, seconds: f64) -> Result<(), InteropError> {
+    fn set_timestep_seconds(mut _self: M<Time<Fixed>>, seconds: f64) -> Result<(), CallError> {
         let timestep = Duration::try_from_secs_f64(seconds)
             .ok()
             .filter(|timestep| !timestep.is_zero())
             .ok_or_else(|| {
-                InteropError::str("the timestep must be a finite, positive number of seconds")
+                CallError::str("the timestep must be a finite, positive number of seconds")
             })?;
         _self.set_timestep(timestep);
         Ok(())
@@ -157,23 +157,31 @@ impl Time<Fixed> {
 )]
 impl World {
     /// The default clock: in Update it advances by the frame time, in FixedUpdate by the fixed timestep.
-    fn time(ctxt: FunctionCallContext) -> Result<ValueOf<Time<()>>, InteropError> {
-        ReflectReference::new_resource_ref::<Time<()>>(ctxt.world()?).map(ValueOf::new)
+    fn time(ctxt: FunctionCallContext) -> Result<ValueOf<Time<()>>, CallError> {
+        Ok(ValueOf::new(Reference::resource::<Time<()>>(
+            ctxt.schema()?,
+        )?))
     }
 
     /// The clock which can be paused and slowed down, it is the one games usually move objects with.
-    fn virtual_time(ctxt: FunctionCallContext) -> Result<ValueOf<Time<Virtual>>, InteropError> {
-        ReflectReference::new_resource_ref::<Time<Virtual>>(ctxt.world()?).map(ValueOf::new)
+    fn virtual_time(ctxt: FunctionCallContext) -> Result<ValueOf<Time<Virtual>>, CallError> {
+        Ok(ValueOf::new(Reference::resource::<Time<Virtual>>(
+            ctxt.schema()?,
+        )?))
     }
 
     /// The clock of the real world, which always advances at the system's pace.
-    fn real_time(ctxt: FunctionCallContext) -> Result<ValueOf<Time<Real>>, InteropError> {
-        ReflectReference::new_resource_ref::<Time<Real>>(ctxt.world()?).map(ValueOf::new)
+    fn real_time(ctxt: FunctionCallContext) -> Result<ValueOf<Time<Real>>, CallError> {
+        Ok(ValueOf::new(Reference::resource::<Time<Real>>(
+            ctxt.schema()?,
+        )?))
     }
 
     /// The clock of the fixed update step, which advances in steps of the fixed timestep.
-    fn fixed_time(ctxt: FunctionCallContext) -> Result<ValueOf<Time<Fixed>>, InteropError> {
-        ReflectReference::new_resource_ref::<Time<Fixed>>(ctxt.world()?).map(ValueOf::new)
+    fn fixed_time(ctxt: FunctionCallContext) -> Result<ValueOf<Time<Fixed>>, CallError> {
+        Ok(ValueOf::new(Reference::resource::<Time<Fixed>>(
+            ctxt.schema()?,
+        )?))
     }
 }
 

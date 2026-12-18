@@ -30,10 +30,12 @@ pub use callable::{Callable, Frame};
 pub use convert::{FromArg, IntoSink};
 pub use error::CallError;
 pub use function::IntoCallable;
-pub use params::{CallParam, Injected, Rest};
+pub use params::{CallParam, Injected, Rest, Union};
 pub use reference::{M, R, V};
 pub use registry::{FunctionRegistry, FunctionScope, Functions, RegisteredFunction, RegistryError};
-pub use repr::{ReprRegistry, Reprs, ScriptRepr, ValueRepr};
+pub use repr::{
+    ReprRegistry, Reprs, ScriptRepr, ValueRepr, copied_value, with_reflect, with_reflect_mut,
+};
 pub use script_type_descriptor::{Param, ScriptTypeDescriptor, Signature};
 pub use sink::{ListSink, MapSink, Sink, SinkFill};
 
@@ -271,7 +273,8 @@ mod test {
             &type_registry,
             &mut bevy_ecs::world::World::new(),
         );
-        let mut functions = registry.freeze(&mut schema).unwrap();
+        let (mut functions, errors) = registry.freeze(&mut schema);
+        assert!(errors.is_empty());
         // methods are members of their type, over a field of the same name
         let len = MemberKey::Name(schema.symbols().symbol_of("len").unwrap());
         let member_of = |scope: &FunctionScope, type_id| {
@@ -313,7 +316,7 @@ mod test {
             .unwrap();
         assert!(matches!(
             &len.signature.params[..],
-            [Param { script_type: ScriptTypeDescriptor::List(element), .. }] if matches!(**element, ScriptTypeDescriptor::Primitive(info) if info.type_id() == TypeId::of::<f32>())
+            [Param { script_type: ScriptTypeDescriptor::List(element), .. }] if matches!(element.as_ref(), ScriptTypeDescriptor::Primitive(info) if info.type_id() == TypeId::of::<f32>())
         ));
         assert!(matches!(
             len.signature.returns,

@@ -13,8 +13,8 @@ use parking_lot::RwLock;
 
 use crate::{
     AnyTypeRegistration, AnyTypeRegistrationV, ScriptBundleRegistration,
-    ScriptComponentRegistration, ScriptResourceRegistration, ScriptTypeRegistration,
-    WorldExtensions, conversions::from::V, error::InteropError,
+    ScriptComponentRegistration, ScriptResourceRegistration, ScriptTypeRegistration, Union, V,
+    WorldExtensions, error::CallError,
 };
 use bevy_mod_scripting_world::WorldGuard;
 
@@ -47,7 +47,6 @@ impl CatalogueRegistration {
 
     /// Converts to the form scripts receive, cloning the registration.
     pub fn to_script(&self) -> AnyTypeRegistrationV {
-        use crate::conversions::from::Union;
         match self.clone() {
             Self::Type(r) => Union::new_left(V(r)),
             Self::Component(c) => Union::new_right(Union::new_left(V(c))),
@@ -180,7 +179,7 @@ impl ScriptTypeCatalogue {
     pub fn build(
         guard: WorldGuard,
         filter: fn(&TypeRegistration) -> bool,
-    ) -> Result<Self, InteropError> {
+    ) -> Result<Self, CallError> {
         let type_registry = guard.type_registry();
         let type_registry = type_registry.read();
         let mut catalogue = Self::default();
@@ -243,7 +242,7 @@ impl AppScriptTypeCatalogue {
         }
     }
 
-    fn stamp(guard: &WorldGuard) -> Result<(usize, usize, u64), InteropError> {
+    fn stamp(guard: &WorldGuard) -> Result<(usize, usize, u64), CallError> {
         let types = guard.type_registry().read().iter().count();
         // only reads component metadata, which can't change while systems run in parallel (registering needs exclusive access),
         // and unlike `with_world_access` doesn't claim access to the whole world, which non exclusive script systems don't have
@@ -253,7 +252,7 @@ impl AppScriptTypeCatalogue {
     }
 
     /// Returns an up to date catalogue, rebuilding it if types or components were registered since the last call.
-    pub fn get(&self, guard: WorldGuard) -> Result<Arc<ScriptTypeCatalogue>, InteropError> {
+    pub fn get(&self, guard: WorldGuard) -> Result<Arc<ScriptTypeCatalogue>, CallError> {
         let stamp = Self::stamp(&guard)?;
         if let Some(cached) = self.cached.read().as_ref()
             && cached.stamp == stamp

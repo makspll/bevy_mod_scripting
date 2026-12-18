@@ -23,7 +23,9 @@ use bevy_reflect::{
     list::DynamicList,
     map::{DynamicMap, Map},
     set::{DynamicSet, Set},
+    structs::DynamicStruct,
     tuple::DynamicTuple,
+    tuple_struct::DynamicTupleStruct,
 };
 use std::{
     any::{Any, TypeId},
@@ -444,8 +446,9 @@ impl Reprs {
         })
     }
 
-    /// `arg` as an owned value of `type_index`, to apply by reflection.
-    fn boxed(
+    /// `arg` as an owned value of `type_index`, to apply by reflection. A struct built from a table has only the
+    /// fields the table has.
+    pub fn boxed(
         &self,
         frame: &Frame<'_>,
         type_index: TypeIndex,
@@ -727,6 +730,51 @@ impl Reprs {
                 dynamic.set_represented_type(type_info);
                 Box::new(dynamic)
             }
+            // only the fields the table has: applied onto a value, the others are kept
+            Some(TypeInfo::Struct(info)) => {
+                let mut dynamic = DynamicStruct::default();
+                for field in info.iter() {
+                    let field_type = element_index(schema, *field.ty())?;
+                    table.with_key(Arg::Str(field.name()), &mut |arg| {
+                        if !matches!(arg, Arg::Unit) {
+                            dynamic.insert_boxed(field.name(), self.boxed(frame, field_type, arg)?);
+                        }
+                        Ok(())
+                    })?;
+                }
+                dynamic.set_represented_type(type_info);
+                Box::new(dynamic)
+            }
+            Some(TypeInfo::TupleStruct(info)) => {
+                let mut dynamic = DynamicTupleStruct::default();
+                for (index, field) in info.iter().enumerate() {
+                    let field_type = element_index(schema, *field.ty())?;
+                    let found = table.with_index(index, &mut |arg| {
+                        dynamic.insert_boxed(self.boxed(frame, field_type, arg)?);
+                        Ok(())
+                    })?;
+                    if !found {
+                        return Err(CallError::MissingElement { index });
+                    }
+                }
+                dynamic.set_represented_type(type_info);
+                Box::new(dynamic)
+            }
+            Some(TypeInfo::Tuple(info)) => {
+                let mut dynamic = DynamicTuple::default();
+                for (index, field) in info.iter().enumerate() {
+                    let field_type = element_index(schema, *field.ty())?;
+                    let found = table.with_index(index, &mut |arg| {
+                        dynamic.insert_boxed(self.boxed(frame, field_type, arg)?);
+                        Ok(())
+                    })?;
+                    if !found {
+                        return Err(CallError::MissingElement { index });
+                    }
+                }
+                dynamic.set_represented_type(type_info);
+                Box::new(dynamic)
+            }
             _ => return Err(self.mismatch(type_index, Arg::Table(table))),
         })
     }
@@ -813,6 +861,63 @@ fn push(target: &mut dyn PartialReflect, value: Box<dyn PartialReflect>) -> Opti
         }
         _ => None,
     }
+}
+
+/// Runs `read` with the value `reference` reaches, as reflection, its root read-claimed meanwhile.
+pub fn with_reflect<O>(
+    frame: &Frame<'_>,
+    reference: &Reference,
+    read: impl FnOnce(&dyn PartialReflect) -> Result<O, CallError>,
+) -> Result<O, CallError> {
+    let (world, schema) = (frame.world()?, frame.schema()?);
+    let (base, place) = (reference.base(), reference.place());
+    let reflect_from_ptr = reflect_from_ptr(schema, place.end_type())?;
+    world
+        .with_read_access(base, || {
+            // SAFETY: read-claimed for the closure, the place starts at the root's type; the value is of the type
+            // `reflect_from_ptr` is for, only read
+            let value = unsafe {
+                let end = place
+                    .walk(schema, base.ptr(world)?)
+                    .map_err(ReferenceError::from)?;
+                &*reflect_from_ptr(end.as_ptr().cast_mut().cast())
+            };
+            read(value.as_partial_reflect())
+        })
+        .map_err(|_| ReferenceError::CannotClaim { write: false })?
+}
+
+/// Runs `write` with the value `reference` reaches, as reflection, its root write-claimed meanwhile.
+pub fn with_reflect_mut<O>(
+    frame: &Frame<'_>,
+    reference: &Reference,
+    write: impl FnOnce(&mut dyn PartialReflect) -> Result<O, CallError>,
+) -> Result<O, CallError> {
+    let schema = frame.schema()?;
+    let reflect_from_ptr = reflect_from_ptr(schema, reference.place().end_type())?;
+    let mut output = None;
+    with_target(frame, reference, |target| {
+        // SAFETY: the target is of the type `reflect_from_ptr` is for, written for the closure only
+        let target = unsafe { &mut *reflect_from_ptr(target.as_ptr().cast()) };
+        output = Some(write(target.as_partial_reflect_mut())?);
+        Ok(())
+    })?;
+    output.ok_or(CallError::NoWorld)
+}
+
+/// The value `reference` reaches, read into an owned value (a clone, or a dynamic copy for types that can't be
+/// cloned).
+pub fn copied_value(
+    frame: &Frame<'_>,
+    reference: &Reference,
+) -> Result<Box<dyn PartialReflect>, CallError> {
+    with_reflect(frame, reference, |value| {
+        value
+            .reflect_clone()
+            .map(|value| value.into_partial_reflect())
+            .or_else(|_| value.to_dynamic())
+            .map_err(|error| CallError::Custom(Box::new(error)))
+    })
 }
 
 /// Runs `write` with a pointer to the place `reference` reaches, its root write-claimed meanwhile.

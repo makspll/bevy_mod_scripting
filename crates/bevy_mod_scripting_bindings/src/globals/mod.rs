@@ -2,12 +2,8 @@
 //!
 //! The only globals are the builtins in [`crate::builtins`] (i.e. `import_namespace`), `world` is the `bms.world` namespace value.
 
-use crate::{
-    DynamicScriptFunction, docgen::typed_through::ThroughTypeInfo, error::InteropError,
-    script_value::ScriptValue,
-};
+use crate::{CallError, FunctionCallContext, ScriptTypeDescriptor, ScriptValue};
 use bevy_ecs::resource::Resource;
-use bevy_mod_scripting_world::WorldGuard;
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
@@ -22,14 +18,14 @@ pub use core::*;
 /// #[script_bindings(namespace = "my_game")]
 /// impl NamespaceMembers {
 ///     /// Scripts call this as `import_namespace("my_game").spawn_enemy(5)`
-///     fn spawn_enemy(ctxt: FunctionCallContext, hp: usize) -> Result<(), InteropError> { .. }
+///     fn spawn_enemy(ctxt: FunctionCallContext, hp: usize) -> Result<(), CallError> { .. }
 /// }
 /// ```
 pub struct NamespaceMembers;
 
 /// Makes the value of a namespace member, see [`NamespaceValue`].
 pub type NamespaceValueMaker =
-    dyn Fn(WorldGuard) -> Result<ScriptValue, InteropError> + 'static + Send + Sync;
+    dyn Fn(FunctionCallContext) -> Result<ScriptValue, CallError> + 'static + Send + Sync;
 
 /// A value in a namespace, made each time the namespace is imported.
 #[derive(Clone)]
@@ -37,16 +33,15 @@ pub struct NamespaceValue {
     /// Makes the value
     pub maker: Arc<NamespaceValueMaker>,
     /// The type of the value, for documentation
-    pub type_information: ThroughTypeInfo,
+    pub type_information: ScriptTypeDescriptor,
     /// The documentation of the value
     pub documentation: Option<Cow<'static, str>>,
 }
 
-/// The functions and values registered into one namespace
+/// The values registered into one namespace, its functions are in the function registry
+/// ([`bevy_mod_scripting_call::FunctionScope::Namespace`])
 #[derive(Default, Clone)]
 pub struct NamespaceContents {
-    /// Functions by name
-    pub functions: BTreeMap<Cow<'static, str>, DynamicScriptFunction>,
     /// Values by name
     pub values: BTreeMap<Cow<'static, str>, NamespaceValue>,
 }
@@ -60,20 +55,6 @@ pub struct ScriptNamespaceMembers {
 }
 
 impl ScriptNamespaceMembers {
-    /// Registers a function as a member of the namespace, replacing any member function with the same name
-    pub fn register_function(
-        &mut self,
-        namespace: impl Into<Cow<'static, str>>,
-        name: impl Into<Cow<'static, str>>,
-        function: DynamicScriptFunction,
-    ) {
-        self.namespaces
-            .entry(namespace.into())
-            .or_default()
-            .functions
-            .insert(name.into(), function);
-    }
-
     /// Registers a value as a member of the namespace, replacing any member value with the same name
     pub fn register_value(
         &mut self,
@@ -119,25 +100,21 @@ impl AppScriptNamespaceMembers {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{docgen::TypedThrough, function::script_function::DynamicScriptFunction};
 
     #[test]
     fn members_are_grouped_by_namespace() {
         let mut members = ScriptNamespaceMembers::default();
-        let function: DynamicScriptFunction = (|_, _| ScriptValue::Unit).into();
-        members.register_function("my_game", "spawn", function);
         members.register_value(
             "my_game",
             "difficulty",
             NamespaceValue {
                 maker: Arc::new(|_| Ok(ScriptValue::Integer(1))),
-                type_information: i64::through_type_info(),
+                type_information: ScriptTypeDescriptor::Any,
                 documentation: None,
             },
         );
 
         let contents = members.get("my_game").expect("namespace exists");
-        assert!(contents.functions.contains_key("spawn"));
         assert!(contents.values.contains_key("difficulty"));
         assert!(members.get("other").is_none());
     }

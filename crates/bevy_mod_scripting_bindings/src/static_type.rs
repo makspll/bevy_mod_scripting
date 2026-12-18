@@ -2,8 +2,10 @@
 
 use std::any::TypeId;
 
-use crate::{FromScript, InteropError, IntoScript, ScriptValue};
-use bevy_mod_scripting_world::{CallScope, WorldGuard};
+use crate::CallError;
+use bevy_mod_scripting_call::{Arg, Frame, FromArg, IntoSink, ScriptTypeDescriptor, Sink};
+use bevy_mod_scripting_schema::Schema;
+use bevy_mod_scripting_world::WorldGuard;
 use bevy_reflect::{CreateTypeData, Reflect, TypeInfo};
 
 /// A static reference to a type, what scripts see as the type's global.
@@ -25,28 +27,58 @@ impl StaticTypeRef {
     }
 
     /// The type information of the referenced type
-    pub fn type_info(&self, world: &WorldGuard) -> Result<&'static TypeInfo, InteropError> {
+    pub fn type_info(&self, world: &WorldGuard) -> Result<&'static TypeInfo, CallError> {
         registered_type_info(world, self.type_id)
     }
 }
 
-impl FromScript for StaticTypeRef {
-    type This<'w> = Self;
+impl FromArg for StaticTypeRef {
+    type Resolved = ();
 
-    fn from_script(value: ScriptValue, _scope: &CallScope) -> Result<Self, InteropError> {
-        match value {
-            ScriptValue::Type(type_id) => Ok(Self::new(type_id)),
-            value => Err(InteropError::value_mismatch(
-                TypeId::of::<StaticTypeRef>(),
-                value,
-            )),
+    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+        Ok(())
+    }
+
+    unsafe fn from_arg(arg: Arg<'_>, _: (), frame: &Frame<'_>) -> Result<Self, CallError> {
+        match arg {
+            Arg::Type(type_index) => frame
+                .schema()?
+                .type_table(type_index)
+                .and_then(|table| table.backing.type_id())
+                .map(Self::new)
+                .ok_or(CallError::message("the type is not a Rust type")),
+            arg => Err(CallError::mismatch::<StaticTypeRef>(arg.kind())),
         }
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Primitive(<Self as bevy_reflect::Typed>::type_info())
     }
 }
 
-impl IntoScript for StaticTypeRef {
-    fn into_script(self, _world: WorldGuard) -> Result<ScriptValue, InteropError> {
-        Ok(ScriptValue::Type(self.type_id))
+impl IntoSink for StaticTypeRef {
+    type Resolved = ();
+
+    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+        Ok(())
+    }
+
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        frame: &Frame<'_>,
+    ) -> Result<(), CallError> {
+        let type_index = frame
+            .schema()?
+            .type_index_of(self.type_id)
+            .ok_or(CallError::NoTypeTable("a type passed to a script"))?;
+        sink.type_index(type_index);
+        Ok(())
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Primitive(<Self as bevy_reflect::Typed>::type_info())
     }
 }
 
@@ -71,10 +103,10 @@ impl<T> CreateTypeData<T> for ReflectNoTypeFunctions {
 pub fn registered_type_info(
     world: &WorldGuard,
     type_id: TypeId,
-) -> Result<&'static TypeInfo, InteropError> {
+) -> Result<&'static TypeInfo, CallError> {
     let registry = world.type_registry();
     let registry = registry.read();
     registry
         .get_type_info(type_id)
-        .ok_or_else(|| InteropError::string(format!("type with id {type_id:?} is not registered")))
+        .ok_or_else(|| CallError::message(format!("type with id {type_id:?} is not registered")))
 }

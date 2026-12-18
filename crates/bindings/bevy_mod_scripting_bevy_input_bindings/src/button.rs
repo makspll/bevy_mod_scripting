@@ -4,9 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_input::{ButtonInput, gamepad::GamepadButton, keyboard::KeyCode, mouse::MouseButton};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{M, R, V},
-    function::script_function::FunctionCallContext,
+    CallError, FunctionCallContext, {M, R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -70,7 +68,7 @@ macro_rules! button_input_methods {
 )]
 impl KeyCode {
     /// Whether the key is held down, false if the input resource is missing.
-    fn pressed(ctxt: FunctionCallContext, key: R<KeyCode>) -> Result<bool, InteropError> {
+    fn pressed(ctxt: FunctionCallContext, key: R<KeyCode>) -> Result<bool, CallError> {
         let key = *key;
         with_resource_or(&ctxt.world()?, false, |input: &ButtonInput<KeyCode>| {
             input.pressed(key)
@@ -78,7 +76,7 @@ impl KeyCode {
     }
 
     /// Whether the key was pressed during the last update.
-    fn just_pressed(ctxt: FunctionCallContext, key: R<KeyCode>) -> Result<bool, InteropError> {
+    fn just_pressed(ctxt: FunctionCallContext, key: R<KeyCode>) -> Result<bool, CallError> {
         let key = *key;
         with_resource_or(&ctxt.world()?, false, |input: &ButtonInput<KeyCode>| {
             input.just_pressed(key)
@@ -86,7 +84,7 @@ impl KeyCode {
     }
 
     /// Whether the key was released during the last update.
-    fn just_released(ctxt: FunctionCallContext, key: R<KeyCode>) -> Result<bool, InteropError> {
+    fn just_released(ctxt: FunctionCallContext, key: R<KeyCode>) -> Result<bool, CallError> {
         let key = *key;
         with_resource_or(&ctxt.world()?, false, |input: &ButtonInput<KeyCode>| {
             input.just_released(key)
@@ -94,7 +92,7 @@ impl KeyCode {
     }
 
     /// Whether any of the keys is held down.
-    fn any_pressed(ctxt: FunctionCallContext, keys: Vec<V<KeyCode>>) -> Result<bool, InteropError> {
+    fn any_pressed(ctxt: FunctionCallContext, keys: Vec<V<KeyCode>>) -> Result<bool, CallError> {
         let keys: Vec<KeyCode> = keys.into_iter().map(|key| key.0).collect();
         with_resource_or(&ctxt.world()?, false, |input: &ButtonInput<KeyCode>| {
             input.any_pressed(keys)
@@ -105,7 +103,7 @@ impl KeyCode {
     fn any_just_pressed(
         ctxt: FunctionCallContext,
         keys: Vec<V<KeyCode>>,
-    ) -> Result<bool, InteropError> {
+    ) -> Result<bool, CallError> {
         let keys: Vec<KeyCode> = keys.into_iter().map(|key| key.0).collect();
         with_resource_or(&ctxt.world()?, false, |input: &ButtonInput<KeyCode>| {
             input.any_just_pressed(keys)
@@ -113,7 +111,7 @@ impl KeyCode {
     }
 
     /// The keys which are held down.
-    fn get_pressed(ctxt: FunctionCallContext) -> Result<Vec<V<KeyCode>>, InteropError> {
+    fn get_pressed(ctxt: FunctionCallContext) -> Result<Vec<V<KeyCode>>, CallError> {
         with_resource_or(
             &ctxt.world()?,
             Vec::new(),
@@ -122,7 +120,7 @@ impl KeyCode {
     }
 
     /// The keys which were pressed during the last update.
-    fn get_just_pressed(ctxt: FunctionCallContext) -> Result<Vec<V<KeyCode>>, InteropError> {
+    fn get_just_pressed(ctxt: FunctionCallContext) -> Result<Vec<V<KeyCode>>, CallError> {
         with_resource_or(
             &ctxt.world()?,
             Vec::new(),
@@ -140,7 +138,7 @@ impl KeyCode {
 )]
 impl MouseButton {
     /// Whether the mouse button is held down, false if the input resource is missing.
-    fn pressed(ctxt: FunctionCallContext, button: R<MouseButton>) -> Result<bool, InteropError> {
+    fn pressed(ctxt: FunctionCallContext, button: R<MouseButton>) -> Result<bool, CallError> {
         let button = *button;
         with_resource_or(&ctxt.world()?, false, |input: &ButtonInput<MouseButton>| {
             input.pressed(button)
@@ -148,10 +146,7 @@ impl MouseButton {
     }
 
     /// Whether the mouse button was pressed during the last update.
-    fn just_pressed(
-        ctxt: FunctionCallContext,
-        button: R<MouseButton>,
-    ) -> Result<bool, InteropError> {
+    fn just_pressed(ctxt: FunctionCallContext, button: R<MouseButton>) -> Result<bool, CallError> {
         let button = *button;
         with_resource_or(&ctxt.world()?, false, |input: &ButtonInput<MouseButton>| {
             input.just_pressed(button)
@@ -159,10 +154,7 @@ impl MouseButton {
     }
 
     /// Whether the mouse button was released during the last update.
-    fn just_released(
-        ctxt: FunctionCallContext,
-        button: R<MouseButton>,
-    ) -> Result<bool, InteropError> {
+    fn just_released(ctxt: FunctionCallContext, button: R<MouseButton>) -> Result<bool, CallError> {
         let button = *button;
         with_resource_or(&ctxt.world()?, false, |input: &ButtonInput<MouseButton>| {
             input.just_released(button)
@@ -173,7 +165,7 @@ impl MouseButton {
     fn any_pressed(
         ctxt: FunctionCallContext,
         buttons: Vec<V<MouseButton>>,
-    ) -> Result<bool, InteropError> {
+    ) -> Result<bool, CallError> {
         let buttons: Vec<MouseButton> = buttons.into_iter().map(|button| button.0).collect();
         with_resource_or(&ctxt.world()?, false, |input: &ButtonInput<MouseButton>| {
             input.any_pressed(buttons)
@@ -184,7 +176,7 @@ impl MouseButton {
     fn any_just_pressed(
         ctxt: FunctionCallContext,
         buttons: Vec<V<MouseButton>>,
-    ) -> Result<bool, InteropError> {
+    ) -> Result<bool, CallError> {
         let buttons: Vec<MouseButton> = buttons.into_iter().map(|button| button.0).collect();
         with_resource_or(&ctxt.world()?, false, |input: &ButtonInput<MouseButton>| {
             input.any_just_pressed(buttons)
@@ -192,7 +184,7 @@ impl MouseButton {
     }
 
     /// The mouse buttons which are held down.
-    fn get_pressed(ctxt: FunctionCallContext) -> Result<Vec<V<MouseButton>>, InteropError> {
+    fn get_pressed(ctxt: FunctionCallContext) -> Result<Vec<V<MouseButton>>, CallError> {
         with_resource_or(
             &ctxt.world()?,
             Vec::new(),
@@ -201,7 +193,7 @@ impl MouseButton {
     }
 
     /// The mouse buttons which were pressed during the last update.
-    fn get_just_pressed(ctxt: FunctionCallContext) -> Result<Vec<V<MouseButton>>, InteropError> {
+    fn get_just_pressed(ctxt: FunctionCallContext) -> Result<Vec<V<MouseButton>>, CallError> {
         with_resource_or(
             &ctxt.world()?,
             Vec::new(),

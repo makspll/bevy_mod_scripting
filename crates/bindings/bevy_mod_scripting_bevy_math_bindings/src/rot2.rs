@@ -3,7 +3,7 @@
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{Rot2, Vec2};
-use bevy_mod_scripting_bindings::conversions::from::{R, Union, V};
+use bevy_mod_scripting_bindings::{R, Union, V};
 use bevy_mod_scripting_derive::script_bindings;
 
 #[script_bindings(
@@ -60,7 +60,7 @@ impl Rot2 {
     }
 
     /// Composes two rotations when given a rotation, or rotates a [`Vec2`](bevy_math::Vec2) when given a vector.
-    fn mul(_self: R<Rot2>, rhs: Union<R<Rot2>, R<Vec2>>) -> Union<V<Rot2>, V<Vec2>> {
+    fn mul(_self: R<Rot2>, rhs: Union<V<Rot2>, V<Vec2>>) -> Union<V<Rot2>, V<Vec2>> {
         match rhs.into_left() {
             Ok(r) => Union::new_left(V(*_self * *r)),
             Err(v) => Union::new_right(V(*_self * *v)),

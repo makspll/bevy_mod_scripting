@@ -46,6 +46,19 @@ impl<T> DerefMut for M<'_, T> {
     }
 }
 
+impl<T> V<T> {
+    /// The value.
+    pub fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+impl<T> From<T> for V<T> {
+    fn from(value: T) -> Self {
+        V(value)
+    }
+}
+
 impl<T> Deref for V<T> {
     type Target = T;
     fn deref(&self) -> &T {

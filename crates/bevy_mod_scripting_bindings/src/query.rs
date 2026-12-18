@@ -3,16 +3,8 @@
 use bevy_ecs::{ptr::OwningPtr, query::QueryBuilder};
 use bevy_mod_scripting_world::WorldGuard;
 
-use super::{DynamicComponent, ReflectReference};
-use crate::{
-    GetTypeDependencies, IntoScript, PartialReflectExt, ReflectNoTypeFunctions, ScriptValue,
-    ThroughTypeInfo, TypedThrough, WorldExtensions,
-    conversions::{
-        from::{Union, V},
-        from_ref::FromScriptErased,
-    },
-    error::InteropError,
-};
+use super::DynamicComponent;
+use crate::{PartialReflectExt, ReflectNoTypeFunctions, WorldExtensions, error::CallError};
 use ::{
     bevy_ecs::{
         change_detection::Tick,
@@ -26,7 +18,10 @@ use ::{
         PartialReflect, Reflect, ReflectFromReflect, TypeRegistration, std_traits::ReflectDefault,
     },
 };
-use std::{any::TypeId, collections::VecDeque, sync::Arc};
+use bevy_mod_scripting_call::{Frame, IntoSink, ScriptTypeDescriptor, Sink, Union, V};
+use bevy_mod_scripting_reference::Reference;
+use bevy_mod_scripting_schema::Schema;
+use std::{any::TypeId, sync::Arc};
 
 /// A reference to a type which is not a `Resource` or `Component`.
 ///
@@ -98,16 +93,26 @@ pub type AnyTypeRegistrationV = Union<
     >,
 >;
 
-impl AnyTypeRegistration {
+/// Conversions of [`AnyTypeRegistration`].
+pub trait AnyTypeRegistrationExt {
     /// Convert to the form used in script function signatures.
-    pub fn into_script(self) -> AnyTypeRegistrationV {
+    fn into_script(self) -> AnyTypeRegistrationV;
+}
+
+impl AnyTypeRegistrationExt for AnyTypeRegistration {
+    fn into_script(self) -> AnyTypeRegistrationV {
         self.map_both(V, |other| other.map_both(V, |other| other.map_both(V, V)))
     }
 }
 
-impl AnyTypeRegistrationV {
+/// Conversions of [`AnyTypeRegistrationV`].
+pub trait AnyTypeRegistrationVExt {
     /// Convert to a generic [`ScriptTypeRegistration`] ditching any component, resource or bundle information.
-    pub fn into_type_registration(self) -> ScriptTypeRegistration {
+    fn into_type_registration(self) -> ScriptTypeRegistration;
+}
+
+impl AnyTypeRegistrationVExt for AnyTypeRegistrationV {
+    fn into_type_registration(self) -> ScriptTypeRegistration {
         match self.into_left() {
             Ok(registration) => registration.into_inner(),
             Err(other) => match other.into_left() {
@@ -243,15 +248,11 @@ impl ScriptComponentRegistration {
     }
 
     /// Removes an instance of this component from the given entity
-    pub fn remove_from_entity(
-        &self,
-        world: WorldGuard,
-        entity: Entity,
-    ) -> Result<(), InteropError> {
+    pub fn remove_from_entity(&self, world: WorldGuard, entity: Entity) -> Result<(), CallError> {
         world.with_world_mut(|world| {
             let mut entity = world
                 .get_entity_mut(entity)
-                .map_err(|_| InteropError::missing_entity(entity))?;
+                .map_err(|_| CallError::missing_entity(entity))?;
             entity.remove_by_id(self.component_id);
             Ok(())
         })?
@@ -265,7 +266,7 @@ impl ScriptComponentRegistration {
         world: WorldGuard,
         entity: Entity,
         instance: Box<dyn Reflect>,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         if self.is_dynamic_script_component {
             // if dynamic we already know the type i.e. `ScriptComponent`
             // so we can just insert it
@@ -273,9 +274,9 @@ impl ScriptComponentRegistration {
             world.with_world_mut(|world| {
                 let mut entity = world
                     .get_entity_mut(entity)
-                    .map_err(|_| InteropError::missing_entity(entity))?;
+                    .map_err(|_| CallError::missing_entity(entity))?;
                 let cast = instance.downcast::<DynamicComponent>().map_err(|v| {
-                    InteropError::type_mismatch(TypeId::of::<DynamicComponent>(), Some(v.type_id()))
+                    CallError::type_mismatch(TypeId::of::<DynamicComponent>(), Some(v.type_id()))
                 })?;
                 // move the value out of the box so its allocation is freed, `OwningPtr::make` ensures
                 // the value itself is not dropped here, as ownership passes to the world
@@ -293,7 +294,7 @@ impl ScriptComponentRegistration {
                 .type_registration()
                 .data::<ReflectComponent>()
                 .ok_or_else(|| {
-                    InteropError::missing_type_data(
+                    CallError::missing_type_data(
                         self.registration.type_id(),
                         "ReflectComponent".to_owned(),
                     )
@@ -304,7 +305,7 @@ impl ScriptComponentRegistration {
             world.with_world_mut(|world| {
                 let mut entity = world
                     .get_entity_mut(entity)
-                    .map_err(|_| InteropError::missing_entity(entity))?;
+                    .map_err(|_| CallError::missing_entity(entity))?;
                 {
                     let registry = type_registry.read();
                     component_data.insert(&mut entity, instance.as_partial_reflect(), &registry);
@@ -337,27 +338,25 @@ impl ScriptBundleRegistration {
         self.registration
     }
 
-    fn reflect_bundle(&self) -> Result<&ReflectBundle, InteropError> {
+    fn reflect_bundle(&self) -> Result<&ReflectBundle, CallError> {
         self.registration
             .type_registration()
             .data::<ReflectBundle>()
             .ok_or_else(|| {
-                InteropError::missing_type_data(
+                CallError::missing_type_data(
                     self.registration.type_id(),
                     "ReflectBundle".to_owned(),
                 )
             })
     }
 
-    /// Converts a script provided value into a value which can be inserted as this bundle.
-    pub fn instance_from_script(
+    /// Converts a value (possibly dynamic) into a value which can be inserted as this bundle.
+    pub fn instance_from_reflect(
         &self,
         world: WorldGuard,
-        value: ScriptValue,
-    ) -> Result<Box<dyn Reflect>, InteropError> {
+        instance: Box<dyn PartialReflect>,
+    ) -> Result<Box<dyn Reflect>, CallError> {
         let type_id = self.registration.type_id();
-        let instance =
-            <Box<dyn PartialReflect>>::from_script_erased(type_id, value, world.clone())?;
         let instance = match instance.try_into_reflect() {
             Ok(instance) if instance.as_any().type_id() == type_id => instance,
             Ok(instance) => {
@@ -376,12 +375,12 @@ impl ScriptBundleRegistration {
         world: WorldGuard,
         entity: Entity,
         instance: Box<dyn Reflect>,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         let reflect_bundle = self.reflect_bundle()?;
         // `ReflectBundle::insert` panics if it cannot construct the bundle from the value
         let type_registration = self.registration.type_registration();
         if instance.as_any().type_id() != self.registration.type_id() {
-            return Err(InteropError::type_mismatch(
+            return Err(CallError::type_mismatch(
                 self.registration.type_id(),
                 Some(instance.as_any().type_id()),
             ));
@@ -390,7 +389,7 @@ impl ScriptBundleRegistration {
             && type_registration.data::<ReflectDefault>().is_none()
             && type_registration.data::<ReflectFromWorld>().is_none()
         {
-            return Err(InteropError::missing_type_data(
+            return Err(CallError::missing_type_data(
                 self.registration.type_id(),
                 "ReflectFromReflect, ReflectDefault or ReflectFromWorld".to_owned(),
             ));
@@ -400,7 +399,7 @@ impl ScriptBundleRegistration {
         world.with_world_mut(|world| {
             let mut entity = world
                 .get_entity_mut(entity)
-                .map_err(|_| InteropError::missing_entity(entity))?;
+                .map_err(|_| CallError::missing_entity(entity))?;
             let registry = type_registry.read();
             reflect_bundle.insert(&mut entity, instance.as_partial_reflect(), &registry);
             Ok(())
@@ -573,6 +572,7 @@ impl ScriptQueryBuilder {
     /// The caller must be allowed to read the change ticks of the components in the [`Self::added`] and [`Self::changed`] filters
     pub unsafe fn result_for(
         &self,
+        schema: &Schema,
         entity: UnsafeEntityCell,
         last_run: Tick,
         this_run: Tick,
@@ -598,18 +598,22 @@ impl ScriptQueryBuilder {
             .iter()
             .enumerate()
             .map(|(index, c)| {
-                (!self.is_optional(index) || entity.contains_id(c.component_id())).then(|| {
-                    // Safety: the registration and component id come from the same `ScriptComponentRegistration`
-                    unsafe {
-                        ReflectReference::new_component_ref_by_id(
-                            entity.id(),
-                            c.component_id(),
-                            c.type_registration().type_id(),
-                        )
-                    }
-                })
+                (!self.is_optional(index) || entity.contains_id(c.component_id()))
+                    .then(|| {
+                        // Safety: the registration and component id come from the same `ScriptComponentRegistration`
+                        unsafe {
+                            Reference::component_by_id(
+                                entity.id(),
+                                c.component_id(),
+                                c.type_registration().type_id(),
+                                schema,
+                            )
+                        }
+                    })
+                    .transpose()
             })
-            .collect();
+            .collect::<Result<_, _>>()
+            .ok()?;
         Some(ScriptQueryResult {
             entity: entity.id(),
             components,
@@ -703,35 +707,48 @@ pub struct ScriptQueryResult {
     /// The entity that matched the query.
     pub entity: Entity,
     /// The components that matched the query, `None` for absent optional components.
-    pub components: Vec<Option<ReflectReference>>,
+    pub components: Vec<Option<Reference>>,
 }
 
-impl IntoScript for ScriptQueryResult {
-    fn into_script(self, _world: WorldGuard) -> Result<ScriptValue, InteropError> {
-        let mut values = VecDeque::with_capacity(self.components.len() + 1);
-        values.push_back(V(self.entity).into_script(_world)?);
-        values.extend(
-            self.components
-                .into_iter()
-                .map(|c| c.map_or(ScriptValue::Unit, ScriptValue::Reference)),
-        );
-        Ok(ScriptValue::List(values))
+impl IntoSink for ScriptQueryResult {
+    type Resolved = <V<Entity> as IntoSink>::Resolved;
+
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { <V<Entity> as IntoSink>::resolve(schema) }
     }
-}
 
-impl TypedThrough for ScriptQueryResult {
-    fn through_type_info() -> ThroughTypeInfo {
+    unsafe fn into_sink(
+        self,
+        resolved: Self::Resolved,
+        sink: &mut dyn Sink,
+        frame: &Frame<'_>,
+    ) -> Result<(), CallError> {
+        let entity = self.entity;
+        let mut components = self.components.into_iter();
+        sink.list(components.len() + 1, &mut |list| {
+            // SAFETY: the caller's guarantee
+            list.push(&mut |sink| unsafe { V(entity).into_sink(resolved, sink, frame) })?;
+            for component in components.by_ref() {
+                list.push(&mut |sink| {
+                    match component.clone() {
+                        Some(component) => sink.reference(component),
+                        None => sink.unit(),
+                    }
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
         // the entity followed by the components
-        ThroughTypeInfo::TupleWithRest {
-            head: vec![V::<Entity>::through_type_info()],
-            rest: Box::new(Option::<ReflectReference>::through_type_info()),
-        }
-    }
-}
-
-impl GetTypeDependencies for ScriptQueryResult {
-    type Underlying = Self;
-    fn register_type_dependencies(registry: &mut bevy_reflect::TypeRegistry) {
-        registry.register::<ScriptQueryResult>();
+        ScriptTypeDescriptor::Tuple(vec![
+            <V<Entity> as IntoSink>::script_type(),
+            ScriptTypeDescriptor::Rest(Box::new(ScriptTypeDescriptor::Option(Box::new(
+                ScriptTypeDescriptor::Reference,
+            )))),
+        ])
     }
 }

@@ -2,7 +2,7 @@
 
 use std::any::TypeId;
 
-use crate::{InteropError, static_type::registered_type_info};
+use crate::{CallError, static_type::registered_type_info};
 use bevy_mod_scripting_world::WorldGuard;
 use bevy_reflect::{PartialReflect, Reflect, ReflectRef, TypeInfo, enums::VariantInfo};
 
@@ -43,23 +43,21 @@ impl EnumVariantRef {
     }
 
     /// The type information of the enum
-    pub fn type_info(&self, world: &WorldGuard) -> Result<&'static TypeInfo, InteropError> {
+    pub fn type_info(&self, world: &WorldGuard) -> Result<&'static TypeInfo, CallError> {
         registered_type_info(world, self.type_id)
     }
 
     /// Information about the variant
-    pub fn info(&self, world: &WorldGuard) -> Result<&'static VariantInfo, InteropError> {
+    pub fn info(&self, world: &WorldGuard) -> Result<&'static VariantInfo, CallError> {
         match self.type_info(world)? {
             TypeInfo::Enum(info) => info.variant_at(self.variant_index),
             _ => None,
         }
-        .ok_or_else(|| {
-            InteropError::invariant("enum variant reference points to a missing variant")
-        })
+        .ok_or_else(|| CallError::invariant("enum variant reference points to a missing variant"))
     }
 
     /// The name of the variant
-    pub fn variant_name(&self, world: &WorldGuard) -> Result<&'static str, InteropError> {
+    pub fn variant_name(&self, world: &WorldGuard) -> Result<&'static str, CallError> {
         self.info(world).map(|info| info.name())
     }
 }

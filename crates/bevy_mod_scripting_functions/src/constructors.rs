@@ -4,14 +4,8 @@ use std::borrow::Cow;
 
 use bevy_app::{App, Plugin};
 use bevy_mod_scripting_bindings::{
-    EnumVariantRef, InteropError, StaticTypeRef,
-    construct::construct_reference,
-    conversions::from::V,
-    function::{
-        bound::{BoundFields, BoundValue},
-        namespace::NamespaceBuilder,
-        script_function::FunctionCallContext,
-    },
+    CallError, EnumVariantRef, FunctionCallContext, Reference, ScriptValue, StaticTypeRef, V,
+    construct::construct_reference, function::namespace::NamespaceBuilder,
 };
 
 /// The type level constructor, registered once on [`StaticTypeRef`] and bound to the type
@@ -19,35 +13,39 @@ use bevy_mod_scripting_bindings::{
 fn construct_type(
     ctxt: FunctionCallContext,
     type_ref: StaticTypeRef,
-    payload: BoundFields,
-) -> Result<BoundValue, InteropError> {
+    // TODO: documented as the fields / a value of the bound type, once `BoundFields` / `BoundValue` are ported
+    // payload: BoundFields,
+    // ) -> Result<BoundValue, InteropError> {
+    payload: ScriptValue,
+) -> Result<Reference, CallError> {
     let world = ctxt.world()?;
     let type_info = type_ref.type_info(&world)?;
-    construct_reference(
-        &world,
-        type_info,
-        None,
-        payload,
-        ctxt.convert_to_0_indexed(),
-    )
-    .map(BoundValue)
+    // TODO: one-based indexes, once the call knows its language
+    // construct_reference(&world, type_info, None, payload, ctxt.convert_to_0_indexed())
+    //     .map(BoundValue)
+    construct_reference(ctxt, type_info, None, payload, false)
 }
 
 /// The constructor of a variant, i.e. `MyEnum.Variant:new{...}`.
 fn construct_variant(
     ctxt: FunctionCallContext,
     variant: V<EnumVariantRef>,
-    payload: BoundFields,
-) -> Result<BoundValue, InteropError> {
+    // TODO: documented as the fields / a value of the variant, once `BoundFields` / `BoundValue` are ported
+    // payload: BoundFields,
+    // ) -> Result<BoundValue, InteropError> {
+    payload: ScriptValue,
+) -> Result<Reference, CallError> {
     let world = ctxt.world()?;
     construct_reference(
-        &world,
+        ctxt,
         variant.type_info(&world)?,
         Some(variant.variant_name(&world)?),
         payload,
-        ctxt.convert_to_0_indexed(),
+        // TODO: one-based indexes, once the call knows its language
+        // ctxt.convert_to_0_indexed(),
+        false,
     )
-    .map(BoundValue)
+    // .map(BoundValue)
 }
 
 /// Adds a type level constructor to scripts, i.e. `MyType.new{ field = value }`, and to enum variants, i.e. `MyEnum.Variant:new{ field = value }`.
@@ -105,11 +103,11 @@ impl Plugin for ConstructorsPlugin {
 #[cfg(test)]
 mod test {
     use super::*;
-    use bevy_mod_scripting_bindings::function::script_function::AppScriptFunctionRegistry;
+    use bevy_mod_scripting_bindings::{AppScriptFunctionRegistry, FunctionScope};
     use std::any::TypeId;
 
     #[test]
-    fn constructor_name_is_configurable() {
+    fn constructor_name_is_configurable_and_arguments_skip_the_context() {
         let mut app = App::new();
         app.add_plugins(ConstructorsPlugin {
             constructor_name: "create".into(),
@@ -123,29 +121,19 @@ mod test {
             TypeId::of::<StaticTypeRef>(),
             TypeId::of::<EnumVariantRef>(),
         ] {
-            assert!(registry.contains(type_id, "create"));
-            assert!(!registry.contains(type_id, "new"));
+            let scope = FunctionScope::OnType(type_id);
+            assert!(registry.contains(&scope, "create"));
+            assert!(!registry.contains(&scope, "new"));
         }
-    }
-
-    #[test]
-    fn arguments_are_named_after_the_context() {
-        let mut app = App::new();
-        app.add_plugins(ConstructorsPlugin::default());
-        let registry = app
-            .world()
-            .get_resource::<AppScriptFunctionRegistry>()
-            .unwrap()
-            .read();
-        let func = registry
-            .get_function(TypeId::of::<StaticTypeRef>(), "new")
-            .unwrap_or_else(|_| panic!("missing constructor"));
-        let names = func
-            .info
-            .arg_info
+        let names = registry
             .iter()
-            .map(|a| a.name.as_deref().unwrap_or_default().to_owned())
+            .find(|function| function.scope == FunctionScope::OnType(TypeId::of::<StaticTypeRef>()))
+            .unwrap()
+            .signature
+            .params
+            .iter()
+            .map(|param| param.name.as_deref().unwrap_or_default().to_owned())
             .collect::<Vec<_>>();
-        assert_eq!(names, ["ctxt", "type", "payload"]);
+        assert_eq!(names, ["type", "payload"]);
     }
 }

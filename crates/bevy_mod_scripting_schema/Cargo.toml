@@ -22,7 +22,6 @@ smallvec = { workspace = true }
 
 [dev-dependencies]
 bevy_math = { workspace = true }
-bevy_mod_scripting_bindings = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]

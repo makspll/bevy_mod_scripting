@@ -4,11 +4,10 @@ use std::{any::TypeId, sync::Arc};
 
 use bevy_app::{App, Plugin};
 use bevy_ecs::world::World;
-use bevy_mod_scripting_bindings_domain::ReflectionPrimitiveKind;
 use bevy_reflect::TypeRegistration;
 
 use super::{AppScriptNamespaceMembers, AppScriptTypeCatalogue, NamespaceValue};
-use crate::{ScriptValue, docgen::typed_through::ThroughTypeInfo};
+use crate::{CallError, ScriptTypeDescriptor, ScriptValue, StaticTypeRef};
 
 /// A plugin setting up the namespaces scripts import, i.e. `import_namespace("math").Vec3`.
 ///
@@ -37,15 +36,25 @@ impl Plugin for CoreScriptGlobalsPlugin {
             "bms",
             "world",
             NamespaceValue {
-                maker: Arc::new(|_| Ok(ScriptValue::Type(TypeId::of::<World>()))),
-                type_information: ThroughTypeInfo::Primitive(
-                    ReflectionPrimitiveKind::StaticTypeRef,
+                maker: Arc::new(|ctxt| {
+                    ctxt.schema()?
+                        .type_index_of(TypeId::of::<World>())
+                        .map(ScriptValue::Type)
+                        .ok_or(CallError::NoTypeTable("World"))
+                }),
+                type_information: ScriptTypeDescriptor::Primitive(
+                    <StaticTypeRef as bevy_reflect::Typed>::type_info(),
                 ),
                 documentation: Some(
                     "The ECS world, main point of interaction with the app.".into(),
                 ),
             },
         );
+        for builtin in crate::builtins::builtins() {
+            if let Err(error) = crate::ScriptSchema::register_function(app.world_mut(), builtin) {
+                bevy_log::error!("could not register a builtin: {error}");
+            }
+        }
         app.insert_resource(AppScriptTypeCatalogue::new(self.filter));
     }
 }

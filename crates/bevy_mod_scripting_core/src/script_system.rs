@@ -39,9 +39,9 @@ use bevy_ecs::{
 use bevy_log::{debug, warn, warn_once};
 use bevy_mod_scripting_bindings::{
     AppScheduleRegistry, AppScriptCallbackRunners, AppScriptComponentRegistry,
-    AppScriptFunctionRegistry, AppScriptTypeCatalogue, CurrentScriptAttachment, InteropError,
-    IntoScript, QueryAccess, ReflectReference, ScriptComponentRegistration, ScriptQueryBuilder,
-    ScriptResourceRegistration, WorldExtensions,
+    AppScriptFunctionRegistry, AppScriptTypeCatalogue, CallError, CurrentScriptAttachment,
+    FunctionCallContext, QueryAccess, Reference, ScriptComponentRegistration, ScriptQueryBuilder,
+    ScriptResourceRegistration, ScriptSchema, ScriptValue, WorldExtensions,
 };
 use bevy_mod_scripting_display::DisplayProxy;
 use bevy_mod_scripting_script::ScriptAttachment;
@@ -234,7 +234,7 @@ impl ScriptSystemBuilder {
         self,
         world: WorldGuard,
         schedule: &ReflectSchedule,
-    ) -> Result<ReflectSystem, InteropError> {
+    ) -> Result<ReflectSystem, CallError> {
         world.with_world_mut(|world| {
             let systems = world.get_resource_or_init::<ScriptSystems>().clone();
             let label = *schedule.label();
@@ -268,7 +268,7 @@ impl ScriptSystemBuilder {
                             .systems
                             .get(&(attachment.clone(), label.clone()))
                             .ok_or_else(|| {
-                                InteropError::string(format!(
+                                CallError::string(format!(
                                     "Script system `{label}` of script {attachment} does not exist, script systems can only be ordered against systems added before them"
                                 ))
                             })?;
@@ -340,19 +340,19 @@ impl ScriptSystemBuilder {
 
             // initialize the schedule to find the node id of the new system
             let Some(found) = with_schedule(world, label, |world, schedule| {
-                schedule.initialize(world).map_err(InteropError::external)?;
+                schedule.initialize(world).map_err(CallError::external)?;
                 let set = set.intern();
-                Ok::<_, InteropError>(
+                Ok::<_, CallError>(
                     schedule
                         .systems()
-                        .map_err(InteropError::external)?
+                        .map_err(CallError::external)?
                         .find(|(_, system)| system.default_system_sets().contains(&set))
                         .map(|(node_id, system)| ReflectSystem::from_system(system.as_ref(), node_id)),
                 )
             }) else {
                 return Ok(unscheduled);
             };
-            found?.ok_or_else(|| InteropError::invariant("After adding the system, it was not found in the schedule, could not return a reference to it"))
+            found?.ok_or_else(|| CallError::invariant("After adding the system, it was not found in the schedule, could not return a reference to it"))
         })?
     }
 }
@@ -747,7 +747,7 @@ impl ScriptSystems {
                     SCRIPT_SYSTEM_CLEANUP_POLICY,
                 ) {
                     Ok(_) | Err(ScheduleError::SetNotFound) => Ok(()),
-                    Err(err) => Err(InteropError::external(err)),
+                    Err(err) => Err(CallError::external(err)),
                 };
                 if free_slot && result.is_ok() {
                     let mut inner = self.0.lock();
@@ -784,7 +784,7 @@ impl ScriptSystems {
             }
             (None, _) => {
                 self.0.lock().errors.push(
-                    ScriptError::from(InteropError::string(format!(
+                    ScriptError::from(CallError::string(format!(
                         "schedule {label:?} was not found in the world after {MAX_SCHEDULE_CHANGE_ATTEMPTS} attempts"
                     )))
                     .with_context("changing script systems"),
@@ -900,6 +900,8 @@ fn with_schedule<O>(
 struct ScriptSystemState<P: IntoScriptPluginParams> {
     type_registry: TypeRegistryArc,
     function_registry: AppScriptFunctionRegistry,
+    /// Missing if the system was initialized before the scripting plugins finished
+    script_schema: Option<ScriptSchema>,
     schedule_registry: AppScheduleRegistry,
     component_registry: AppScriptComponentRegistry,
     callback_runners: AppScriptCallbackRunners,
@@ -977,7 +979,7 @@ impl<P: IntoScriptPluginParams> DynamicScriptSystem<P> {
         }
     }
 
-    fn report(&self, error: InteropError) {
+    fn report(&self, error: CallError) {
         self.systems.report(
             ScriptError::from(error)
                 .with_script(self.target_attachment.script().display())
@@ -1117,30 +1119,65 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
             }
         };
 
-        // TODO: cache references which don't change once we have benchmarks
-        for param in &mut state.system_params {
-            match param {
-                ScriptSystemParam::Res {
-                    component_id,
-                    type_id,
-                } => {
-                    // Safety: both ids come from the same `ScriptResourceRegistration` in `initialize`
-                    let res_ref = unsafe {
-                        ReflectReference::new_resource_ref_by_id(*component_id, *type_id)
-                    };
-                    payload.push(res_ref.into_script_inline_error(guard.clone()));
+        if !state.system_params.is_empty() {
+            let Some(script_schema) = state.script_schema.as_ref() else {
+                self.report(CallError::NoSchema.with_context(
+                    "script system parameters need the scripting plugins to be finished",
+                ));
+                return Ok(());
+            };
+            let frame = match script_schema.frame(guard.clone()) {
+                Ok(frame) => frame,
+                Err(error) => {
+                    self.report(error);
+                    return Ok(());
                 }
-                ScriptSystemParam::EntityQuery { query, builder } => {
-                    // Safety: the query's access is declared in `initialize`
-                    let results = unsafe { query.iter_unchecked(world) }
-                        .filter_map(|entity| {
-                            let entity = world.get_entity(entity).ok()?;
-                            // Safety: the components with change filters are declared as read
-                            unsafe { builder.result_for(entity, last_run, this_run) }
-                        })
-                        .collect::<Vec<_>>();
-
-                    payload.push(results.into_script_inline_error(guard.clone()))
+            };
+            let ctxt = FunctionCallContext::new(&frame);
+            // TODO: cache references which don't change once we have benchmarks
+            for param in &mut state.system_params {
+                let value = match param {
+                    ScriptSystemParam::Res {
+                        component_id,
+                        type_id,
+                    } => {
+                        // Safety: both ids come from the same `ScriptResourceRegistration` in `initialize`
+                        unsafe {
+                            Reference::resource_by_id(
+                                *component_id,
+                                *type_id,
+                                &script_schema.schema,
+                            )
+                        }
+                        .map(ScriptValue::Reference)
+                        .map_err(CallError::from)
+                    }
+                    ScriptSystemParam::EntityQuery { query, builder } => {
+                        // Safety: the query's access is declared in `initialize`
+                        unsafe { query.iter_unchecked(world) }
+                            .filter_map(|entity| {
+                                let entity = world.get_entity(entity).ok()?;
+                                // Safety: the components with change filters are declared as read
+                                unsafe {
+                                    builder.result_for(
+                                        &script_schema.schema,
+                                        entity,
+                                        last_run,
+                                        this_run,
+                                    )
+                                }
+                            })
+                            .map(|result| ctxt.to_script_value(result))
+                            .collect::<Result<Vec<_>, _>>()
+                            .map(ScriptValue::List)
+                    }
+                };
+                match value {
+                    Ok(value) => payload.push(value),
+                    Err(error) => {
+                        self.report(error);
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -1267,6 +1304,7 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
             function_registry: world
                 .get_resource_or_init::<AppScriptFunctionRegistry>()
                 .clone(),
+            script_schema: world.get_resource::<ScriptSchema>().cloned(),
             schedule_registry: world.get_resource_or_init::<AppScheduleRegistry>().clone(),
             component_registry: world
                 .get_resource_or_init::<AppScriptComponentRegistry>()
@@ -1289,7 +1327,7 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
         });
 
         for error in initialization_errors {
-            self.report(InteropError::string(format!(
+            self.report(CallError::string(format!(
                 "{error} The system will not run."
             )));
         }
@@ -1335,17 +1373,17 @@ pub trait ManageScriptSystems {
         &self,
         label: &ReflectSchedule,
         f: F,
-    ) -> Result<O, InteropError>;
+    ) -> Result<O, CallError>;
 
     /// Retrieves all the systems in a schedule
-    fn systems(&self, schedule: &ReflectSchedule) -> Result<Vec<ReflectSystem>, InteropError>;
+    fn systems(&self, schedule: &ReflectSchedule) -> Result<Vec<ReflectSystem>, CallError>;
 
     /// Creates a system from a system builder and inserts it into the given schedule
     fn add_system<P: IntoScriptPluginParams>(
         &self,
         schedule: &ReflectSchedule,
         builder: ScriptSystemBuilder,
-    ) -> Result<ReflectSystem, InteropError>;
+    ) -> Result<ReflectSystem, CallError>;
 }
 
 impl ManageScriptSystems for WorldGuard<'_> {
@@ -1356,10 +1394,10 @@ impl ManageScriptSystems for WorldGuard<'_> {
         &self,
         label: &ReflectSchedule,
         f: F,
-    ) -> Result<O, InteropError> {
+    ) -> Result<O, CallError> {
         self.with_world_mut(|world| {
             let mut schedules = world.get_resource_mut::<Schedules>().ok_or_else(|| {
-                InteropError::unsupported_operation(
+                CallError::unsupported_operation(
                     None,
                     None,
                     "accessing schedules in a world with no schedules",
@@ -1368,7 +1406,7 @@ impl ManageScriptSystems for WorldGuard<'_> {
 
             let mut removed_schedule = schedules
                 .remove(*label.label())
-                .ok_or_else(|| InteropError::missing_schedule(label.identifier()))?;
+                .ok_or_else(|| CallError::missing_schedule(label.identifier()))?;
 
             let result = f(world, &mut removed_schedule);
 
@@ -1378,7 +1416,7 @@ impl ManageScriptSystems for WorldGuard<'_> {
                 .get_resource_or_init::<Schedules>()
                 .insert(removed_schedule);
             if !matches {
-                return Err(InteropError::invariant(
+                return Err(CallError::invariant(
                     "removed schedule label doesn't match the original",
                 ));
             }
@@ -1388,13 +1426,13 @@ impl ManageScriptSystems for WorldGuard<'_> {
     }
 
     /// Retrieves all the systems in a schedule
-    fn systems(&self, schedule: &ReflectSchedule) -> Result<Vec<ReflectSystem>, InteropError> {
+    fn systems(&self, schedule: &ReflectSchedule) -> Result<Vec<ReflectSystem>, CallError> {
         self.with_resource(|schedules: &Schedules| {
             let schedule = schedules
                 .get(*schedule.label())
-                .ok_or_else(|| InteropError::missing_schedule(schedule.identifier()))?;
+                .ok_or_else(|| CallError::missing_schedule(schedule.identifier()))?;
 
-            let systems = schedule.systems().map_err(InteropError::external)?;
+            let systems = schedule.systems().map_err(CallError::external)?;
 
             Ok(systems
                 .map(|(node_id, system)| ReflectSystem::from_system(system.as_ref(), node_id))
@@ -1407,7 +1445,7 @@ impl ManageScriptSystems for WorldGuard<'_> {
         &self,
         schedule: &ReflectSchedule,
         builder: ScriptSystemBuilder,
-    ) -> Result<ReflectSystem, InteropError> {
+    ) -> Result<ReflectSystem, CallError> {
         debug!(
             "Adding script system '{}' for script '{}' to schedule '{}'",
             builder.name,
@@ -1673,7 +1711,7 @@ mod test {
         let mut app = systems_test_app();
         app.world()
             .resource::<ScriptSystems>()
-            .report(ScriptError::from(InteropError::string("oops".to_owned())));
+            .report(ScriptError::from(CallError::string("oops".to_owned())));
         apply_script_system_changes(app.world_mut());
         assert_eq!(
             app.world().resource::<Messages<ScriptErrorMessage>>().len(),
@@ -1842,6 +1880,16 @@ mod test {
             id,
         );
 
+        let mut type_registry = bevy_reflect::TypeRegistry::new();
+        type_registry.register::<AccessTestComponent>();
+        type_registry.register::<OtherTestComponent>();
+        let mut schema = bevy_mod_scripting_schema::Schema::default();
+        bevy_mod_scripting_schema::sources::reflection::insert_registered_types(
+            &mut schema,
+            &type_registry,
+            &mut world,
+        );
+
         let unchanged = world.spawn(AccessTestComponent).id();
         let changed = world.spawn((AccessTestComponent, OtherTestComponent)).id();
         world.clear_trackers();
@@ -1855,14 +1903,14 @@ mod test {
             .changed_component(test_component.clone());
         let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
         let guard = WorldAccessGuard::new_exclusive(&mut world, cache);
-        let results = guard.query(query).unwrap();
+        let results = guard.query(&schema, query).unwrap();
         assert_eq!(results.len(), 1, "only the changed entity matches");
         assert_eq!(results[0].entity, changed);
         assert!(results[0].components[0].is_some());
 
         let mut query = ScriptQueryBuilder::new();
         query.optional_read(other_component);
-        let mut results = guard.query(query).unwrap();
+        let mut results = guard.query(&schema, query).unwrap();
         results.retain(|result| result.entity == unchanged);
         assert!(
             results[0].components[0].is_none(),

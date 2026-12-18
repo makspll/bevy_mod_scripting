@@ -4,15 +4,14 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{EulerRot, Mat3, Quat, Vec3};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{R, Union, V},
+    CallError, {R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
 /// Normalizes a direction, erroring if it is zero or not finite.
-fn direction(v: Vec3) -> Result<Vec3, InteropError> {
+fn direction(v: Vec3) -> Result<Vec3, CallError> {
     v.try_normalize()
-        .ok_or_else(|| InteropError::str("cannot use a zero or non-finite vector as a direction"))
+        .ok_or_else(|| CallError::str("cannot use a zero or non-finite vector as a direction"))
 }
 
 #[script_bindings(
@@ -44,13 +43,13 @@ impl Quat {
     }
 
     /// A rotation of `angle` radians around `axis`. Errors if the axis is zero or not finite.
-    fn from_axis_angle(axis: R<Vec3>, angle: f32) -> Result<V<Quat>, InteropError> {
+    fn from_axis_angle(axis: R<Vec3>, angle: f32) -> Result<V<Quat>, CallError> {
         let axis = direction(*axis)?;
         Ok(V(Quat::from_axis_angle(axis, angle)))
     }
 
     /// The rotation that turns the direction `from` onto the direction `to`. Errors if either vector is zero or not finite.
-    fn from_rotation_arc(from: R<Vec3>, to: R<Vec3>) -> Result<V<Quat>, InteropError> {
+    fn from_rotation_arc(from: R<Vec3>, to: R<Vec3>) -> Result<V<Quat>, CallError> {
         let from = direction(*from)?;
         let to = direction(*to)?;
         Ok(V(Quat::from_rotation_arc(from, to)))
@@ -73,7 +72,7 @@ impl Quat {
     }
 
     /// Composes two rotations when given a rotation, or rotates a vector when given a [`Vec3`](bevy_math::Vec3).
-    fn mul(_self: R<Quat>, rhs: Union<R<Quat>, R<Vec3>>) -> Union<V<Quat>, V<Vec3>> {
+    fn mul(_self: R<Quat>, rhs: Union<V<Quat>, V<Vec3>>) -> Union<V<Quat>, V<Vec3>> {
         match rhs.into_left() {
             Ok(q) => Union::new_left(V(*_self * *q)),
             Err(v) => Union::new_right(V(*_self * *v)),

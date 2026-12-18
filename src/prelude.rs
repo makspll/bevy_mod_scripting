@@ -6,8 +6,7 @@ pub use bevy_mod_scripting_core::{
 };
 
 pub use bevy_mod_scripting_bindings::{
-    CoreScriptGlobalsPlugin, NamespaceMembers, function::namespace::NamespaceBuilder,
-    script_value::ScriptValue,
+    CoreScriptGlobalsPlugin, NamespaceMembers, ScriptValue, function::namespace::NamespaceBuilder,
 };
 
 pub use bevy_mod_scripting_functions::ConstructorsPlugin;
@@ -18,10 +17,11 @@ pub use bevy_mod_scripting_asset::*;
 
 pub use bevy_mod_scripting_core::commands::*;
 
-#[cfg(feature = "lua")]
-pub use bevy_mod_scripting_lua::LuaScriptingPlugin;
-#[cfg(feature = "rune")]
-pub use bevy_mod_scripting_rune::RuneScriptingPlugin;
+// out until the language glue is ported to the call protocol
+// #[cfg(feature = "lua")]
+// pub use bevy_mod_scripting_lua::LuaScriptingPlugin;
+// #[cfg(feature = "rune")]
+// pub use bevy_mod_scripting_rune::RuneScriptingPlugin;
 
 pub use crate::{BMSPlugin, ScriptFunctionsPlugin};
 

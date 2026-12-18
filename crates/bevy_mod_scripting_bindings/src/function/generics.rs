@@ -5,16 +5,12 @@ use std::{any::TypeId, marker::PhantomData, ops::Deref};
 use bevy_app::App;
 use bevy_asset::Asset;
 use bevy_ecs::resource::Resource;
-use bevy_mod_scripting_world::{CallScope, WorldGuard};
-use bevy_reflect::{CreateTypeData, Reflect, TypeInfo, TypeRegistry, Typed};
-
-use crate::{
-    ReflectReference, ScriptValue,
-    conversions::{from::FromScript, into::IntoScript},
-    docgen::{TypedThrough, typed_through::ThroughTypeInfo},
-    error::InteropError,
-    function::{arg_meta::ArgMeta, type_dependencies::GetTypeDependencies},
+use bevy_mod_scripting_call::{
+    Arg, CallError, Frame, FromArg, IntoSink, ScriptTypeDescriptor, Sink,
 };
+use bevy_mod_scripting_reference::Reference;
+use bevy_mod_scripting_schema::Schema;
+use bevy_reflect::{CreateTypeData, Reflect, TypeInfo, TypeRegistry, Typed};
 
 /// Stands in for the generic parameter of a generic type, so the type's definition can be reflected.
 ///
@@ -84,7 +80,7 @@ generic_marker! {
 ///
 /// ```rust,ignore
 /// fn get_component(entity: V<Entity>, registration: TypeOf<V<ScriptComponentRegistration>, A>)
-///     -> Result<Option<ValueOf<A>>, InteropError>
+///     -> Result<Option<ValueOf<A>>, CallError>
 /// ```
 ///
 /// `M` is the marker standing for the function's parameter ([`A`]), [`ValueOf`] values of the same marker are of that type.
@@ -113,55 +109,52 @@ impl<R, M> Deref for TypeOf<R, M> {
     }
 }
 
-impl<R: FromScript, M> FromScript for TypeOf<R, M> {
-    type This<'w> = TypeOf<R::This<'w>, M>;
+impl<R: FromArg, M: Typed> FromArg for TypeOf<R, M> {
+    type Resolved = R::Resolved;
 
-    fn from_script<'s>(
-        value: ScriptValue,
-        scope: &'s CallScope<'_>,
-    ) -> Result<Self::This<'s>, InteropError> {
-        R::from_script(value, scope).map(|inner| TypeOf(inner, PhantomData))
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { R::resolve(schema) }
     }
 
-    fn could_convert(value: &ScriptValue) -> bool {
-        R::could_convert(value)
+    unsafe fn from_arg(
+        arg: Arg<'_>,
+        resolved: Self::Resolved,
+        frame: &Frame<'_>,
+    ) -> Result<Self, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { R::from_arg(arg, resolved, frame) }.map(TypeOf::new)
+    }
+
+    fn missing() -> Option<Self> {
+        R::missing().map(TypeOf::new)
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::TypeOf(M::type_info(), Box::new(R::script_type()))
     }
 }
 
-impl<R: IntoScript, M> IntoScript for TypeOf<R, M> {
-    fn into_script(self, world: WorldGuard) -> Result<ScriptValue, InteropError> {
-        self.0.into_script(world)
+impl<R: IntoSink, M: Typed> IntoSink for TypeOf<R, M> {
+    type Resolved = R::Resolved;
+
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { R::resolve(schema) }
     }
 
-    fn into_ret(
+    unsafe fn into_sink(
         self,
-        ret: &mut dyn crate::native::ReturnSink,
-        world: WorldGuard,
-    ) -> Result<(), InteropError> {
-        self.0.into_ret(ret, world)
+        resolved: Self::Resolved,
+        sink: &mut dyn Sink,
+        frame: &Frame<'_>,
+    ) -> Result<(), CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { self.0.into_sink(resolved, sink, frame) }
     }
-}
 
-impl<R: ArgMeta, M> ArgMeta for TypeOf<R, M> {
-    fn default_value() -> Option<ScriptValue> {
-        R::default_value()
-    }
-}
-
-impl<R: GetTypeDependencies, M> GetTypeDependencies for TypeOf<R, M> {
-    type Underlying = R::Underlying;
-
-    fn register_type_dependencies(registry: &mut TypeRegistry) {
-        R::register_type_dependencies(registry)
-    }
-}
-
-impl<R: TypedThrough, M: Typed> TypedThrough for TypeOf<R, M> {
-    fn through_type_info() -> ThroughTypeInfo {
-        ThroughTypeInfo::TypeOf {
-            of: M::type_info(),
-            erased: Box::new(R::through_type_info()),
-        }
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::TypeOf(M::type_info(), Box::new(R::script_type()))
     }
 }
 
@@ -169,7 +162,7 @@ impl<R: TypedThrough, M: Typed> TypedThrough for TypeOf<R, M> {
 /// or of a parameter of the function, i.e. `fn signal(initial: ValueOf<A, ScriptValue>) -> V<Signal<A>>`.
 ///
 /// It converts as `R`, a reference unless given, and only changes how the function is documented.
-pub struct ValueOf<M, R = ReflectReference>(pub R, PhantomData<fn() -> M>);
+pub struct ValueOf<M, R = Reference>(pub R, PhantomData<fn() -> M>);
 
 impl<M, R> ValueOf<M, R> {
     /// Wrap the value.
@@ -191,52 +184,52 @@ impl<M, R> Deref for ValueOf<M, R> {
     }
 }
 
-impl<M, R: FromScript> FromScript for ValueOf<M, R> {
-    type This<'w> = ValueOf<M, R::This<'w>>;
+impl<M: Typed, R: FromArg> FromArg for ValueOf<M, R> {
+    type Resolved = R::Resolved;
 
-    fn from_script<'s>(
-        value: ScriptValue,
-        scope: &'s CallScope<'_>,
-    ) -> Result<Self::This<'s>, InteropError> {
-        R::from_script(value, scope).map(ValueOf::new)
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { R::resolve(schema) }
     }
 
-    fn could_convert(value: &ScriptValue) -> bool {
-        R::could_convert(value)
+    unsafe fn from_arg(
+        arg: Arg<'_>,
+        resolved: Self::Resolved,
+        frame: &Frame<'_>,
+    ) -> Result<Self, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { R::from_arg(arg, resolved, frame) }.map(ValueOf::new)
+    }
+
+    fn missing() -> Option<Self> {
+        R::missing().map(ValueOf::new)
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Val(M::type_info())
     }
 }
 
-impl<M, R: IntoScript> IntoScript for ValueOf<M, R> {
-    fn into_script(self, world: WorldGuard) -> Result<ScriptValue, InteropError> {
-        self.0.into_script(world)
+impl<M: Typed, R: IntoSink> IntoSink for ValueOf<M, R> {
+    type Resolved = R::Resolved;
+
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { R::resolve(schema) }
     }
 
-    fn into_ret(
+    unsafe fn into_sink(
         self,
-        ret: &mut dyn crate::native::ReturnSink,
-        world: WorldGuard,
-    ) -> Result<(), InteropError> {
-        self.0.into_ret(ret, world)
+        resolved: Self::Resolved,
+        sink: &mut dyn Sink,
+        frame: &Frame<'_>,
+    ) -> Result<(), CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { self.0.into_sink(resolved, sink, frame) }
     }
-}
 
-impl<M, R: ArgMeta> ArgMeta for ValueOf<M, R> {
-    fn default_value() -> Option<ScriptValue> {
-        R::default_value()
-    }
-}
-
-impl<M, R: GetTypeDependencies> GetTypeDependencies for ValueOf<M, R> {
-    type Underlying = R::Underlying;
-
-    fn register_type_dependencies(registry: &mut TypeRegistry) {
-        R::register_type_dependencies(registry)
-    }
-}
-
-impl<M: Typed, R> TypedThrough for ValueOf<M, R> {
-    fn through_type_info() -> ThroughTypeInfo {
-        ThroughTypeInfo::Val(M::type_info())
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Val(M::type_info())
     }
 }
 

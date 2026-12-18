@@ -1,6 +1,6 @@
 //! Functions callable by scripts.
 
-use crate::{Args, CallError, Sink};
+use crate::{Args, CallError, Reprs, Sink};
 use bevy_mod_scripting_schema::Schema;
 use bevy_mod_scripting_world::WorldGuard;
 
@@ -10,6 +10,7 @@ use bevy_mod_scripting_world::WorldGuard;
 pub struct Frame<'w> {
     world: Option<WorldGuard<'w>>,
     schema: Option<&'w Schema>,
+    reprs: Option<&'w Reprs>,
 }
 
 impl<'w> Frame<'w> {
@@ -19,7 +20,22 @@ impl<'w> Frame<'w> {
     /// `schema` was built from `world`: its component ids are `world`'s. Which schema functions, references and
     /// [`crate::Reprs`] were resolved against is checked when they're used ([`CallError::OtherSchema`]).
     pub unsafe fn new(world: Option<WorldGuard<'w>>, schema: Option<&'w Schema>) -> Self {
-        Self { world, schema }
+        Self {
+            world,
+            schema,
+            reprs: None,
+        }
+    }
+
+    /// The frame, with the reprs functions convert values with (built for its schema: checked when used).
+    pub fn with_reprs(mut self, reprs: &'w Reprs) -> Self {
+        self.reprs = Some(reprs);
+        self
+    }
+
+    /// The reprs, or [`CallError::NoSchema`].
+    pub fn reprs(&self) -> Result<&'w Reprs, CallError> {
+        self.reprs.ok_or(CallError::NoSchema)
     }
 
     /// The world, or [`CallError::NoWorld`].

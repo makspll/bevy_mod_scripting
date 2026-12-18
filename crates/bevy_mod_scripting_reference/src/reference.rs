@@ -1,7 +1,7 @@
 //! References kept by scripts.
 
 use crate::{ReferenceError, ReflectAllocationId, ReflectBase};
-use bevy_asset::{Asset, Assets, Handle};
+use bevy_asset::{Asset, Assets, Handle, UntypedHandle};
 use bevy_ecs::{
     component::{Component, ComponentId},
     entity::Entity,
@@ -83,6 +83,44 @@ impl Reference {
         })
     }
 
+    /// The component `component_id` of `entity`, whose values are of the Rust type `type_id` (for script components,
+    /// whose ids aren't their type's).
+    ///
+    /// # Safety
+    /// The values of `component_id` are of the type `type_id`.
+    pub unsafe fn component_by_id(
+        entity: Entity,
+        component_id: ComponentId,
+        type_id: TypeId,
+        schema: &Schema,
+    ) -> Result<Self, ReferenceError> {
+        let type_index = schema
+            .type_index_of(type_id)
+            .ok_or(ReferenceError::NoTypeTable("a component"))?;
+        Ok(Self {
+            base: ReflectBase::Component(entity, component_id),
+            place: Place::root(schema, type_index),
+        })
+    }
+
+    /// The resource `component_id`, whose value is of the Rust type `type_id`.
+    ///
+    /// # Safety
+    /// The value of `component_id` is of the type `type_id`.
+    pub unsafe fn resource_by_id(
+        component_id: ComponentId,
+        type_id: TypeId,
+        schema: &Schema,
+    ) -> Result<Self, ReferenceError> {
+        let type_index = schema
+            .type_index_of(type_id)
+            .ok_or(ReferenceError::NoTypeTable("a resource"))?;
+        Ok(Self {
+            base: ReflectBase::Resource(component_id),
+            place: Place::root(schema, type_index),
+        })
+    }
+
     /// The type index of `T` and its component id, both from its table.
     fn schema_component<T: 'static>(
         schema: &Schema,
@@ -106,6 +144,28 @@ impl Reference {
             ))?;
         Ok(Self {
             base: ReflectBase::Asset(handle.untyped(), assets_id),
+            place: Place::root(schema, type_index),
+        })
+    }
+
+    /// The asset of `handle`, whose assets are of the Rust type `type_id`, in its `Assets` resource.
+    ///
+    /// # Safety
+    /// `handle` is a handle to assets of the type `type_id`.
+    pub unsafe fn asset_by_id(
+        handle: UntypedHandle,
+        type_id: TypeId,
+        schema: &Schema,
+    ) -> Result<Self, ReferenceError> {
+        let type_index = schema
+            .type_index_of(type_id)
+            .ok_or(ReferenceError::NoTypeTable("an asset"))?;
+        let assets_id = schema
+            .type_table(type_index)
+            .and_then(|table| table.assets_component_id)
+            .ok_or(ReferenceError::Unregistered("the `Assets` of an asset"))?;
+        Ok(Self {
+            base: ReflectBase::Asset(handle, assets_id),
             place: Place::root(schema, type_index),
         })
     }

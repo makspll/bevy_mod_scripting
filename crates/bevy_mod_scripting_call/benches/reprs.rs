@@ -1,6 +1,5 @@
-//! Field get / set through `Reprs` (the new `__index` / `__newindex`) against today's `dispatch` (`index_name`,
-//! `set_index`), both on a component in a world, claims included. The glue's keys are interned once, as in the place
-//! bench; building the field's place is part of every op.
+//! Field get / set through `Reprs` (`__index` / `__newindex`) on a component in a world, claims included. The glue's
+//! keys are interned once, as in the place bench; building the field's place is part of every op.
 #![allow(missing_docs, clippy::unwrap_used)]
 
 use std::{
@@ -14,10 +13,8 @@ use bevy_ecs::{
     reflect::{AppTypeRegistry, ReflectComponent},
     world::World,
 };
-use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_bindings::{
-    AppScriptFunctionRegistry, CurrentScriptAttachment, FunctionCallContext, ReflectReference,
-    ScriptValue, WorldExtensions, dispatch,
+    AppScriptFunctionRegistry, CurrentScriptAttachment, WorldExtensions,
 };
 use bevy_mod_scripting_call::{
     Arg, ArgTable, ArgVisitor, CallError, Callable, Frame, ListSink, MapSink, ReprRegistry, Sink,
@@ -138,21 +135,9 @@ fn benches(criterion: &mut Criterion) {
             .map(|key| (key.to_string(), f64::from(key)))
             .collect(),
     };
-    let old_list = ScriptValue::List(
-        (0..8)
-            .map(|value| ScriptValue::Float(value.into()))
-            .collect(),
-    );
-    let old_map = ScriptValue::Map(
-        (0..4)
-            .map(|key| (key.to_string(), ScriptValue::Float(key.into())))
-            .collect(),
-    );
-    let ctx = FunctionCallContext::new(Language::Lua);
 
     let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
     WorldAccessGuard::with_static_guard(&mut world, cache, |guard| {
-        let old = ReflectReference::new_component_ref::<Stats>(entity, guard.clone()).unwrap();
         let new = Reference::component::<Stats>(entity, &schema).unwrap();
         // SAFETY: the schema was built from this world
         let frame = unsafe { Frame::new(Some(guard.clone()), Some(&schema)) };
@@ -163,20 +148,23 @@ fn benches(criterion: &mut Criterion) {
         };
 
         let mut group = criterion.benchmark_group("stats.health (get)");
-        group.bench_function("dispatch", |bencher| {
-            bencher.iter(|| {
-                op(|| {
-                    let member = dispatch::index_name(
-                        guard.clone(),
-                        std::borrow::Cow::Borrowed(black_box(&old)),
-                        "health",
-                        ctx.clone(),
-                    )
-                    .unwrap();
-                    ScriptValue::from(member)
-                })
-            })
-        });
+        // TODO: the comparison against `dispatch`, which is gone; kept as the baseline numbers came from it
+        // let old = ReflectReference::new_component_ref::<Stats>(entity, guard.clone()).unwrap();
+        // let ctx = FunctionCallContext::new(Language::Lua);
+        // group.bench_function("dispatch", |bencher| {
+        //     bencher.iter(|| {
+        //         op(|| {
+        //             let member = dispatch::index_name(
+        //                 guard.clone(),
+        //                 std::borrow::Cow::Borrowed(black_box(&old)),
+        //                 "health",
+        //                 ctx.clone(),
+        //             )
+        //             .unwrap();
+        //             ScriptValue::from(member)
+        //         })
+        //     })
+        // });
         group.bench_function("reprs", |bencher| {
             bencher.iter(|| {
                 op(|| {
@@ -188,49 +176,30 @@ fn benches(criterion: &mut Criterion) {
         });
         group.finish();
 
-        let sets: [(&str, MemberKey, ScriptValue, Arg<'_>); 4] = [
-            (
-                "stats.health = 2",
-                health,
-                ScriptValue::Float(2.0),
-                Arg::Float(2.0),
-            ),
-            (
-                "stats.history = {8 floats}",
-                history,
-                old_list.clone(),
-                Arg::Table(&list),
-            ),
-            (
-                "stats.queue = {8 floats}",
-                queue,
-                old_list,
-                Arg::Table(&list),
-            ),
-            (
-                "stats.scores = {4 entries}",
-                scores,
-                old_map,
-                Arg::Table(&map),
-            ),
+        let sets: [(&str, MemberKey, Arg<'_>); 4] = [
+            ("stats.health = 2", health, Arg::Float(2.0)),
+            ("stats.history = {8 floats}", history, Arg::Table(&list)),
+            ("stats.queue = {8 floats}", queue, Arg::Table(&list)),
+            ("stats.scores = {4 entries}", scores, Arg::Table(&map)),
         ];
-        let names = ["health", "history", "queue", "scores"];
-        for ((label, key, old_value, new_value), name) in sets.into_iter().zip(names) {
+        for (label, key, new_value) in sets {
             let mut group = criterion.benchmark_group(label);
-            group.bench_function("dispatch", |bencher| {
-                bencher.iter(|| {
-                    op(|| {
-                        dispatch::set_index(
-                            guard.clone(),
-                            black_box(&old).clone(),
-                            ScriptValue::String(name.into()),
-                            old_value.clone(),
-                            ctx.clone(),
-                        )
-                        .unwrap()
-                    })
-                })
-            });
+            // TODO: the comparison against `dispatch`, with the old values per case
+            // (`ScriptValue::Float(2.0)`, a `ScriptValue::List` of 8 floats, a `ScriptValue::Map` of 4 entries)
+            // group.bench_function("dispatch", |bencher| {
+            //     bencher.iter(|| {
+            //         op(|| {
+            //             dispatch::set_index(
+            //                 guard.clone(),
+            //                 black_box(&old).clone(),
+            //                 ScriptValue::String(name.into()),
+            //                 old_value.clone(),
+            //                 ctx.clone(),
+            //             )
+            //             .unwrap()
+            //         })
+            //     })
+            // });
             group.bench_function("reprs", |bencher| {
                 bencher.iter(|| {
                     op(|| {

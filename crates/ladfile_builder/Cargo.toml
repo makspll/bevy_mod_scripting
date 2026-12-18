@@ -21,6 +21,7 @@ bevy_app = { workspace = true, default-features = false, features = [] }
 bevy_ecs = { workspace = true, default-features = false, features = [] }
 bevy_platform = { workspace = true, default-features = false, features = [] }
 bevy_log = { workspace = true, default-features = false, features = [] }
+bevy_asset = { workspace = true }
 bevy_mod_scripting_core = { workspace = true }
 bevy_mod_scripting_bindings = { workspace = true }
 bevy_mod_scripting_bindings_domain = { workspace = true }
@@ -32,7 +33,6 @@ regex = { workspace = true, features = ["std", "unicode-perl"] }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }
-bevy_asset = { workspace = true }
 bevy_mod_scripting_derive = { workspace = true }
 
 [lints]

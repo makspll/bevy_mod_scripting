@@ -10,10 +10,8 @@ use bevy_reflect::{PartialReflect, TypeRegistry, Typed};
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    GetTypeDependencies, InteropError, ReflectReference, ScriptValue, ThroughTypeInfo,
-    TypedThrough,
-    conversions::from::{FromScript, R, V},
-    function::{arg_meta::ArgMeta, script_function::FunctionCallContext},
+    Arg, CallError, Frame, FromArg, FunctionCallContext, R, Reference, Schema,
+    ScriptTypeDescriptor, V, with_reflect,
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_shape::{
@@ -49,6 +47,7 @@ impl Plugin for BevyRenderBindingsPlugin {
     }
 
     fn build(&self, app: &mut App) {
+        register_mesh_shapes(&mut app.world().resource::<AppTypeRegistry>().write());
         let world = app.world_mut();
         register_mesh_functions(world);
         register_standard_material_functions(world);
@@ -88,45 +87,41 @@ fn mesh_from_shape(value: &dyn PartialReflect) -> Option<Mesh> {
     with_mesh_shapes!(mesh_of)
 }
 
-/// One of the shapes that have a mesh, passed as a reference: only its documentation differs from [`ReflectReference`],
+/// One of the shapes that have a mesh, passed as a reference: only its documentation differs from [`Reference`],
 /// which is the union of the shapes, i.e. `math.Cuboid | math.Sphere | ...` in Lua.
-struct MeshShape(ReflectReference);
+struct MeshShape(Reference);
 
-impl FromScript for MeshShape {
-    type This<'w> = Self;
+impl FromArg for MeshShape {
+    type Resolved = ();
 
-    fn from_script(
-        value: ScriptValue,
-        scope: &bevy_mod_scripting_bindings::CallScope,
-    ) -> Result<Self, InteropError> {
-        ReflectReference::from_script(value, scope).map(MeshShape)
+    unsafe fn resolve(schema: &Schema) -> Result<(), CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { <Reference as FromArg>::resolve(schema) }
     }
-}
 
-impl ArgMeta for MeshShape {}
-
-impl GetTypeDependencies for MeshShape {
-    type Underlying = ReflectReference;
-
-    fn register_type_dependencies(registry: &mut TypeRegistry) {
-        macro_rules! register {
-            ($($shape:ty),* $(,)?) => {
-                { $(registry.register::<$shape>();)* }
-            };
-        }
-        with_mesh_shapes!(register)
+    unsafe fn from_arg(arg: Arg<'_>, resolved: (), frame: &Frame<'_>) -> Result<Self, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { Reference::from_arg(arg, resolved, frame) }.map(MeshShape)
     }
-}
 
-impl TypedThrough for MeshShape {
-    fn through_type_info() -> ThroughTypeInfo {
+    fn script_type() -> ScriptTypeDescriptor {
         macro_rules! union {
             ($($shape:ty),* $(,)?) => {
-                ThroughTypeInfo::Union(vec![$(ThroughTypeInfo::Ref(<$shape as Typed>::type_info())),*])
+                ScriptTypeDescriptor::Union(vec![$(ScriptTypeDescriptor::Ref(<$shape as Typed>::type_info())),*])
             };
         }
         with_mesh_shapes!(union)
     }
+}
+
+/// Registers the shapes [`MeshShape`] takes, so the schema has their tables.
+fn register_mesh_shapes(registry: &mut TypeRegistry) {
+    macro_rules! register {
+        ($($shape:ty),* $(,)?) => {
+            { $(registry.register::<$shape>();)* }
+        };
+    }
+    with_mesh_shapes!(register)
 }
 
 #[script_bindings(
@@ -138,12 +133,10 @@ impl TypedThrough for MeshShape {
 )]
 impl Mesh {
     /// A mesh for a shape such as a cuboid or a sphere. Errors if the value is not a shape.
-    fn from_shape(ctxt: FunctionCallContext, shape: MeshShape) -> Result<V<Mesh>, InteropError> {
-        shape
-            .0
-            .with_reflect(ctxt.world()?, mesh_from_shape)?
+    fn from_shape(ctxt: FunctionCallContext, shape: MeshShape) -> Result<V<Mesh>, CallError> {
+        with_reflect(ctxt.frame(), &shape.0, |value| Ok(mesh_from_shape(value)))?
             .map(V)
-            .ok_or_else(|| InteropError::str("not a shape that can be turned into a mesh"))
+            .ok_or_else(|| CallError::str("not a shape that can be turned into a mesh"))
     }
 
     /// The number of vertices in the mesh.

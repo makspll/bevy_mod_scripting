@@ -1,18 +1,17 @@
-//! Place (resolved once, walked per access) against today's `ReferencePath` (string parts, walked by reflection), one
-//! case per kind of path.
+//! Place (resolved once, walked per access), one case per kind of path: walking a built place, and building it from
+//! the script's keys then walking it.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-use std::{any::TypeId, borrow::Cow, collections::BTreeMap, hint::black_box};
+use std::{any::TypeId, collections::BTreeMap, hint::black_box};
 
 use bevy_ecs::world::World;
 use bevy_math::{Rect, Vec3};
-use bevy_mod_scripting_bindings::{ReferencePart, ReferencePath};
 use bevy_mod_scripting_ffi::register_overlays;
 use bevy_mod_scripting_schema::{
     ElementKey, MemberKey, Place, Schema, sources::reflection::insert_registered_types,
 };
 use bevy_ptr::Ptr;
-use bevy_reflect::{PartialReflect, Reflect, TypeRegistry, std_traits::ReflectDefault};
+use bevy_reflect::{Reflect, TypeRegistry, std_traits::ReflectDefault};
 use criterion::{Criterion, criterion_group, criterion_main};
 
 #[derive(Reflect, Default)]
@@ -62,18 +61,19 @@ enum Step {
     Key(u32),
 }
 
-fn reference_path(steps: &[Step]) -> ReferencePath {
-    let mut path = ReferencePath::default();
-    for step in steps {
-        path.push(match step {
-            Step::Name(name) => ReferencePart::StringAccess(Cow::Borrowed(name)),
-            Step::Index(index) => ReferencePart::IntegerAccess(i64::from(*index)),
-            Step::Position(position) => ReferencePart::IntegerAccess(*position as i64),
-            Step::Key(key) => ReferencePart::MapAccess(Box::new(*key)),
-        });
-    }
-    path
-}
+// TODO: the comparison against `ReferencePath`, which is gone; kept as the baseline numbers came from it
+// fn reference_path(steps: &[Step]) -> ReferencePath {
+//     let mut path = ReferencePath::default();
+//     for step in steps {
+//         path.push(match step {
+//             Step::Name(name) => ReferencePart::StringAccess(Cow::Borrowed(name)),
+//             Step::Index(index) => ReferencePart::IntegerAccess(i64::from(*index)),
+//             Step::Position(position) => ReferencePart::IntegerAccess(*position as i64),
+//             Step::Key(key) => ReferencePart::MapAccess(Box::new(*key)),
+//         });
+//     }
+//     path
+// }
 
 /// The glue's keys: names interned once (e.g. per Lua string), so building a place doesn't look up strings.
 enum GlueKey {
@@ -145,7 +145,6 @@ fn benches(criterion: &mut Criterion) {
             rect: Rect::new(0.0, 0.0, 3.0, 4.0),
         },
     };
-    let root_value: &dyn PartialReflect = &player;
     let root_ptr = Ptr::from(&player);
     let root_type = schema.type_index_of(TypeId::of::<Player>()).unwrap();
 
@@ -185,19 +184,20 @@ fn benches(criterion: &mut Criterion) {
         let keys = keys(&schema, steps);
 
         // per access: the path exists, walk it and read the f32
-        let path = reference_path(steps);
-        group.bench_function("walk/reference_path", |bencher| {
-            bencher.iter(|| {
-                op(|| {
-                    let value = black_box(&path)
-                        .reflect_element(black_box(root_value), &registry)
-                        .ok()
-                        .flatten()
-                        .unwrap();
-                    *value.try_downcast_ref::<f32>().unwrap()
-                })
-            })
-        });
+        // TODO: `ReferencePath` comparison, `root_value: &dyn PartialReflect = &player`
+        // let path = reference_path(steps);
+        // group.bench_function("walk/reference_path", |bencher| {
+        //     bencher.iter(|| {
+        //         op(|| {
+        //             let value = black_box(&path)
+        //                 .reflect_element(black_box(root_value), &registry)
+        //                 .ok()
+        //                 .flatten()
+        //                 .unwrap();
+        //             *value.try_downcast_ref::<f32>().unwrap()
+        //         })
+        //     })
+        // });
         let built = place(&schema, root_type, &keys);
         let built_steps: Vec<_> = built
             .segments()
@@ -220,19 +220,20 @@ fn benches(criterion: &mut Criterion) {
         });
 
         // per index op: build the path from the script's keys, then walk it once
-        group.bench_function("build+walk/reference_path", |bencher| {
-            bencher.iter(|| {
-                op(|| {
-                    let path = reference_path(black_box(steps));
-                    let value = path
-                        .reflect_element(black_box(root_value), &registry)
-                        .ok()
-                        .flatten()
-                        .unwrap();
-                    *value.try_downcast_ref::<f32>().unwrap()
-                })
-            })
-        });
+        // TODO: `ReferencePath` comparison
+        // group.bench_function("build+walk/reference_path", |bencher| {
+        //     bencher.iter(|| {
+        //         op(|| {
+        //             let path = reference_path(black_box(steps));
+        //             let value = path
+        //                 .reflect_element(black_box(root_value), &registry)
+        //                 .ok()
+        //                 .flatten()
+        //                 .unwrap();
+        //             *value.try_downcast_ref::<f32>().unwrap()
+        //         })
+        //     })
+        // });
         group.bench_function("build+walk/place", |bencher| {
             bencher.iter(|| {
                 op(|| {

@@ -1,7 +1,9 @@
 //! Parameters of typed functions: one argument each, the [`Rest`] of them, or values injected by the call
 //! ([`WorldGuard`], [`Schema`], [`Injected`] resources).
 
-use crate::{Args, CallAccess, CallError, Frame, FromArg, M, R, ScriptTypeDescriptor};
+use crate::{
+    Arg, Args, CallAccess, CallError, Frame, FromArg, IntoSink, M, R, ScriptTypeDescriptor, Sink,
+};
 use bevy_ecs::{component::ComponentId, resource::Resource};
 use bevy_mod_scripting_reference::{ReferenceError, ReflectBase};
 use bevy_mod_scripting_schema::Schema;
@@ -128,6 +130,114 @@ impl<T: FromArg> CallParam for Rest<T> {
         Some(ScriptTypeDescriptor::Rest(Box::new(
             <T as FromArg>::script_type(),
         )))
+    }
+}
+
+/// One argument of either of two kinds: `T1` if it converts, else `T2`.
+pub struct Union<T1, T2>(Result<T1, T2>);
+
+impl<T1, T2> Union<T1, T2> {
+    /// The left kind.
+    pub fn new_left(value: T1) -> Self {
+        Union(Ok(value))
+    }
+
+    /// The right kind.
+    pub fn new_right(value: T2) -> Self {
+        Union(Err(value))
+    }
+
+    /// Whether it's the left kind.
+    pub fn is_left(&self) -> bool {
+        self.0.is_ok()
+    }
+
+    /// Whether it's the right kind.
+    pub fn is_right(&self) -> bool {
+        self.0.is_err()
+    }
+
+    /// The left kind, or else the right one.
+    pub fn into_left(self) -> Result<T1, T2> {
+        self.0
+    }
+
+    /// The right kind, or else the left one.
+    pub fn into_right(self) -> Result<T2, T1> {
+        match self.0 {
+            Ok(left) => Err(left),
+            Err(right) => Ok(right),
+        }
+    }
+
+    /// Maps either kind.
+    pub fn map_both<U1, U2>(
+        self,
+        left: impl FnOnce(T1) -> U1,
+        right: impl FnOnce(T2) -> U2,
+    ) -> Union<U1, U2> {
+        Union(self.0.map(left).map_err(right))
+    }
+}
+
+impl<T1: FromArg, T2: FromArg> FromArg for Union<T1, T2> {
+    type Resolved = (T1::Resolved, T2::Resolved);
+
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { Ok((T1::resolve(schema)?, T2::resolve(schema)?)) }
+    }
+
+    unsafe fn from_arg(
+        arg: Arg<'_>,
+        resolved: Self::Resolved,
+        frame: &Frame<'_>,
+    ) -> Result<Self, CallError> {
+        // SAFETY: the caller's guarantee, for both
+        unsafe {
+            match T1::from_arg(arg, resolved.0, frame) {
+                Ok(left) => Ok(Union(Ok(left))),
+                Err(_) => T2::from_arg(arg, resolved.1, frame).map(|right| Union(Err(right))),
+            }
+        }
+    }
+
+    fn missing() -> Option<Self> {
+        T1::missing()
+            .map(|left| Union(Ok(left)))
+            .or_else(|| T2::missing().map(|right| Union(Err(right))))
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Union(vec![T1::script_type(), T2::script_type()])
+    }
+}
+
+impl<T1: IntoSink, T2: IntoSink> IntoSink for Union<T1, T2> {
+    type Resolved = (T1::Resolved, T2::Resolved);
+
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { Ok((T1::resolve(schema)?, T2::resolve(schema)?)) }
+    }
+
+    unsafe fn into_sink(
+        self,
+        resolved: Self::Resolved,
+        sink: &mut dyn Sink,
+        frame: &Frame<'_>,
+    ) -> Result<(), CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe {
+            match self.0 {
+                Ok(left) => left.into_sink(resolved.0, sink, frame),
+                Err(right) => right.into_sink(resolved.1, sink, frame),
+            }
+        }
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Union(vec![T1::script_type(), T2::script_type()])
     }
 }
 

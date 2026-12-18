@@ -3,7 +3,7 @@ use std::{marker::PhantomData, sync::Arc};
 
 use bevy_app::Plugin;
 use bevy_ecs::{resource::Resource, world::WorldId};
-use bevy_mod_scripting_bindings::{InteropError, ScriptValue};
+use bevy_mod_scripting_bindings::{CallError, ScriptValue};
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_platform::collections::HashMap;
 use parking_lot::RwLock;
@@ -15,7 +15,7 @@ pub type CallbackFn<P> = dyn Fn(
         Vec<ScriptValue>,
         &mut <P as IntoScriptPluginParams>::C,
         WorldId,
-    ) -> Result<ScriptValue, InteropError>
+    ) -> Result<ScriptValue, CallError>
     + Send
     + Sync
     + 'static;

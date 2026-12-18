@@ -19,6 +19,10 @@ bevy_mod_scripting_display = { workspace = true }
 bevy_mod_scripting_script = { workspace = true }
 bevy_mod_scripting_bindings_domain = { workspace = true }
 bevy_mod_scripting_world = { workspace = true }
+bevy_mod_scripting_call = { workspace = true }
+bevy_mod_scripting_reference = { workspace = true }
+bevy_mod_scripting_schema = { workspace = true }
+bevy_mod_scripting_value = { workspace = true }
 bevy_system_reflection = { workspace = true }
 bevy_ecs = { workspace = true }
 bevy_reflect = { workspace = true }

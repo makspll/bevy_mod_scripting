@@ -1,9 +1,11 @@
-mod arg_meta;
+// replaced by the call crate's `FromArg` / `IntoSink`
+// mod arg_meta;
 mod debug_with_type_info;
-mod from_script;
-mod get_type_dependencies;
-mod into_script;
+// mod from_script;
+// mod get_type_dependencies;
+// mod into_script;
 mod script_bindings;
+// disabled until ported, see each module
 mod script_data;
 mod script_type;
 mod typed_through;
@@ -14,11 +16,14 @@ use quote::{ToTokens, quote_spanned};
 use syn::{Ident, ImplItemFn, ItemImpl};
 
 pub use self::{
-    arg_meta::arg_meta, debug_with_type_info::debug_with_type_info, from_script::from_script,
-    get_type_dependencies::get_type_dependencies, into_script::into_script,
-    script_bindings::script_bindings, script_data::script_data, script_type::script_type,
-    typed_through::typed_through, unsafe_c_overlay::unsafe_c_overlay,
+    debug_with_type_info::debug_with_type_info, script_bindings::script_bindings,
+    unsafe_c_overlay::unsafe_c_overlay,
 };
+// pub use self::{
+//     arg_meta::arg_meta, from_script::from_script, get_type_dependencies::get_type_dependencies,
+//     into_script::into_script, script_data::script_data, script_type::script_type,
+//     typed_through::typed_through,
+// };
 
 #[allow(dead_code)]
 pub(crate) struct SharedArgs {

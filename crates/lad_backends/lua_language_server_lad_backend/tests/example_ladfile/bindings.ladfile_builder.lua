@@ -21,7 +21,7 @@ local PlainStructType = {}
 
 ---@param arg1 ladfile_builder.PlainStructType
 ---@param arg2 integer
----@return any
+---@return ladfile_builder.PlainStructType
 function PlainStructType.plain_struct_function(arg1,arg2) end
 
 
@@ -34,12 +34,12 @@ local GenericStructType_usize = {}
 
 ---@param ref_ ReflectReference
 --- I am some docs for argument 1
----@param tuple [integer, string]
+---@param list string[]
 --- I am some docs for argument 2
 ---@param option_vec_ref_wrapper? ladfile_builder.EnumType[] | nil
 --- I am some docs for argument 3
 ---@return integer
-function GenericStructType_usize.hello_world(ref_,tuple,option_vec_ref_wrapper) end
+function GenericStructType_usize.hello_world(ref_,list,option_vec_ref_wrapper) end
 
 
 
@@ -87,21 +87,6 @@ local UnitType = {}
 --- I am the documentation of a generic type.
 ---@field  value? T
 
-
-
-
----@class (exact) ladfile_builder.OptionsStruct.Fields
---- The fields of `OptionsStruct`, keyed by name. Optional fields can be left out.
----@field  name string
----@field  callback? (fun(arg1: integer): boolean) | nil
----@field  amount? ladfile_builder.AmountEnum | nil
----@field  [any] 'never'
-
-
-
-
---- How much, by name or exactly
----@alias ladfile_builder.AmountEnum "First" | "SecondVariant" | integer
 
 
 

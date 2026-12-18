@@ -133,10 +133,19 @@ macro_rules! impl_typed_function {
             fn signature() -> Signature {
                 #[allow(unused_mut, reason = "no parameters")]
                 let mut params: Vec<Param> = Vec::new();
-                $(params.extend(<$param as CallParam>::script_type().map(|script_type| Param { name: None, script_type }));)*
+                let mut injected: Vec<usize> = Vec::new();
+                let script_types: [Option<crate::ScriptTypeDescriptor>; 0 $(+ { let _ = stringify!($param); 1 })*] =
+                    [$(<$param as CallParam>::script_type()),*];
+                for (position, script_type) in script_types.into_iter().enumerate() {
+                    match script_type {
+                        Some(script_type) => params.push(Param { name: None, script_type }),
+                        None => injected.push(position),
+                    }
+                }
                 Signature {
                     params,
                     returns: <R as IntoSink>::script_type(),
+                    injected,
                 }
             }
         }

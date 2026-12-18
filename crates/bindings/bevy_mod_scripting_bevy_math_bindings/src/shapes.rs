@@ -4,8 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{Dir3, Vec2, Vec3};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{R, V},
+    CallError, {R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_shape::{
@@ -115,9 +114,9 @@ impl Cylinder {
 )]
 impl Plane3d {
     /// A plane facing `normal` with the given half size. Errors if the normal is zero or not finite.
-    fn new(normal: R<Vec3>, half_size: R<Vec2>) -> Result<V<Plane3d>, InteropError> {
+    fn new(normal: R<Vec3>, half_size: R<Vec2>) -> Result<V<Plane3d>, CallError> {
         let normal =
-            Dir3::new(*normal).map_err(|_| InteropError::str("plane normal must not be zero"))?;
+            Dir3::new(*normal).map_err(|_| CallError::str("plane normal must not be zero"))?;
         Ok(V(Plane3d {
             normal,
             half_size: *half_size,

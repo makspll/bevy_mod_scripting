@@ -4,8 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{IVec2, IVec3, UVec2, UVec3, Vec2, Vec3};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{R, Union, V},
+    CallError, {R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -38,7 +37,7 @@ macro_rules! int_vector_functions {
             }
 
             /// Adds a vector or a number to every component.
-            fn add(_self: R<$ty>, rhs: Union<R<$ty>, $scalar>) -> V<$ty> {
+            fn add(_self: R<$ty>, rhs: Union<V<$ty>, $scalar>) -> V<$ty> {
                 V(match rhs.into_left() {
                     Ok(v) => *_self + *v,
                     Err(s) => *_self + s,
@@ -46,7 +45,7 @@ macro_rules! int_vector_functions {
             }
 
             /// Subtracts a vector or a number from every component.
-            fn sub(_self: R<$ty>, rhs: Union<R<$ty>, $scalar>) -> V<$ty> {
+            fn sub(_self: R<$ty>, rhs: Union<V<$ty>, $scalar>) -> V<$ty> {
                 V(match rhs.into_left() {
                     Ok(v) => *_self - *v,
                     Err(s) => *_self - s,
@@ -54,7 +53,7 @@ macro_rules! int_vector_functions {
             }
 
             /// Multiplies component-wise by a vector, or scales by a number.
-            fn mul(_self: R<$ty>, rhs: Union<R<$ty>, $scalar>) -> V<$ty> {
+            fn mul(_self: R<$ty>, rhs: Union<V<$ty>, $scalar>) -> V<$ty> {
                 V(match rhs.into_left() {
                     Ok(v) => *_self * *v,
                     Err(s) => *_self * s,
@@ -62,17 +61,17 @@ macro_rules! int_vector_functions {
             }
 
             /// Divides component-wise by a vector, or by a number. Errors if any divisor component is `0`.
-            fn div(_self: R<$ty>, rhs: Union<R<$ty>, $scalar>) -> Result<V<$ty>, InteropError> {
+            fn div(_self: R<$ty>, rhs: Union<V<$ty>, $scalar>) -> Result<V<$ty>, CallError> {
                 match rhs.into_left() {
                     Ok(v) => {
                         if v.cmpeq(<$ty>::ZERO).any() {
-                            return Err(InteropError::str("division by zero"));
+                            return Err(CallError::str("division by zero"));
                         }
                         Ok(V(*_self / *v))
                     }
                     Err(s) => {
                         if s == 0 {
-                            return Err(InteropError::str("division by zero"));
+                            return Err(CallError::str("division by zero"));
                         }
                         Ok(V(*_self / s))
                     }
@@ -80,17 +79,17 @@ macro_rules! int_vector_functions {
             }
 
             /// The component-wise remainder of dividing by a vector, or by a number. Errors if any divisor component is `0`.
-            fn rem(_self: R<$ty>, rhs: Union<R<$ty>, $scalar>) -> Result<V<$ty>, InteropError> {
+            fn rem(_self: R<$ty>, rhs: Union<V<$ty>, $scalar>) -> Result<V<$ty>, CallError> {
                 match rhs.into_left() {
                     Ok(v) => {
                         if v.cmpeq(<$ty>::ZERO).any() {
-                            return Err(InteropError::str("division by zero"));
+                            return Err(CallError::str("division by zero"));
                         }
                         Ok(V(*_self % *v))
                     }
                     Err(s) => {
                         if s == 0 {
-                            return Err(InteropError::str("division by zero"));
+                            return Err(CallError::str("division by zero"));
                         }
                         Ok(V(*_self % s))
                     }

@@ -1,9 +1,11 @@
 //! Errors of a call.
 
 use crate::ArgKind;
-use bevy_ecs::component::ComponentId;
+use bevy_ecs::{component::ComponentId, entity::Entity};
 use bevy_mod_scripting_reference::ReferenceError;
-use std::{error::Error, fmt};
+use bevy_mod_scripting_world::DynWorldAccessError;
+use bevy_reflect::{ApplyError, PartialReflect};
+use std::{any::TypeId, borrow::Cow, error::Error, fmt};
 
 /// Why a call failed. The crate owning the world wraps it in its own error.
 #[derive(Debug)]
@@ -54,8 +56,34 @@ pub enum CallError {
         /// Whether write access was claimed
         write: bool,
     },
+    /// An entity doesn't exist
+    MissingEntity(Entity),
+    /// A component or resource isn't in the world
+    MissingResource {
+        /// Its type
+        type_id: TypeId,
+        /// Whether the type is registered as a component or resource (only the value is missing)
+        registered: bool,
+    },
+    /// A callback couldn't run right away: its script context is running another callback
+    ContextBusy(String),
+    /// Why an operation failed, in words
+    Message(Cow<'static, str>),
+    /// An error, with what was being done when it happened
+    WithContext {
+        /// What was being done
+        context: Cow<'static, str>,
+        /// The error
+        error: Box<CallError>,
+    },
     /// Any other error, from the function or the crates above this one
     Custom(Box<dyn Error + Send + Sync>),
+}
+
+impl From<bevy_mod_scripting_schema::PlaceError> for CallError {
+    fn from(error: bevy_mod_scripting_schema::PlaceError) -> Self {
+        CallError::Reference(ReferenceError::from(error))
+    }
 }
 
 impl CallError {
@@ -64,6 +92,142 @@ impl CallError {
         CallError::Mismatch {
             expected: std::any::type_name::<T>(),
             received,
+        }
+    }
+
+    /// An error described by `message`.
+    pub fn message(message: impl Into<Cow<'static, str>>) -> Self {
+        CallError::Message(message.into())
+    }
+
+    /// Wraps any error.
+    pub fn external(error: impl Error + Send + Sync + 'static) -> Self {
+        CallError::Custom(Box::new(error))
+    }
+
+    /// Adds what was being done when the error happened.
+    pub fn with_context(self, context: impl Into<Cow<'static, str>>) -> Self {
+        CallError::WithContext {
+            context: context.into(),
+            error: Box::new(self),
+        }
+    }
+
+    /// Wraps a boxed error.
+    pub fn external_boxed(error: Box<dyn Error + Send + Sync>) -> Self {
+        CallError::Custom(error)
+    }
+
+    /// An error described by a static string.
+    pub fn str(reason: &'static str) -> Self {
+        CallError::Message(Cow::Borrowed(reason))
+    }
+
+    /// An error described by a string.
+    pub fn string(reason: String) -> Self {
+        CallError::Message(Cow::Owned(reason))
+    }
+
+    /// A sequence has the wrong length.
+    pub fn length_mismatch(expected: usize, received: usize) -> Self {
+        Self::string(format!(
+            "expected a length of {expected}, received {received}"
+        ))
+    }
+
+    /// A value couldn't be made from reflection.
+    pub fn failed_from_reflect(type_id: Option<TypeId>, reason: impl fmt::Display) -> Self {
+        Self::string(format!(
+            "could not make {type_id:?} from reflection: {reason}"
+        ))
+    }
+
+    /// A value is of another type than expected.
+    pub fn type_mismatch(expected: TypeId, received: Option<TypeId>) -> Self {
+        Self::string(format!("expected {expected:?}, received {received:?}"))
+    }
+
+    /// A value is of another type than the one named.
+    pub fn string_type_mismatch(expected: String, received: Option<TypeId>) -> Self {
+        Self::string(format!("expected {expected}, received {received:?}"))
+    }
+
+    /// An internal invariant broke.
+    pub fn invariant(reason: impl Into<String>) -> Self {
+        Self::string(format!("invariant broken: {}", reason.into()))
+    }
+
+    /// A component or resource type isn't registered in the world.
+    pub fn unregistered_component_or_resource_type(type_id: TypeId) -> Self {
+        CallError::MissingResource {
+            type_id,
+            registered: false,
+        }
+    }
+
+    /// A resource is registered, but not inserted.
+    pub fn missing_resource(type_id: TypeId) -> Self {
+        CallError::MissingResource {
+            type_id,
+            registered: true,
+        }
+    }
+
+    /// A callback couldn't run right away, see [`CallError::ContextBusy`].
+    pub fn context_busy(reason: String) -> Self {
+        CallError::ContextBusy(reason)
+    }
+
+    /// An operation isn't supported on a value.
+    pub fn unsupported_operation(
+        base: Option<TypeId>,
+        value: Option<Box<dyn PartialReflect>>,
+        operation: impl fmt::Display,
+    ) -> Self {
+        Self::string(format!(
+            "unsupported operation on {base:?}{}: {operation}",
+            value
+                .map(|value| format!(" ({value:?})"))
+                .unwrap_or_default()
+        ))
+    }
+
+    /// A type has no type data `type_data`.
+    pub fn missing_type_data(type_id: TypeId, type_data: String) -> Self {
+        Self::string(format!("{type_id:?} has no {type_data} type data"))
+    }
+
+    /// An entity doesn't exist.
+    pub fn missing_entity(entity: Entity) -> Self {
+        CallError::MissingEntity(entity)
+    }
+
+    /// Applying a reflected value failed.
+    pub fn reflect_apply_error(error: ApplyError) -> Self {
+        Self::string(error.to_string())
+    }
+
+    /// A schedule doesn't exist.
+    pub fn missing_schedule(schedule_name: &str) -> Self {
+        Self::string(format!("no schedule named {schedule_name}"))
+    }
+
+    /// An index can't be used.
+    pub fn invalid_index(index: impl fmt::Debug, reason: impl Into<String>) -> Self {
+        Self::string(format!("invalid index {index:?}: {}", reason.into()))
+    }
+
+    /// No world was given.
+    pub fn missing_world() -> Self {
+        CallError::NoWorld
+    }
+
+    /// Whether the error, under any context, is [`CallError::ContextBusy`].
+    pub fn is_context_busy(&self) -> bool {
+        match self {
+            CallError::ContextBusy(_) => true,
+            CallError::WithContext { error, .. } => error.is_context_busy(),
+            _ => false,
         }
     }
 }
@@ -96,7 +260,31 @@ impl fmt::Display for CallError {
                 let access = if *write { "write" } else { "read" };
                 write!(f, "can't claim {access} access to {component_id:?}")
             }
+            CallError::MissingEntity(entity) => write!(f, "entity {entity} doesn't exist"),
+            CallError::MissingResource {
+                type_id,
+                registered: true,
+            } => write!(f, "resource {type_id:?} is not inserted"),
+            CallError::MissingResource {
+                type_id,
+                registered: false,
+            } => write!(
+                f,
+                "{type_id:?} is not registered as a component or resource"
+            ),
+            CallError::ContextBusy(message) => write!(f, "script context busy: {message}"),
+            CallError::Message(message) => f.write_str(message),
+            CallError::WithContext { context, error } => write!(f, "{context}: {error}"),
             CallError::Custom(error) => error.fmt(f),
+        }
+    }
+}
+
+impl From<DynWorldAccessError> for CallError {
+    fn from(error: DynWorldAccessError) -> Self {
+        match error {
+            DynWorldAccessError::MissingWorld => CallError::NoWorld,
+            error => CallError::message(format!("{error:?}")),
         }
     }
 }
@@ -112,6 +300,7 @@ impl Error for CallError {
         match self {
             CallError::Argument { error, .. } => Some(&**error),
             CallError::Reference(error) => Some(error),
+            CallError::WithContext { error, .. } => Some(&**error),
             CallError::Custom(error) => Some(&**error),
             _ => None,
         }

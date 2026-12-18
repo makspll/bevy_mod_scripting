@@ -3,7 +3,7 @@
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{Mat4, Quat, Vec3};
-use bevy_mod_scripting_bindings::conversions::from::{R, Union, V};
+use bevy_mod_scripting_bindings::{R, Union, V};
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_transform::components::{GlobalTransform, Transform};
 
@@ -93,7 +93,7 @@ impl GlobalTransform {
     /// Composes two transforms when given a global transform, or applies a local transform to this one.
     fn mul(
         _self: R<GlobalTransform>,
-        rhs: Union<R<GlobalTransform>, R<Transform>>,
+        rhs: Union<V<GlobalTransform>, V<Transform>>,
     ) -> V<GlobalTransform> {
         V(match rhs.into_left() {
             Ok(g) => *_self * *g,

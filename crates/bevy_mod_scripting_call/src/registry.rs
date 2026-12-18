@@ -59,11 +59,16 @@ impl RegisteredFunction {
         self
     }
 
-    /// Names the parameters, in order. Names past the last parameter are dropped, parameters past the last name stay
-    /// unnamed.
+    /// Names the parameters, by the names of all the Rust parameters in order (injected ones included, they're
+    /// skipped). Names past the last parameter are dropped, parameters past the last name stay unnamed.
     pub fn with_arg_names(mut self, arg_names: &[&'static str]) -> Self {
-        for (param, name) in self.signature.params.iter_mut().zip(arg_names) {
-            param.name = Some(Cow::Borrowed(*name));
+        let script_names = arg_names
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| !self.signature.injected.contains(position))
+            .map(|(_, name)| *name);
+        for (param, name) in self.signature.params.iter_mut().zip(script_names) {
+            param.name = Some(Cow::Borrowed(name));
         }
         self
     }
@@ -115,11 +120,15 @@ impl FunctionRegistry {
 
     /// Ends registration: every function is resolved against `schema` and gets its [`FunctionId`], in scope then name
     /// order. Functions on a type become [`Member::Method`](bevy_mod_scripting_schema::Member::Method)s of its table,
-    /// over a field of the same name, then every table is made final.
-    pub fn freeze(self, schema: &mut Schema) -> Result<Functions, RegistryError> {
+    /// over a field of the same name, then every table is made final. Functions which can't be resolved are left out,
+    /// each with its error.
+    pub fn freeze(self, schema: &mut Schema) -> (Functions, Vec<RegistryError>) {
         let mut frozen = Functions::default();
+        let mut errors = Vec::new();
         for function in self.functions.into_values().flat_map(BTreeMap::into_values) {
-            frozen.push(function, schema)?;
+            if let Err(error) = frozen.push(function, schema) {
+                errors.push(error);
+            }
         }
         for (id, function) in frozen.iter() {
             if let FunctionScope::OnType(type_id) = function.scope
@@ -129,7 +138,12 @@ impl FunctionRegistry {
             }
         }
         schema.finalize_tables();
-        Ok(frozen)
+        (frozen, errors)
+    }
+
+    /// Every registered function, by scope then name.
+    pub fn iter(&self) -> impl Iterator<Item = &RegisteredFunction> {
+        self.functions.values().flat_map(BTreeMap::values)
     }
 }
 
@@ -167,7 +181,7 @@ impl fmt::Display for RegistryError {
 impl std::error::Error for RegistryError {}
 
 /// Frozen functions, by [`FunctionId`]. Append only: an id refers to the same function forever.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Functions {
     functions: Vec<RegisteredFunction>,
     ids: HashMap<FunctionScope, HashMap<Cow<'static, str>, FunctionId>>,
@@ -218,6 +232,17 @@ impl Functions {
     /// The id of the function under `name`.
     pub fn id_of(&self, scope: &FunctionScope, name: &str) -> Option<FunctionId> {
         self.ids.get(scope)?.get(name).copied()
+    }
+
+    /// The functions in `scope`, by name.
+    pub fn in_scope(
+        &self,
+        scope: &FunctionScope,
+    ) -> impl Iterator<Item = (&Cow<'static, str>, FunctionId)> {
+        self.ids
+            .get(scope)
+            .into_iter()
+            .flat_map(|names| names.iter().map(|(name, id)| (name, *id)))
     }
 
     /// Every function, by id.

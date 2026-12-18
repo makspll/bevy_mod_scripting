@@ -2,8 +2,7 @@
 
 use bevy_mod_scripting_asset::ScriptAsset;
 use bevy_mod_scripting_script::{Recipients, ScriptAttachment};
-use bevy_mod_scripting_world::ThreadWorldContainer;
-use std::{collections::VecDeque, ops::Deref};
+use std::collections::VecDeque;
 
 use bevy_app::App;
 use bevy_asset::{AssetServer, Handle};
@@ -14,35 +13,31 @@ use bevy_ecs::{
     world::World,
 };
 use bevy_mod_scripting_bindings::{
-    AnyTypeRegistrationV, AppScriptNamespaceMembers, DynamicScriptFunctionMut, EnumVariantRef,
-    FunctionInfo, InteropError, NamespaceMembers, NamespaceValue, PartialReflectExt,
-    QueuedScriptCallback, ReflectNoTypeFunctions, ReflectReference, ScriptBundleRegistration,
-    ScriptComponentRegistration, ScriptEventRegistration, ScriptQueryBuilder, ScriptQueryResult,
-    ScriptResourceRegistration, ScriptTypeRegistration, Union, VariadicTuple, WorldExtensions,
+    AnyTypeRegistrationExt, AnyTypeRegistrationV, AnyTypeRegistrationVExt,
+    AppScriptNamespaceMembers, CallError, Callable, EnumVariantRef, FunctionCallContext,
+    IntoCallable, NamespaceMembers, NamespaceValue, PartialReflectExt, QueuedScriptCallback, R,
+    Reference, ReflectNoTypeFunctions, Rest, ScriptBundleRegistration, ScriptComponentRegistration,
+    ScriptEventRegistration, ScriptQueryBuilder, ScriptQueryResult, ScriptResourceRegistration,
+    ScriptTypeDescriptor, ScriptTypeRegistration, ScriptValue, StaticTypeRef, Union, V,
+    WorldExtensions,
     construct::construct_reference,
-    conversions::{
-        from::{R, V},
-        from_ref::FromScriptErased,
-        into_ref::IntoScriptErased,
-    },
-    docgen::typed_through::ThroughTypeInfo,
-    function::{
-        bound::BoundFields,
-        generics::{A, TypeOf, ValueOf},
-        script_function::{FunctionCallContext, ScriptFunctionMut},
-    },
-    script_value::ScriptValue,
+    function::generics::{A, TypeOf, ValueOf},
 };
-use bevy_mod_scripting_bindings_domain::ReflectionPrimitiveKind;
+use bevy_mod_scripting_call::{copied_value, with_reflect, with_reflect_mut};
 use bevy_mod_scripting_core::{
     event::CallbackLabel,
     script_system::{ManageScriptSystems, ScriptRunCondition, ScriptSystemBuilder},
 };
 use bevy_mod_scripting_derive::script_bindings;
-use bevy_mod_scripting_display::{OrFakeId, WithTypeInfo};
-use bevy_mod_scripting_world::WorldGuard;
+use bevy_mod_scripting_display::OrFakeId;
+use bevy_mod_scripting_schema::ElementKey;
 use bevy_reflect::PartialReflect;
+use bevy_reflect::{ReflectRef, Typed};
 use bevy_system_reflection::{ReflectSchedule, ReflectSystem, ReflectSystemSet};
+use std::{
+    any::TypeId,
+    sync::{Arc, Mutex},
+};
 
 #[allow(unused_variables, reason = "feature flags")]
 pub fn register_bevy_bindings(app: &mut App) {
@@ -100,7 +95,7 @@ impl World {
     fn get_type_by_name(
         ctxt: FunctionCallContext,
         type_name: TypeOf<String, A>,
-    ) -> Result<Option<TypeOf<AnyTypeRegistrationV, A>>, InteropError> {
+    ) -> Result<Option<TypeOf<AnyTypeRegistrationV, A>>, CallError> {
         profiling::function_scope!("get_type_by_name");
         let world = ctxt.world()?;
         world
@@ -120,7 +115,7 @@ impl World {
     fn get_enum_variant(
         registration: AnyTypeRegistrationV,
         variant_name: String,
-    ) -> Result<Option<V<EnumVariantRef>>, InteropError> {
+    ) -> Result<Option<V<EnumVariantRef>>, CallError> {
         profiling::function_scope!("get_enum_variant");
         let type_info = registration
             .into_type_registration()
@@ -146,7 +141,7 @@ impl World {
     fn get_schedule_by_name(
         ctxt: FunctionCallContext,
         name: String,
-    ) -> Result<Option<V<ReflectSchedule>>, InteropError> {
+    ) -> Result<Option<V<ReflectSchedule>>, CallError> {
         profiling::function_scope!("get_schedule_by_name");
         let world = ctxt.world()?;
         let schedule = match world.get_schedule_by_name(name) {
@@ -157,7 +152,7 @@ impl World {
         // do two things, check it actually exists
         world
             .scope_schedule(&schedule, |world, schedule| schedule.initialize(world))?
-            .map_err(InteropError::external)?;
+            .map_err(CallError::external)?;
 
         Ok(Some(schedule.into()))
     }
@@ -174,10 +169,14 @@ impl World {
         ctxt: FunctionCallContext,
         entity: V<Entity>,
         registration: TypeOf<V<ScriptComponentRegistration>, A>,
-    ) -> Result<Option<ValueOf<A>>, InteropError> {
+    ) -> Result<Option<ValueOf<A>>, CallError> {
         profiling::function_scope!("get_component");
         let world = ctxt.world()?;
-        let val = world.get_component(*entity, registration.into_inner().into_inner())?;
+        let val = world.get_component(
+            ctxt.schema()?,
+            *entity,
+            registration.into_inner().into_inner(),
+        )?;
         Ok(val.map(ValueOf::new))
     }
 
@@ -193,7 +192,7 @@ impl World {
         ctxt: FunctionCallContext,
         entity: V<Entity>,
         registration: V<ScriptComponentRegistration>,
-    ) -> Result<bool, InteropError> {
+    ) -> Result<bool, CallError> {
         profiling::function_scope!("has_component");
         let world = ctxt.world()?;
         world.has_component(*entity, registration.component_id())
@@ -210,7 +209,7 @@ impl World {
         ctxt: FunctionCallContext,
         entity: V<Entity>,
         registration: V<ScriptComponentRegistration>,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         profiling::function_scope!("remove_component");
         let world = ctxt.world()?;
         world.remove_component(*entity, registration.clone())
@@ -225,10 +224,10 @@ impl World {
     fn get_resource(
         ctxt: FunctionCallContext,
         registration: TypeOf<V<ScriptResourceRegistration>, A>,
-    ) -> Result<Option<ValueOf<A>>, InteropError> {
+    ) -> Result<Option<ValueOf<A>>, CallError> {
         profiling::function_scope!("get_resource");
         let world = ctxt.world()?;
-        let val = world.get_resource(registration.resource_id())?;
+        let val = world.get_resource(ctxt.schema()?, registration.resource_id())?;
         Ok(val.map(ValueOf::new))
     }
 
@@ -242,7 +241,7 @@ impl World {
     fn has_resource(
         ctxt: FunctionCallContext,
         registration: V<ScriptResourceRegistration>,
-    ) -> Result<bool, InteropError> {
+    ) -> Result<bool, CallError> {
         profiling::function_scope!("has_resource");
         let world = ctxt.world()?;
         world.has_resource(registration.resource_id())
@@ -257,7 +256,7 @@ impl World {
     fn remove_resource(
         ctxt: FunctionCallContext,
         registration: V<ScriptResourceRegistration>,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         profiling::function_scope!("remove_resource");
         let world = ctxt.world()?;
         world.remove_resource(registration.into_inner())
@@ -289,11 +288,11 @@ impl World {
         callback: String,
         components: Option<Vec<V<ScriptComponentRegistration>>>,
         entities: Option<Vec<V<Entity>>>,
-    ) -> Result<V<Entity>, InteropError> {
+    ) -> Result<V<Entity>, CallError> {
         profiling::function_scope!("add_observer");
         let world = ctxt.world()?;
         let attachment = world.current_attachment().0.ok_or_else(|| {
-            InteropError::string(
+            CallError::string(
                 "Cannot add an observer outside of a script callback, as it needs a script to run its callback on".to_owned(),
             )
         })?;
@@ -340,7 +339,7 @@ impl World {
         namespace: String,
         name: String,
         allow_existing: Option<bool>,
-    ) -> Result<V<ScriptEventRegistration>, InteropError> {
+    ) -> Result<V<ScriptEventRegistration>, CallError> {
         profiling::function_scope!("register_new_event");
         let world = ctxt.world()?;
         world
@@ -364,11 +363,11 @@ impl World {
         namespace: String,
         name: String,
         allow_existing: Option<bool>,
-    ) -> Result<V<ReflectSystemSet>, InteropError> {
+    ) -> Result<V<ReflectSystemSet>, CallError> {
         profiling::function_scope!("register_new_system_set");
         let world = ctxt.world()?;
         let owner = world.current_attachment().0.ok_or_else(|| {
-            InteropError::str("Cannot register a system set outside of a script callback, the set belongs to the script")
+            CallError::str("Cannot register a system set outside of a script callback, the set belongs to the script")
         })?;
         world
             .register_script_system_set(&namespace, &name, allow_existing.unwrap_or(false), owner)
@@ -388,7 +387,7 @@ impl World {
     fn get_system_set_by_name(
         ctxt: FunctionCallContext,
         name: String,
-    ) -> Result<Option<V<ReflectSystemSet>>, InteropError> {
+    ) -> Result<Option<V<ReflectSystemSet>>, CallError> {
         profiling::function_scope!("get_system_set_by_name");
         Ok(ctxt.world()?.get_system_set_by_name(&name).map(V))
     }
@@ -406,15 +405,16 @@ impl World {
         ctxt: FunctionCallContext,
         event: Union<V<ScriptTypeRegistration>, V<ScriptEventRegistration>>,
         value: Option<ScriptValue>,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         profiling::function_scope!("trigger_event");
         let world = ctxt.world()?;
         match event.into_left() {
             Ok(registration) => match value {
-                Some(ScriptValue::Reference(value)) => {
-                    world.trigger_event(registration.into_inner(), &value)
+                Some(value) => {
+                    let value = ctxt.boxed(registration.type_id(), &value)?;
+                    world.trigger_event(registration.into_inner(), value)
                 }
-                _ => Err(InteropError::string(format!(
+                None => Err(CallError::string(format!(
                     "triggering the event `{}` needs an event value, i.e. built with `construct`",
                     registration.short_name()
                 ))),
@@ -437,11 +437,12 @@ impl World {
     fn write_message(
         ctxt: FunctionCallContext,
         registration: V<ScriptTypeRegistration>,
-        message: ReflectReference,
-    ) -> Result<(), InteropError> {
+        message: ScriptValue,
+    ) -> Result<(), CallError> {
         profiling::function_scope!("write_message");
         let world = ctxt.world()?;
-        world.write_message(registration.into_inner(), &message)
+        let message = ctxt.boxed(registration.type_id(), &message)?;
+        world.write_message(registration.into_inner(), message)
     }
 
     /// Adds the given resource to the world.
@@ -454,7 +455,7 @@ impl World {
         ctxt: FunctionCallContext,
         entity: V<Entity>,
         registration: V<ScriptComponentRegistration>,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         profiling::function_scope!("add_default_component");
         let world = ctxt.world()?;
         world.add_default_component(*entity, registration.clone())
@@ -466,7 +467,7 @@ impl World {
     /// * `ctxt`: The function call context.
     /// Returns:
     /// * `entity`: The newly spawned entity
-    fn spawn(ctxt: FunctionCallContext) -> Result<V<Entity>, InteropError> {
+    fn spawn(ctxt: FunctionCallContext) -> Result<V<Entity>, CallError> {
         profiling::function_scope!("spawn");
         let world = ctxt.world()?;
         Ok(V(world.spawn()?))
@@ -485,15 +486,13 @@ impl World {
         ctxt: FunctionCallContext,
         entity: V<Entity>,
         registration: TypeOf<V<ScriptComponentRegistration>, A>,
-        value: ValueOf<A>,
-    ) -> Result<(), InteropError> {
+        value: ValueOf<A, ScriptValue>,
+    ) -> Result<(), CallError> {
         profiling::function_scope!("insert_component");
         let world = ctxt.world()?;
-        world.insert_component(
-            *entity,
-            registration.into_inner().into_inner(),
-            value.into_inner(),
-        )
+        let registration = registration.into_inner().into_inner();
+        let value = ctxt.boxed(registration.type_registration().type_id(), &value)?;
+        world.insert_component(*entity, registration, value)
     }
 
     /// Inserts the given bundle value into the provided entity, all of its components at once.
@@ -511,10 +510,11 @@ impl World {
         ctxt: FunctionCallContext,
         entity: V<Entity>,
         registration: V<ScriptBundleRegistration>,
-        value: ReflectReference,
-    ) -> Result<(), InteropError> {
+        value: ScriptValue,
+    ) -> Result<(), CallError> {
         profiling::function_scope!("insert_bundle");
         let world = ctxt.world()?;
+        let value = ctxt.boxed(registration.type_registration().type_id(), &value)?;
         world.insert_bundle(*entity, registration.into_inner(), value)
     }
 
@@ -529,10 +529,11 @@ impl World {
     fn spawn_bundle(
         ctxt: FunctionCallContext,
         registration: V<ScriptBundleRegistration>,
-        value: ReflectReference,
-    ) -> Result<V<Entity>, InteropError> {
+        value: ScriptValue,
+    ) -> Result<V<Entity>, CallError> {
         profiling::function_scope!("spawn_bundle");
         let world = ctxt.world()?;
+        let value = ctxt.boxed(registration.type_registration().type_id(), &value)?;
         Ok(V(world.spawn_bundle(registration.into_inner(), value)?))
     }
 
@@ -550,14 +551,15 @@ impl World {
         entity: V<Entity>,
         index: usize,
         children: Vec<V<Entity>>,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         profiling::function_scope!("insert_children");
         let world = ctxt.world()?;
-        let index = if ctxt.convert_to_0_indexed() {
-            index - 1
-        } else {
-            index
-        };
+        // TODO: one-based indexes, once the call knows its language
+        // let index = if ctxt.convert_to_0_indexed() {
+        //     index - 1
+        // } else {
+        //     index
+        // };
         world.insert_children(
             *entity,
             index,
@@ -576,7 +578,7 @@ impl World {
         ctxt: FunctionCallContext,
         entity: V<Entity>,
         children: Vec<V<Entity>>,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         profiling::function_scope!("push_children");
         let world = ctxt.world()?;
         world.push_children(
@@ -594,7 +596,7 @@ impl World {
     fn get_children(
         ctxt: FunctionCallContext,
         entity: V<Entity>,
-    ) -> Result<Vec<V<Entity>>, InteropError> {
+    ) -> Result<Vec<V<Entity>>, CallError> {
         profiling::function_scope!("get_children");
         let world = ctxt.world()?;
         let children = world.get_children(*entity)?;
@@ -610,7 +612,7 @@ impl World {
     fn get_parent(
         ctxt: FunctionCallContext,
         entity: V<Entity>,
-    ) -> Result<Option<V<Entity>>, InteropError> {
+    ) -> Result<Option<V<Entity>>, CallError> {
         profiling::function_scope!("get_parent");
         let world = ctxt.world()?;
         let parent = world.get_parent(*entity)?;
@@ -621,7 +623,7 @@ impl World {
     /// Arguments:
     /// * `ctxt`: The function call context.
     /// * `entity`: The entity to despawn.
-    fn despawn(ctxt: FunctionCallContext, entity: V<Entity>) -> Result<(), InteropError> {
+    fn despawn(ctxt: FunctionCallContext, entity: V<Entity>) -> Result<(), CallError> {
         profiling::function_scope!("despawn");
         let world = ctxt.world()?;
         world.despawn(*entity)
@@ -633,10 +635,7 @@ impl World {
     /// * `entity`: The entity to despawn the descendants of.
     /// Returns:
     /// * `result`: Nothing if the descendants were despawned successfully.
-    fn despawn_descendants(
-        ctxt: FunctionCallContext,
-        entity: V<Entity>,
-    ) -> Result<(), InteropError> {
+    fn despawn_descendants(ctxt: FunctionCallContext, entity: V<Entity>) -> Result<(), CallError> {
         profiling::function_scope!("despawn_descendants");
         let world = ctxt.world()?;
         world.despawn_descendants(*entity)
@@ -649,7 +648,7 @@ impl World {
     /// * `entity`: The entity to despawn recursively.
     /// Returns:
     /// * `result`: Nothing if the entity and its descendants were despawned successfully.
-    fn despawn_recursive(ctxt: FunctionCallContext, entity: V<Entity>) -> Result<(), InteropError> {
+    fn despawn_recursive(ctxt: FunctionCallContext, entity: V<Entity>) -> Result<(), CallError> {
         profiling::function_scope!("despawn_recursive");
         let world = ctxt.world()?;
         world.despawn_recursive(*entity)
@@ -661,7 +660,7 @@ impl World {
     /// * `entity`: The entity to check.
     /// Returns:
     /// * `has_entity`: Whether the entity exists.
-    fn has_entity(ctxt: FunctionCallContext, e: V<Entity>) -> Result<bool, InteropError> {
+    fn has_entity(ctxt: FunctionCallContext, e: V<Entity>) -> Result<bool, CallError> {
         profiling::function_scope!("has_entity");
         let world = ctxt.world()?;
         world.has_entity(*e)
@@ -671,7 +670,7 @@ impl World {
     ///
     /// Returns:
     /// * `query`: The new query builder.
-    fn query() -> Result<V<ScriptQueryBuilder>, InteropError> {
+    fn query() -> Result<V<ScriptQueryBuilder>, CallError> {
         profiling::function_scope!("query");
         let query_builder = ScriptQueryBuilder::default();
         Ok(V(query_builder))
@@ -688,36 +687,42 @@ impl World {
         ctxt: FunctionCallContext,
         #[allow(unused_variables)] schedule: V<ReflectSchedule>,
         #[allow(unused_variables)] builder: V<ScriptSystemBuilder>,
-    ) -> Result<V<ReflectSystem>, InteropError> {
+    ) -> Result<V<ReflectSystem>, CallError> {
         profiling::function_scope!("add_system");
         let _world = ctxt.world()?;
-        let _system = match ctxt.language() {
-            #[cfg(feature = "lua_bindings")]
-            bevy_mod_scripting_asset::Language::Lua => _world
-                .add_system::<bevy_mod_scripting_lua::LuaScriptingPlugin>(
-                &schedule,
-                builder.into_inner(),
-            )?,
-            #[cfg(feature = "rune_bindings")]
-            bevy_mod_scripting_asset::Language::Rune => {
-                _world.add_system::<bevy_mod_scripting_rune::RuneScriptingPlugin>(
-                    &schedule,
-                    builder.into_inner(),
-                )?
-            }
-            _ => {
-                return Err(InteropError::unsupported_operation(
-                    None,
-                    None,
-                    format!(
-                        "creating a system in {} scripting language",
-                        ctxt.language()
-                    ),
-                ));
-            }
-        };
-        #[allow(unreachable_code)]
-        Ok(V(_system))
+        // TODO: the language glue picks the plugin the system runs callbacks with, once it exists
+        // let _system = match ctxt.language() {
+        //     #[cfg(feature = "lua_bindings")]
+        //     bevy_mod_scripting_asset::Language::Lua => _world
+        //         .add_system::<bevy_mod_scripting_lua::LuaScriptingPlugin>(
+        //         &schedule,
+        //         builder.into_inner(),
+        //     )?,
+        //     #[cfg(feature = "rune_bindings")]
+        //     bevy_mod_scripting_asset::Language::Rune => {
+        //         _world.add_system::<bevy_mod_scripting_rune::RuneScriptingPlugin>(
+        //             &schedule,
+        //             builder.into_inner(),
+        //         )?
+        //     }
+        //     _ => {
+        //         return Err(InteropError::unsupported_operation(
+        //             None,
+        //             None,
+        //             format!(
+        //                 "creating a system in {} scripting language",
+        //                 ctxt.language()
+        //             ),
+        //         ));
+        //     }
+        // };
+        // #[allow(unreachable_code)]
+        // Ok(V(_system))
+        Err(CallError::unsupported_operation(
+            None,
+            None,
+            "creating a system: no scripting language is available",
+        ))
     }
 
     /// Quits the program.
@@ -725,7 +730,7 @@ impl World {
     /// * `ctxt`: The function call context.
     /// Returns:
     /// * `result`: Nothing if the program was exited successfully.
-    fn exit(ctxt: FunctionCallContext) -> Result<(), InteropError> {
+    fn exit(ctxt: FunctionCallContext) -> Result<(), CallError> {
         profiling::function_scope!("exit");
         let world = ctxt.world()?;
         world.exit()
@@ -751,7 +756,7 @@ impl World {
         namespace: String,
         name: String,
         allow_existing: Option<bool>,
-    ) -> Result<V<ScriptComponentRegistration>, InteropError> {
+    ) -> Result<V<ScriptComponentRegistration>, CallError> {
         profiling::function_scope!("register_new_component");
         let world = ctxt.world()?;
         world
@@ -771,25 +776,29 @@ impl World {
         ctxt: FunctionCallContext,
         handle_reference: ValueOf<Handle<A>>,
         registration: TypeOf<V<ScriptTypeRegistration>, A>,
-    ) -> Result<Option<ValueOf<A>>, InteropError> {
+    ) -> Result<Option<ValueOf<A>>, CallError> {
         profiling::function_scope!("get_asset");
-        let untyped_handle = handle_reference.try_untyped_asset_handle(ctxt.world()?)?;
-        Ok(Some(ValueOf::new(ReflectReference::new_asset_ref(
-            untyped_handle,
-            registration.type_id(),
-            ctxt.world()?,
-        )?)))
+        let untyped_handle = ctxt.asset_handle(&handle_reference)?;
+        let asset_type_id = registration.type_id();
+        if untyped_handle.type_id() != asset_type_id {
+            return Err(CallError::type_mismatch(
+                asset_type_id,
+                Some(untyped_handle.type_id()),
+            ));
+        }
+        // SAFETY: the handle is to assets of `asset_type_id`, checked above
+        let reference =
+            unsafe { Reference::asset_by_id(untyped_handle, asset_type_id, ctxt.schema()?) }?;
+        Ok(Some(ValueOf::new(reference)))
     }
 
     /// Checks if can get asset handle
     fn has_asset(
         ctxt: FunctionCallContext,
         handle_reference: ValueOf<Handle<A>>,
-    ) -> Result<bool, InteropError> {
+    ) -> Result<bool, CallError> {
         profiling::function_scope!("has_asset");
-        Ok(handle_reference
-            .try_untyped_asset_handle(ctxt.world()?)
-            .is_ok())
+        Ok(ctxt.asset_handle(&handle_reference).is_ok())
     }
 }
 
@@ -797,10 +806,9 @@ impl World {
     remote,
     bms_bindings_path = "bevy_mod_scripting_bindings",
     name = "reflect_reference_functions",
-    core,
-    namespace = "bms"
+    unregistered
 )]
-impl ReflectReference {
+impl Reference {
     /// Whether two values are equal, compared through reflection.
     ///
     /// This is what `==` uses for types which don't define their own equality.
@@ -815,20 +823,20 @@ impl ReflectReference {
     /// * `equal`: Whether the values are equal.
     fn eq(
         ctxt: FunctionCallContext,
-        reference: ReflectReference,
+        reference: Reference,
         other: ScriptValue,
-    ) -> Result<bool, InteropError> {
+    ) -> Result<bool, CallError> {
         profiling::function_scope!("eq");
-        let world = ctxt.world()?;
         let ScriptValue::Reference(other) = other else {
             return Ok(false);
         };
-        if let Ok(variant) = other.downcast::<EnumVariantRef>(world.clone()) {
-            return value_is_variant(&world, &reference, variant);
+        if let Some(variant) = as_variant(ctxt, &other)? {
+            return value_is_variant(ctxt, &reference, variant);
         }
-        reference.with_reflect(world.clone(), |a| {
-            other.with_reflect(world.clone(), |b| a.reflect_partial_eq(b).unwrap_or(false))
-        })?
+        let other = copied_value(ctxt.frame(), &other)?;
+        with_reflect(ctxt.frame(), &reference, |value| {
+            Ok(value.reflect_partial_eq(other.as_ref()).unwrap_or(false))
+        })
     }
 
     /// Creates an independent copy of the value, so that changing one doesn't change the other.
@@ -838,17 +846,9 @@ impl ReflectReference {
     /// * `reference`: The value to copy.
     /// Returns:
     /// * `copy`: The copy.
-    fn clone(
-        ctxt: FunctionCallContext,
-        reference: ReflectReference,
-    ) -> Result<ScriptValue, InteropError> {
+    fn clone(ctxt: FunctionCallContext, reference: Reference) -> Result<Reference, CallError> {
         profiling::function_scope!("clone");
-        let world = ctxt.world()?;
-        let copy = reference.with_reflect(world.clone(), |value| {
-            <dyn PartialReflect>::from_reflect_or_clone(value, world.clone())
-        })??;
-        let copy = ReflectReference::new_allocated_boxed_partial_reflect(copy)?;
-        ReflectReference::into_script_erased(copy, world)
+        ctxt.allocate(copied_value(ctxt.frame(), &reference)?)
     }
 
     /// If this is an enum, returns a reference to the variant it is currently in.
@@ -862,16 +862,15 @@ impl ReflectReference {
     /// * `variant`: The variant, if the reference is an enum.
     fn variant(
         ctxt: FunctionCallContext,
-        reference: ReflectReference,
-    ) -> Result<Option<V<EnumVariantRef>>, InteropError> {
+        reference: Reference,
+    ) -> Result<Option<V<EnumVariantRef>>, CallError> {
         profiling::function_scope!("variant");
-        let world = ctxt.world()?;
-        let Some(type_id) = reference.tail_type_id(world.clone())? else {
-            return Ok(None);
-        };
-        reference
-            .with_reflect(world, |value| EnumVariantRef::from_value(type_id, value))
-            .map(|variant| variant.map(V))
+        with_reflect(ctxt.frame(), &reference, |value| {
+            Ok(value
+                .get_represented_type_info()
+                .and_then(|info| EnumVariantRef::from_value(info.type_id(), value))
+                .map(V))
+        })
     }
 
     /// If this type is an enum, will return the name of the variant it represents on the type.
@@ -883,11 +882,15 @@ impl ReflectReference {
     /// * `variant_name`: The name of the variant, if the reference is an enum.
     fn variant_name(
         ctxt: FunctionCallContext,
-        reference: ReflectReference,
-    ) -> Result<Option<String>, InteropError> {
+        reference: Reference,
+    ) -> Result<Option<String>, CallError> {
         profiling::function_scope!("variant_name");
-        let world = ctxt.world()?;
-        reference.variant_name(world)
+        with_reflect(ctxt.frame(), &reference, |value| {
+            Ok(match value.reflect_ref() {
+                ReflectRef::Enum(value) => Some(value.variant_name().to_owned()),
+                _ => None,
+            })
+        })
     }
 
     /// Displays this reference and its contents if possible.
@@ -899,12 +902,9 @@ impl ReflectReference {
     /// * `reference`: The reference to display.
     /// Returns:
     /// * `display`: The display string.
-    fn display(
-        _ctxt: FunctionCallContext,
-        reference: ReflectReference,
-    ) -> Result<String, InteropError> {
+    fn display(ctxt: FunctionCallContext, reference: Reference) -> Result<String, CallError> {
         profiling::function_scope!("display");
-        Ok(format!("{}", WithTypeInfo::new(&reference)))
+        with_reflect(ctxt.frame(), &reference, |value| Ok(format!("{value:?}")))
     }
 
     /// Displays a debug representation of this reference.
@@ -916,12 +916,9 @@ impl ReflectReference {
     /// * `reference`: The reference to display.
     /// Returns:
     /// * `display`: The display string.
-    fn debug(
-        _ctxt: FunctionCallContext,
-        reference: ReflectReference,
-    ) -> Result<String, InteropError> {
+    fn debug(ctxt: FunctionCallContext, reference: Reference) -> Result<String, CallError> {
         profiling::function_scope!("debug");
-        Ok(format!("{reference:#?}"))
+        with_reflect(ctxt.frame(), &reference, |value| Ok(format!("{value:#?}")))
     }
 
     /// Gets and clones the value under the specified key if the underlying type is a map type.
@@ -934,32 +931,18 @@ impl ReflectReference {
     /// * `value`: The value at the key, if the reference is a map.
     fn map_get(
         ctxt: FunctionCallContext,
-        reference: ReflectReference,
+        reference: Reference,
         key: ScriptValue,
-    ) -> Result<Option<ScriptValue>, InteropError> {
+    ) -> Result<Option<Reference>, CallError> {
         profiling::function_scope!("map_get");
-        let world = ctxt.world()?;
-        let key = <Box<dyn PartialReflect>>::from_script_erased(
-            reference.key_type_id(world.clone())?.ok_or_else(|| {
-                InteropError::unsupported_operation(
-                    reference.tail_type_id(world.clone()).unwrap_or_default(),
-                    Some(Box::new(key.clone())),
-                    "Could not get key type id. Are you trying to index into a type that's not a map?".to_owned(),
-                )
-            })?,
-            key,
-            world.clone(),
-        )?;
-        reference.with_reflect_mut(world.clone(), |s| match s.try_map_get(key.as_ref())? {
-            Some(value) => {
-                let owned_value = <dyn PartialReflect>::from_reflect(value, world.clone())?;
-                let reference = ReflectReference::new_allocated_boxed(owned_value);
-                Ok(Some(ReflectReference::into_script_erased(
-                    reference, world,
-                )?))
-            }
-            None => Ok(None),
-        })?
+        let key = container_key(ctxt, &reference, &key)?;
+        let value = with_reflect(ctxt.frame(), &reference, |value| {
+            value
+                .try_map_get(key.as_ref())?
+                .map(owned_value)
+                .transpose()
+        })?;
+        value.map(|value| ctxt.allocate(value)).transpose()
     }
 
     /// Pushes the value into the reference, if the reference is an appropriate container type.
@@ -972,21 +955,17 @@ impl ReflectReference {
     /// * `result`: Nothing if the value was pushed successfully.
     fn push(
         ctxt: FunctionCallContext,
-        reference: ReflectReference,
+        reference: Reference,
         value: ScriptValue,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         profiling::function_scope!("push");
-        let world = ctxt.world()?;
-        let target_type_id = reference.element_type_id(world.clone())?.ok_or_else(|| {
-            InteropError::unsupported_operation(
-                reference.tail_type_id(world.clone()).unwrap_or_default(),
-                Some(Box::new(value.clone())),
-                "Could not get element type id. Are you trying to insert elements into a type that's not a list?".to_owned(),
-            )
+        let element_type_id = container_type_ids(ctxt, &reference)?.1.ok_or_else(|| {
+            CallError::str("Could not get element type id. Are you trying to insert elements into a type that's not a list?")
         })?;
-        let other =
-            <Box<dyn PartialReflect>>::from_script_erased(target_type_id, value, world.clone())?;
-        reference.with_reflect_mut(world, |s| s.try_push_boxed(other))?
+        let value = ctxt.boxed(element_type_id, &value)?;
+        with_reflect_mut(ctxt.frame(), &reference, |target| {
+            target.try_push_boxed(value)
+        })
     }
 
     /// Pops the value from the reference, if the reference is an appropriate container type.
@@ -996,16 +975,10 @@ impl ReflectReference {
     /// * `reference`: The reference to pop the value from.
     /// Returns:
     /// * `value`: The value that was popped, if the reference supports popping.
-    fn pop(
-        ctxt: FunctionCallContext,
-        reference: ReflectReference,
-    ) -> Result<ScriptValue, InteropError> {
+    fn pop(ctxt: FunctionCallContext, reference: Reference) -> Result<Reference, CallError> {
         profiling::function_scope!("pop");
-        let world = ctxt.world()?;
-        let o = reference.with_reflect_mut(world.clone(), |s| s.try_pop_boxed())??;
-        let reference = ReflectReference::new_allocated_boxed_partial_reflect(o)?;
-
-        ReflectReference::into_script_erased(reference, world)
+        let popped = with_reflect_mut(ctxt.frame(), &reference, |target| target.try_pop_boxed())?;
+        ctxt.allocate(popped)
     }
 
     /// Inserts the value into the reference at the specified index, if the reference is an appropriate container type.
@@ -1019,39 +992,23 @@ impl ReflectReference {
     /// * `result`: Nothing if the value was inserted successfully.
     fn insert(
         ctxt: FunctionCallContext,
-        reference: ReflectReference,
+        reference: Reference,
         key: ScriptValue,
         value: ScriptValue,
-    ) -> Result<(), InteropError> {
+    ) -> Result<(), CallError> {
         profiling::function_scope!("insert");
-        let world = ctxt.world()?;
-        let key_type_id = reference.key_type_id(world.clone())?.ok_or_else(|| {
-            InteropError::unsupported_operation(
-                reference.tail_type_id(world.clone()).unwrap_or_default(),
-                Some(Box::new(key.clone())),
-                "Could not get key type id. Are you trying to insert elements into a type that's not a map?".to_owned(),
-            )
+        let key = container_key(ctxt, &reference, &key)?;
+        // TODO: one-based indexes, once the call knows its language
+        // if ctxt.convert_to_0_indexed() {
+        //     key.convert_to_0_indexed_key();
+        // }
+        let element_type_id = container_type_ids(ctxt, &reference)?.1.ok_or_else(|| {
+            CallError::str("Could not get element type id. Are you trying to insert elements into a type that's not a map?")
         })?;
-
-        let mut key =
-            <Box<dyn PartialReflect>>::from_script_erased(key_type_id, key, world.clone())?;
-
-        if ctxt.convert_to_0_indexed() {
-            key.convert_to_0_indexed_key();
-        }
-
-        let value_type_id = reference.element_type_id(world.clone())?.ok_or_else(|| {
-            InteropError::unsupported_operation(
-                reference.tail_type_id(world.clone()).unwrap_or_default(),
-                Some(Box::new(value.clone())),
-                "Could not get element type id. Are you trying to insert elements into a type that's not a map?".to_owned(),
-            )
-        })?;
-
-        let value =
-            <Box<dyn PartialReflect>>::from_script_erased(value_type_id, value, world.clone())?;
-
-        reference.with_reflect_mut(world, |s| s.try_insert_boxed(key, value))?
+        let value = ctxt.boxed(element_type_id, &value)?;
+        with_reflect_mut(ctxt.frame(), &reference, |target| {
+            target.try_insert_boxed(key, value)
+        })
     }
 
     /// Clears the container, if the reference is an appropriate container type.
@@ -1060,10 +1017,9 @@ impl ReflectReference {
     /// * `reference`: The reference to clear.
     /// Returns:
     /// * `result`: Nothing if the reference was cleared
-    fn clear(ctxt: FunctionCallContext, reference: ReflectReference) -> Result<(), InteropError> {
+    fn clear(ctxt: FunctionCallContext, reference: Reference) -> Result<(), CallError> {
         profiling::function_scope!("clear");
-        let world = ctxt.world()?;
-        reference.with_reflect_mut(world, |s| s.try_clear())?
+        with_reflect_mut(ctxt.frame(), &reference, |target| target.try_clear())
     }
 
     /// Retrieves the length of the reference, if the reference is an appropriate container type.
@@ -1073,13 +1029,9 @@ impl ReflectReference {
     /// * `reference`: The reference to get the length of.
     /// Returns:
     /// * `len`: The length of the reference, if the reference is a container.
-    fn len(
-        ctxt: FunctionCallContext,
-        reference: ReflectReference,
-    ) -> Result<Option<usize>, InteropError> {
+    fn len(ctxt: FunctionCallContext, reference: Reference) -> Result<Option<usize>, CallError> {
         profiling::function_scope!("len");
-        let world = ctxt.world()?;
-        reference.len(world)
+        with_reflect(ctxt.frame(), &reference, |value| Ok(container_len(value)))
     }
 
     /// Removes the value at the specified key from the reference, if the reference is an appropriate container type.
@@ -1092,39 +1044,25 @@ impl ReflectReference {
     /// * `result`: The removed value if any
     fn remove(
         ctxt: FunctionCallContext,
-        reference: ReflectReference,
+        reference: Reference,
         key: ScriptValue,
-    ) -> Result<ScriptValue, InteropError> {
+    ) -> Result<Option<Reference>, CallError> {
         profiling::function_scope!("remove");
-        let world = ctxt.world()?;
-        let key_type_id = reference.key_type_id(world.clone())?.ok_or_else(|| {
-            InteropError::unsupported_operation(
-                reference.tail_type_id(world.clone()).unwrap_or_default(),
-                Some(Box::new(key.clone())),
-                "Could not get key type id. Are you trying to remove elements from a type that's not a map?".to_owned(),
-            )
+        let key = container_key(ctxt, &reference, &key)?;
+        // TODO: one-based indexes, once the call knows its language
+        // if ctxt.convert_to_0_indexed() {
+        //     key.convert_to_0_indexed_key();
+        // }
+        let removed = with_reflect_mut(ctxt.frame(), &reference, |target| {
+            target.try_remove_boxed(key)
         })?;
-
-        let mut key =
-            <Box<dyn PartialReflect>>::from_script_erased(key_type_id, key, world.clone())?;
-
-        if ctxt.convert_to_0_indexed() {
-            key.convert_to_0_indexed_key();
-        }
-
-        let removed = reference.with_reflect_mut(world.clone(), |s| s.try_remove_boxed(key))??;
-        match removed {
-            Some(removed) => {
-                let reference = ReflectReference::new_allocated_boxed_partial_reflect(removed)?;
-                ReflectReference::into_script_erased(reference, world)
-            }
-            None => Ok(ScriptValue::Unit),
-        }
+        removed.map(|removed| ctxt.allocate(removed)).transpose()
     }
 
     /// Iterates over the reference, if the reference is an appropriate container type.
     ///
-    /// Returns an "next" iterator function.
+    /// Returns an "next" iterator function, returning a reference to each element of lists and sets, and the key
+    /// and a reference to the value of each entry of maps.
     ///
     /// The iterator function should be called until it returns `nil` to signal the end of the iteration.
     ///
@@ -1135,52 +1073,87 @@ impl ReflectReference {
     /// * `iter`: The iterator function.
     fn iter(
         ctxt: FunctionCallContext,
-        reference: ReflectReference,
-    ) -> Result<DynamicScriptFunctionMut, InteropError> {
+        reference: Reference,
+    ) -> Result<Arc<dyn Callable>, CallError> {
         profiling::function_scope!("iter");
-        let world = ctxt.world()?;
-        let mut len = reference.len(world.clone())?.unwrap_or_default();
-        let mut infinite_iter = reference.into_iter_infinite();
-        let iter_function = move || {
-            // world is not thread safe, we can't capture it in the closure
-            // or it will also be non-thread safe
-            let world = ThreadWorldContainer::try_get_context()?.world;
-            if len == 0 {
+        // the keys are taken now, elements added while iterating are not visited
+        let (keys, is_map) = with_reflect(ctxt.frame(), &reference, |value| {
+            let element_key = |key: &dyn PartialReflect| {
+                owned_value(key).map(|key| ElementKey::Key(Arc::from(key)))
+            };
+            Ok(match value.reflect_ref() {
+                ReflectRef::List(list) => {
+                    ((0..list.len()).map(ElementKey::Position).collect(), false)
+                }
+                ReflectRef::Array(array) => {
+                    ((0..array.len()).map(ElementKey::Position).collect(), false)
+                }
+                ReflectRef::Map(map) => (
+                    map.iter()
+                        .map(|(key, _)| element_key(key))
+                        .collect::<Result<VecDeque<_>, _>>()?,
+                    true,
+                ),
+                ReflectRef::Set(set) => (
+                    set.iter()
+                        .map(element_key)
+                        .collect::<Result<VecDeque<_>, _>>()?,
+                    false,
+                ),
+                _ => {
+                    return Err(CallError::str(
+                        "only lists, arrays, maps and sets can be iterated over",
+                    ));
+                }
+            })
+        })?;
+        let state = Mutex::new((reference, keys));
+        let next = (move |ctxt: FunctionCallContext| -> Result<ScriptValue, CallError> {
+            let mut state = state
+                .lock()
+                .map_err(|_| CallError::str("the iterator panicked before"))?;
+            let Some(key) = state.1.pop_front() else {
                 return Ok(ScriptValue::Unit);
-            }
-
-            let (next_ref, _) = infinite_iter.next_ref();
-
-            let converted = ReflectReference::into_script_erased(next_ref, world);
-            len -= 1;
-            // we stop once the reflection path is invalid
-            converted
-        };
-
-        Ok(iter_function.into_dynamic_script_function_mut())
+            };
+            let mut element = state.0.clone();
+            element.element(ctxt.schema()?, key.clone())?;
+            Ok(match key {
+                ElementKey::Key(key) if is_map => ScriptValue::Tuple(vec![
+                    ScriptValue::Reference(ctxt.allocate(owned_value(key.as_ref())?)?),
+                    ScriptValue::Reference(element),
+                ]),
+                _ => ScriptValue::Reference(element),
+            })
+        })
+        .into_callable();
+        next.resolve(ctxt.schema()?)?;
+        Ok(next)
     }
 
-    /// Lists the functions available on the reference.
+    /// Lists the names of the functions available on the reference.
     ///
     /// Arguments:
     /// * `ctxt`: The function call context.
     /// * `reference`: The reference to list the functions of.
     /// Returns:
-    /// * `functions`: The functions available on the reference.
+    /// * `functions`: The names of the functions available on the reference.
     fn functions(
         ctxt: FunctionCallContext,
-        reference: ReflectReference,
-    ) -> Result<Vec<V<FunctionInfo>>, InteropError> {
+        reference: Reference,
+        // TODO: the infos of the functions, once `FunctionInfo` is ported
+        // ) -> Result<Vec<V<FunctionInfo>>, InteropError> {
+    ) -> Result<Vec<String>, CallError> {
         profiling::function_scope!("functions");
-        let world = ctxt.world()?;
-        let type_id = reference.tail_type_id(world.clone())?.or_fake_id();
-        let functions = world
-            .get_functions_on_type(type_id)
+        let type_id = with_reflect(ctxt.frame(), &reference, |value| {
+            Ok(value.get_represented_type_info().map(|info| info.type_id()))
+        })?
+        .or_fake_id();
+        Ok(ctxt
+            .world()?
+            .get_functions_on_type(type_id)?
             .into_iter()
-            .map(|(_, v)| V::new(v.info.deref().clone()))
-            .collect::<Vec<_>>();
-        // convert to info
-        Ok(functions)
+            .map(|(name, _)| name.into_owned())
+            .collect())
     }
 }
 
@@ -1202,7 +1175,7 @@ impl EnumVariantRef {
     fn variant_name(
         ctxt: FunctionCallContext,
         variant: V<EnumVariantRef>,
-    ) -> Result<String, InteropError> {
+    ) -> Result<String, CallError> {
         profiling::function_scope!("variant_name");
         variant.variant_name(&ctxt.world()?).map(str::to_owned)
     }
@@ -1219,16 +1192,15 @@ impl EnumVariantRef {
         ctxt: FunctionCallContext,
         variant: V<EnumVariantRef>,
         other: ScriptValue,
-    ) -> Result<bool, InteropError> {
+    ) -> Result<bool, CallError> {
         profiling::function_scope!("eq");
-        let world = ctxt.world()?;
         let ScriptValue::Reference(other) = other else {
             return Ok(false);
         };
-        if let Ok(other_variant) = other.downcast::<EnumVariantRef>(world.clone()) {
+        if let Some(other_variant) = as_variant(ctxt, &other)? {
             return Ok(other_variant == *variant);
         }
-        value_is_variant(&world, &other, *variant)
+        value_is_variant(ctxt, &other, *variant)
     }
 }
 
@@ -1596,11 +1568,11 @@ impl ScriptQueryBuilder {
     fn build(
         ctxt: FunctionCallContext,
         query: V<ScriptQueryBuilder>,
-    ) -> Result<Vec<ScriptQueryResult>, InteropError> {
+    ) -> Result<Vec<ScriptQueryResult>, CallError> {
         profiling::function_scope!("build");
         let world = ctxt.world()?;
         let builder = query.into_inner();
-        Ok(world.query(builder)?.into())
+        Ok(world.query(ctxt.schema()?, builder)?.into())
     }
 
     /// Builds the query and iterates its results without making a list or a table for them: each call of the returned
@@ -1617,36 +1589,37 @@ impl ScriptQueryBuilder {
     fn iter(
         ctxt: FunctionCallContext,
         query: V<ScriptQueryBuilder>,
-    ) -> Result<
-        bevy_mod_scripting_bindings::function::FunctionOf<fn() -> Option<ScriptQueryResult>>,
-        InteropError,
-    > {
+        // TODO: documented with its signature, once `FunctionOf` is ported
+        // ) -> Result<
+        //     bevy_mod_scripting_bindings::function::FunctionOf<fn() -> Option<ScriptQueryResult>>,
+        //     InteropError,
+        // > {
+    ) -> Result<Arc<dyn Callable>, CallError> {
         profiling::function_scope!("iter");
-        use bevy_mod_scripting_bindings::{
-            IntoScript, function::FunctionOf, function::script_function::ScriptFunction,
-        };
         let world = ctxt.world()?;
-        let results = std::sync::Mutex::new(world.query(query.into_inner())?.into_iter());
+        let results = Mutex::new(world.query(ctxt.schema()?, query.into_inner())?.into_iter());
         // returns a tuple rather than the result's list: several values in Lua
-        let next = move |ctxt: FunctionCallContext| -> Result<ScriptValue, InteropError> {
+        let next = (move |ctxt: FunctionCallContext| -> Result<ScriptValue, CallError> {
             let next = results
                 .lock()
-                .map_err(|_| InteropError::str("the query iterator was poisoned"))?
+                .map_err(|_| CallError::str("the query iterator was poisoned"))?
                 .next();
             let Some(result) = next else {
                 return Ok(ScriptValue::Unit);
             };
-            let mut values = VecDeque::with_capacity(result.components.len() + 1);
-            values.push_back(V(result.entity).into_script(ctxt.world()?)?);
+            let mut values = Vec::with_capacity(result.components.len() + 1);
+            values.push(ctxt.to_script_value(V(result.entity))?);
             values.extend(
                 result
                     .components
                     .into_iter()
                     .map(|c| c.map_or(ScriptValue::Unit, ScriptValue::Reference)),
             );
-            Ok(ScriptValue::Tuple(VariadicTuple(values)))
-        };
-        Ok(FunctionOf::new(next.into_dynamic_script_function()))
+            Ok(ScriptValue::Tuple(values))
+        })
+        .into_callable();
+        next.resolve(ctxt.schema()?)?;
+        Ok(next)
     }
 }
 
@@ -1666,7 +1639,7 @@ impl ReflectSchedule {
     fn systems(
         ctxt: FunctionCallContext,
         schedule: R<ReflectSchedule>,
-    ) -> Result<Vec<V<ReflectSystem>>, InteropError> {
+    ) -> Result<Vec<V<ReflectSystem>>, CallError> {
         profiling::function_scope!("systems");
         let world = ctxt.world()?;
         let systems = world.systems(&schedule);
@@ -1684,7 +1657,7 @@ impl ReflectSchedule {
         ctxt: FunctionCallContext,
         schedule: R<ReflectSchedule>,
         name: String,
-    ) -> Result<Option<V<ReflectSystem>>, InteropError> {
+    ) -> Result<Option<V<ReflectSystem>>, CallError> {
         profiling::function_scope!("system_by_name");
         let world = ctxt.world()?;
         let system = world.systems(&schedule)?;
@@ -1706,13 +1679,13 @@ impl ReflectSchedule {
     fn render_dot(
         ctxt: FunctionCallContext,
         schedule: R<ReflectSchedule>,
-    ) -> Result<String, InteropError> {
+    ) -> Result<String, CallError> {
         profiling::function_scope!("render_dot");
         let world = ctxt.world()?;
         world.with_resource(|schedules: &Schedules| {
             let schedule = schedules
                 .get(*schedule.label())
-                .ok_or_else(|| InteropError::missing_schedule(schedule.identifier()))?;
+                .ok_or_else(|| CallError::missing_schedule(schedule.identifier()))?;
             let mut graph = bevy_system_reflection::schedule_to_reflect_graph(schedule);
             graph.absorb_type_system_sets();
             graph.sort();
@@ -1769,9 +1742,9 @@ impl ReflectSystemSet {
 }
 
 /// The set scripts put systems in and order them against, set nodes of schedule graphs have none.
-fn usable_system_set(set: &ReflectSystemSet) -> Result<InternedSystemSet, InteropError> {
+fn usable_system_set(set: &ReflectSystemSet) -> Result<InternedSystemSet, CallError> {
     set.set().ok_or_else(|| {
-        InteropError::string(format!(
+        CallError::string(format!(
             "the system set `{}` is a node of a schedule graph, systems cannot be ordered against it, find the set with `get_system_set_by_name` instead",
             set.debug()
         ))
@@ -1796,7 +1769,7 @@ impl ScriptSystemBuilder {
     fn query(
         builder: V<ScriptSystemBuilder>,
         query: V<ScriptQueryBuilder>,
-    ) -> Result<V<ScriptSystemBuilder>, InteropError> {
+    ) -> Result<V<ScriptSystemBuilder>, CallError> {
         profiling::function_scope!("query");
         let mut builder = builder.into_inner();
         builder.query(query.into_inner());
@@ -1934,7 +1907,7 @@ impl ScriptSystemBuilder {
     fn before_set(
         builder: V<ScriptSystemBuilder>,
         set: R<ReflectSystemSet>,
-    ) -> Result<V<ScriptSystemBuilder>, InteropError> {
+    ) -> Result<V<ScriptSystemBuilder>, CallError> {
         profiling::function_scope!("before_set");
         let mut builder = builder.into_inner();
         builder.before_set(usable_system_set(&set)?);
@@ -1952,7 +1925,7 @@ impl ScriptSystemBuilder {
     fn after_set(
         builder: V<ScriptSystemBuilder>,
         set: R<ReflectSystemSet>,
-    ) -> Result<V<ScriptSystemBuilder>, InteropError> {
+    ) -> Result<V<ScriptSystemBuilder>, CallError> {
         profiling::function_scope!("after_set");
         let mut builder = builder.into_inner();
         builder.after_set(usable_system_set(&set)?);
@@ -1970,7 +1943,7 @@ impl ScriptSystemBuilder {
     fn in_set(
         builder: V<ScriptSystemBuilder>,
         set: R<ReflectSystemSet>,
-    ) -> Result<V<ScriptSystemBuilder>, InteropError> {
+    ) -> Result<V<ScriptSystemBuilder>, CallError> {
         profiling::function_scope!("in_set");
         let mut builder = builder.into_inner();
         builder.in_set(usable_system_set(&set)?);
@@ -2013,7 +1986,7 @@ impl ScriptAttachment {
     /// * `attachment`: The new script attachment.
     pub fn new_static_script(
         script: V<Handle<ScriptAsset>>,
-    ) -> Result<V<ScriptAttachment>, InteropError> {
+    ) -> Result<V<ScriptAttachment>, CallError> {
         profiling::function_scope!("new_static_script");
         Ok(V(ScriptAttachment::StaticScript(script.into_inner())))
     }
@@ -2028,7 +2001,7 @@ impl ScriptAttachment {
     pub fn new_entity_script(
         entity: V<Entity>,
         script: V<Handle<ScriptAsset>>,
-    ) -> Result<V<ScriptAttachment>, InteropError> {
+    ) -> Result<V<ScriptAttachment>, CallError> {
         profiling::function_scope!("new_entity_script");
         Ok(V(ScriptAttachment::EntityScript(
             *entity,
@@ -2125,7 +2098,7 @@ impl NamespaceMembers {
     /// * `ctxt`: The function call context.
     /// Returns:
     /// * `entity`: The entity, or nil.
-    fn current_entity(ctxt: FunctionCallContext) -> Result<Option<V<Entity>>, InteropError> {
+    fn current_entity(ctxt: FunctionCallContext) -> Result<Option<V<Entity>>, CallError> {
         Ok(ctxt
             .world()?
             .current_attachment()
@@ -2144,7 +2117,7 @@ impl NamespaceMembers {
     /// * `script`: The handle, or nil.
     fn current_script(
         ctxt: FunctionCallContext,
-    ) -> Result<Option<V<Handle<ScriptAsset>>>, InteropError> {
+    ) -> Result<Option<V<Handle<ScriptAsset>>>, CallError> {
         Ok(ctxt
             .world()?
             .current_attachment()
@@ -2165,15 +2138,19 @@ impl NamespaceMembers {
     fn construct(
         ctxt: FunctionCallContext,
         registration: TypeOf<AnyTypeRegistrationV, A>,
-        payload: BoundFields,
-    ) -> Result<ValueOf<A>, InteropError> {
+        // TODO: `BoundFields`, documented as the fields of the type, once it is ported
+        // payload: BoundFields,
+        payload: ScriptValue,
+    ) -> Result<ValueOf<A>, CallError> {
         let registration = registration.into_inner().into_type_registration();
         construct_reference(
-            &ctxt.world()?,
+            ctxt,
             registration.type_registration().type_info(),
             None,
             payload,
-            ctxt.convert_to_0_indexed(),
+            // TODO: one-based indexes, once the call knows its language
+            // ctxt.convert_to_0_indexed(),
+            false,
         )
         .map(ValueOf::new)
     }
@@ -2188,7 +2165,7 @@ impl NamespaceMembers {
     fn system_builder(
         callback: String,
         attachment: V<ScriptAttachment>,
-    ) -> Result<V<ScriptSystemBuilder>, InteropError> {
+    ) -> Result<V<ScriptSystemBuilder>, CallError> {
         Ok(ScriptSystemBuilder::new(callback.into(), attachment.into_inner()).into())
     }
 
@@ -2216,19 +2193,19 @@ impl NamespaceMembers {
         ctxt: FunctionCallContext,
         label: String,
         target: Union<V<ScriptAttachment>, V<Recipients>>,
-        args: VariadicTuple,
-    ) -> Result<ScriptValue, InteropError> {
+        args: Rest<ScriptValue>,
+    ) -> Result<ScriptValue, CallError> {
         profiling::function_scope!("run_script_callback");
         let world = ctxt.world()?;
         if !world.is_exclusive() {
-            return Err(InteropError::string(format!(
+            return Err(CallError::string(format!(
                 "Cannot run callback `{label}` immediately from a script system running in parallel with other systems, \
                 as another system might be running the target script at the same time. \
                 Use `queue_script_callback` instead, or make the system exclusive."
             )));
         }
         let runners = world.script_callback_runners().clone();
-        let args = Vec::from(args.0);
+        let args = args.0;
 
         match target.into_left() {
             Ok(attachment) => {
@@ -2240,18 +2217,18 @@ impl NamespaceMembers {
                     .next()
                     .map(|(_, result)| result)
                     .unwrap_or_else(|| {
-                        Err(InteropError::string(format!(
+                        Err(CallError::string(format!(
                             "Cannot run callback `{label}` on script {attachment}: no such script is loaded"
                         )))
                     })
             }
             Err(recipients) => {
                 let results = runners.run(world, &recipients.into_inner(), &label, args)?;
-                let mut values = VecDeque::with_capacity(results.len());
+                let mut values = Vec::with_capacity(results.len());
                 let mut first_error = None;
                 for (_, result) in results {
                     match result {
-                        Ok(value) => values.push_back(value),
+                        Ok(value) => values.push(value),
                         Err(err) => {
                             first_error.get_or_insert(err);
                         }
@@ -2281,11 +2258,11 @@ impl NamespaceMembers {
         ctxt: FunctionCallContext,
         label: String,
         target: Union<V<ScriptAttachment>, V<Recipients>>,
-        args: VariadicTuple,
-    ) -> Result<(), InteropError> {
+        args: Rest<ScriptValue>,
+    ) -> Result<(), CallError> {
         profiling::function_scope!("queue_script_callback");
         if CallbackLabel::new(&label).is_none() {
-            return Err(InteropError::string(format!(
+            return Err(CallError::string(format!(
                 "`{label}` is not a valid callback name"
             )));
         }
@@ -2298,7 +2275,7 @@ impl NamespaceMembers {
             .queue(QueuedScriptCallback {
                 recipients,
                 label,
-                args: Vec::from(args.0),
+                args: args.0,
             });
         Ok(())
     }
@@ -2309,8 +2286,8 @@ impl NamespaceMembers {
     /// * `values`: The list of values to uncurry
     /// Returns:
     /// * `tuple`: The tuple of all values provided
-    fn unpack_args(values: VecDeque<ScriptValue>) -> VariadicTuple {
-        VariadicTuple(values)
+    fn unpack_args(values: Vec<ScriptValue>) -> ScriptValue {
+        ScriptValue::Tuple(values)
     }
 
     /// Packs, a variable amount of values, into a single list.
@@ -2319,7 +2296,7 @@ impl NamespaceMembers {
     /// * `tuple`: The tuple of values to curry
     /// Returns:
     /// * `values`: The list of values destructured from the tuple
-    fn pack_args(tuple: VariadicTuple) -> VecDeque<ScriptValue> {
+    fn pack_args(tuple: Rest<ScriptValue>) -> Vec<ScriptValue> {
         tuple.0
     }
 
@@ -2410,9 +2387,9 @@ impl ScriptRunCondition {
     /// * `seconds`: The interval in seconds.
     /// Returns:
     /// * `condition`: The condition.
-    fn on_timer(seconds: f64) -> Result<V<ScriptRunCondition>, InteropError> {
+    fn on_timer(seconds: f64) -> Result<V<ScriptRunCondition>, CallError> {
         let duration = std::time::Duration::try_from_secs_f64(seconds)
-            .map_err(|e| InteropError::string(format!("invalid timer interval {seconds}: {e}")))?;
+            .map_err(|e| CallError::string(format!("invalid timer interval {seconds}: {e}")))?;
         Ok(V(ScriptRunCondition::OnTimer(duration)))
     }
 
@@ -2506,17 +2483,18 @@ pub fn register_core_functions(app: &mut App) {
                 "bms",
                 "conditions",
                 NamespaceValue {
-                    maker: std::sync::Arc::new(|_| {
-                        Ok(ScriptValue::Type(
-                            std::any::TypeId::of::<ScriptRunCondition>(),
-                        ))
+                    maker: Arc::new(|ctxt: FunctionCallContext| {
+                        ctxt.schema()?
+                            .type_index_of(TypeId::of::<ScriptRunCondition>())
+                            .map(ScriptValue::Type)
+                            .ok_or(CallError::NoTypeTable("ScriptRunCondition"))
                     }),
-                    type_information: ThroughTypeInfo::TypeOf {
-                        of: <ScriptRunCondition as bevy_reflect::Typed>::type_info(),
-                        erased: Box::new(ThroughTypeInfo::Primitive(
-                            ReflectionPrimitiveKind::StaticTypeRef,
+                    type_information: ScriptTypeDescriptor::TypeOf(
+                        ScriptRunCondition::type_info(),
+                        Box::new(ScriptTypeDescriptor::Primitive(
+                            <StaticTypeRef as Typed>::type_info(),
                         )),
-                    },
+                    ),
                     documentation: Some("Run conditions for script systems.".into()),
                 },
             );
@@ -2532,14 +2510,71 @@ pub fn register_core_functions(app: &mut App) {
 
 /// Whether the value behind `reference` is a value of the variant's enum, in that variant.
 fn value_is_variant(
-    world: &WorldGuard,
-    reference: &ReflectReference,
+    ctxt: FunctionCallContext,
+    reference: &Reference,
     variant: EnumVariantRef,
-) -> Result<bool, InteropError> {
-    reference.with_reflect(world.clone(), |value| {
-        value
+) -> Result<bool, CallError> {
+    with_reflect(ctxt.frame(), reference, |value| {
+        Ok(value
             .get_represented_type_info()
             .is_some_and(|info| info.type_id() == variant.type_id)
-            && EnumVariantRef::from_value(variant.type_id, value) == Some(variant)
+            && EnumVariantRef::from_value(variant.type_id, value) == Some(variant))
     })
+}
+
+/// An owned copy of `value`: a clone, or a dynamic copy for types which can't be cloned.
+fn owned_value(value: &dyn PartialReflect) -> Result<Box<dyn PartialReflect>, CallError> {
+    value
+        .reflect_clone()
+        .map(|value| value.into_partial_reflect())
+        .or_else(|_| value.to_dynamic())
+        .map_err(|error| CallError::Custom(Box::new(error)))
+}
+
+/// The enum variant behind `reference`, if it is one, i.e. `MyEnum.Variant`.
+fn as_variant(
+    ctxt: FunctionCallContext,
+    reference: &Reference,
+) -> Result<Option<EnumVariantRef>, CallError> {
+    with_reflect(ctxt.frame(), reference, |value| {
+        Ok(value.try_downcast_ref::<EnumVariantRef>().copied())
+    })
+}
+
+/// The key and element types of the container behind `reference`.
+fn container_type_ids(
+    ctxt: FunctionCallContext,
+    reference: &Reference,
+) -> Result<(Option<TypeId>, Option<TypeId>), CallError> {
+    with_reflect(ctxt.frame(), reference, |value| {
+        Ok((value.key_type_id(), value.element_type_id()))
+    })
+}
+
+/// `key` as a key of the container behind `reference`.
+fn container_key(
+    ctxt: FunctionCallContext,
+    reference: &Reference,
+    key: &ScriptValue,
+) -> Result<Box<dyn PartialReflect>, CallError> {
+    let key_type_id = container_type_ids(ctxt, reference)?.0.ok_or_else(|| {
+        CallError::str(
+            "Could not get key type id. Are you trying to index into a type that's not a map?",
+        )
+    })?;
+    ctxt.boxed(key_type_id, key)
+}
+
+/// The length of a container, `None` for other values.
+fn container_len(value: &dyn PartialReflect) -> Option<usize> {
+    match value.reflect_ref() {
+        ReflectRef::List(list) => Some(list.len()),
+        ReflectRef::Array(array) => Some(array.len()),
+        ReflectRef::Map(map) => Some(map.len()),
+        ReflectRef::Set(set) => Some(set.len()),
+        ReflectRef::Tuple(tuple) => Some(tuple.field_len()),
+        ReflectRef::TupleStruct(tuple) => Some(tuple.field_len()),
+        ReflectRef::Struct(value) => Some(value.field_len()),
+        _ => None,
+    }
 }

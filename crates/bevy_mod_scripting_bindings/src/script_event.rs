@@ -9,7 +9,7 @@ use std::sync::Arc;
 use bevy_ecs::event::Event;
 use bevy_reflect::Reflect;
 
-use crate::{script_value::ScriptValue, static_type::ReflectNoTypeFunctions};
+use crate::{ScriptValue, static_type::ReflectNoTypeFunctions};
 
 /// The event triggered for every script event, see [`ScriptEventRegistration`].
 #[derive(Event, Clone)]

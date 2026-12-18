@@ -30,8 +30,8 @@ use bevy_mod_scripting_asset::{Language, LanguageExtensions, ScriptAsset, Script
 use bevy_mod_scripting_display::DisplayProxy;
 
 use bevy_mod_scripting_bindings::{
-    AppScheduleRegistry, AppScriptCallbackRunners, AppScriptFunctionRegistry,
-    DynamicScriptComponentPlugin, MarkAsCore, ReflectReference, ScriptObserverPlugin,
+    AppReprRegistry, AppScheduleRegistry, AppScriptCallbackRunners, AppScriptFunctionRegistry,
+    DynamicScriptComponentPlugin, MarkAsCore, ScriptObserverPlugin, ScriptSchema,
     ScriptTypeRegistration, ScriptValue,
 };
 use context::{Context, ContextInitializer, ContextPreHandlingInitializer};
@@ -372,6 +372,7 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
             .add_message::<ScriptCallbackResponseMessage>()
             .init_asset::<ScriptAsset>()
             .init_resource::<AppScriptFunctionRegistry>()
+            .init_resource::<AppReprRegistry>()
             .init_resource::<AppScriptCallbackRunners>()
             .insert_resource(AppScheduleRegistry::new());
 
@@ -379,7 +380,6 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
         app.register_type::<Handle<ScriptAsset>>();
         // lets scripts read script assets through their handles, i.e. `ScriptAsset.get_asset(handle)`
         app.register_asset_reflect::<ScriptAsset>();
-        app.register_type::<ReflectReference>();
         app.register_type_data::<Handle<ScriptAsset>, MarkAsCore>();
 
         app.add_systems(
@@ -424,6 +424,10 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
         // Pre-register component IDs.
         pre_register_components(app);
         DynamicScriptComponentPlugin.finish(app);
+        // every type and function registered by now is resolved once, later functions are appended
+        for error in ScriptSchema::freeze(app.world_mut()) {
+            error!("scripting: {error}");
+        }
     }
 }
 
@@ -431,7 +435,6 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
 fn register_types(app: &mut App) {
     app.register_type::<ScriptValue>();
     app.register_type::<ScriptTypeRegistration>();
-    app.register_type::<ReflectReference>();
     app.register_type::<ScriptComponent>();
     app.register_type::<Language>();
     // lets scripts omit the optional `language` of callback events when constructing them

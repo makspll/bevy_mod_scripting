@@ -525,24 +525,6 @@
         "mapped_to_primitive_kind": "usize"
       }
     },
-    "ladfile_builder::test::AmountEnum": {
-      "identifier": "AmountEnum",
-      "crate": "ladfile_builder",
-      "path": "ladfile_builder::test::AmountEnum",
-      "namespace": "ladfile_builder",
-      "documentation": "How much, by name or exactly",
-      "union": [
-        {
-          "literal": "First"
-        },
-        {
-          "literal": "SecondVariant"
-        },
-        {
-          "primitive": "usize"
-        }
-      ]
-    },
     "ladfile_builder::test::EnumType": {
       "identifier": "EnumType",
       "crate": "ladfile_builder",
@@ -593,48 +575,6 @@
         "is_reflect": true,
         "mapped_to_primitive_kind": null
       }
-    },
-    "ladfile_builder::test::OptionsStruct": {
-      "identifier": "OptionsStruct",
-      "crate": "ladfile_builder",
-      "path": "ladfile_builder::test::OptionsStruct",
-      "namespace": "ladfile_builder",
-      "documentation": "The options of a function, passed by value",
-      "fields": [
-        {
-          "name": "name",
-          "type": {
-            "primitive": "string"
-          }
-        },
-        {
-          "name": "callback",
-          "type": {
-            "option": {
-              "function": {
-                "params": [
-                  {
-                    "primitive": "usize"
-                  }
-                ],
-                "returns": {
-                  "primitive": "bool"
-                }
-              }
-            }
-          },
-          "has_default": true
-        },
-        {
-          "name": "amount",
-          "type": {
-            "option": {
-              "val": "ladfile_builder::test::AmountEnum"
-            }
-          },
-          "has_default": true
-        }
-      ]
     },
     "ladfile_builder::test::TupleStructType": {
       "identifier": "TupleStructType",
@@ -761,27 +701,6 @@
       "arguments": [
         {
           "kind": {
-            "fields": {
-              "type": "ladfile_builder::test::OptionsStruct"
-            }
-          },
-          "name": "options"
-        },
-        {
-          "kind": {
-            "union": [
-              {
-                "literal": "First"
-              },
-              {
-                "literal": "SecondVariant"
-              }
-            ]
-          },
-          "name": "name"
-        },
-        {
-          "kind": {
             "val": {
               "param": "A"
             }
@@ -822,23 +741,18 @@
         },
         {
           "kind": {
-            "tuple": [
-              {
-                "primitive": "usize"
-              },
-              {
-                "primitive": "string"
-              }
-            ]
+            "vec": {
+              "primitive": "string"
+            }
           },
           "documentation": "I am some docs for argument 2",
-          "name": "tuple"
+          "name": "list"
         },
         {
           "kind": {
             "option": {
               "vec": {
-                "ref": "ladfile_builder::test::EnumType"
+                "val": "ladfile_builder::test::EnumType"
               }
             }
           },
@@ -915,7 +829,7 @@
       ],
       "return_type": {
         "kind": {
-          "unknown": "ladfile_builder::test::PlainStructType"
+          "val": "ladfile_builder::test::PlainStructType"
         }
       },
       "metadata": {},

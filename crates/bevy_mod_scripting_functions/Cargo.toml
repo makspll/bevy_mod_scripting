@@ -31,21 +31,24 @@ bevy_transform = ["bevy_mod_scripting_bevy_transform_bindings"]
 bevy_ui = ["bevy_mod_scripting_bevy_ui_bindings"]
 
 core_functions = []
-lua_bindings = ["bevy_mod_scripting_lua"]
-rune_bindings = ["bevy_mod_scripting_rune"]
-
+# disabled until the language crates are back in the workspace
+# lua_bindings = ["bevy_mod_scripting_lua"]
+# rune_bindings = ["bevy_mod_scripting_rune"]
 
 [dependencies]
 profiling = { workspace = true }
 bevy_mod_scripting_core = { workspace = true }
 bevy_mod_scripting_bindings = { workspace = true }
+bevy_mod_scripting_call = { workspace = true }
+bevy_mod_scripting_schema = { workspace = true }
 bevy_mod_scripting_bindings_domain = { workspace = true }
 bevy_mod_scripting_display = { workspace = true }
 bevy_mod_scripting_asset = { workspace = true }
 bevy_mod_scripting_script = { workspace = true }
 bevy_mod_scripting_derive = { workspace = true }
-bevy_mod_scripting_lua = { path = "../languages/bevy_mod_scripting_lua", optional = true, version = "0.24.0" }
-bevy_mod_scripting_rune = { path = "../languages/bevy_mod_scripting_rune", optional = true, version = "0.24.0" }
+# disabled until the language crates are back in the workspace
+# bevy_mod_scripting_lua = { path = "../languages/bevy_mod_scripting_lua", optional = true, version = "0.24.0" }
+# bevy_mod_scripting_rune = { path = "../languages/bevy_mod_scripting_rune", optional = true, version = "0.24.0" }
 bevy_mod_scripting_world = { workspace = true }
 bevy_system_reflection = { path = "../bevy_system_reflection", version = "0.24.0" }
 

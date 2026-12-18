@@ -165,11 +165,9 @@ local Usize = {}
 function hello_world(arg1,...) end
 
 ---@generic A
----@param options ladfile_builder.OptionsStruct.Fields
----@param name "First" | "SecondVariant"
 ---@param value A
----@overload fun(options: ladfile_builder.OptionsStruct.Fields, name: "First" | "SecondVariant", value: ReflectReference): ReflectReference
+---@overload fun(value: ReflectReference): ReflectReference
 ---@return ladfile_builder.OpaqueGenericType<A>
-function typed_arguments(options,name,value) end
+function typed_arguments(value) end
 
 

@@ -5,9 +5,7 @@ use bevy_ecs::{entity::Entity, reflect::AppTypeRegistry, world::World};
 use bevy_input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
 use bevy_math::Vec2;
 use bevy_mod_scripting_bindings::{
-    InteropError, ScriptQueryBuilder, WorldExtensions,
-    conversions::from::{R, V},
-    function::script_function::FunctionCallContext,
+    CallError, FunctionCallContext, ScriptQueryBuilder, WorldExtensions, {R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -65,7 +63,7 @@ impl Gamepad {
 )]
 impl World {
     /// The entities of the connected gamepads.
-    fn gamepads(ctxt: FunctionCallContext) -> Result<Vec<V<Entity>>, InteropError> {
+    fn gamepads(ctxt: FunctionCallContext) -> Result<Vec<V<Entity>>, CallError> {
         let world = ctxt.world()?;
         let Some(gamepad) = component_registration::<Gamepad>(&world) else {
             return Ok(Vec::new());
@@ -73,7 +71,7 @@ impl World {
         let mut query = ScriptQueryBuilder::new();
         query.with_component(gamepad);
         let mut gamepads = Vec::new();
-        for result in world.query(query)? {
+        for result in world.query(ctxt.schema()?, query)? {
             gamepads.push(V(result.entity));
         }
         Ok(gamepads)

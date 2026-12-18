@@ -35,6 +35,10 @@ pub enum ScriptTypeDescriptor {
     Tuple(Vec<ScriptTypeDescriptor>),
     /// Any value: kept as it is
     Any,
+    /// One of several kinds of value
+    Union(Vec<ScriptTypeDescriptor>),
+    /// A type, standing for a generic parameter (the first), passed as the second
+    TypeOf(&'static TypeInfo, Box<ScriptTypeDescriptor>),
 }
 
 /// A parameter of a function, as scripts see it.
@@ -53,4 +57,6 @@ pub struct Signature {
     pub params: Vec<Param>,
     /// What it returns
     pub returns: ScriptTypeDescriptor,
+    /// The positions of the Rust parameters scripts don't pass (injected ones), from 0
+    pub injected: Vec<usize>,
 }
