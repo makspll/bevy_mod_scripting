@@ -621,7 +621,12 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
                         component_registration.component_id,
                     ),
                 },
-                reflect_path: Default::default(),
+                reflect_path: crate::ReferencePath::rooted(Some(
+                    component_registration
+                        .type_registration()
+                        .registration
+                        .type_info(),
+                )),
             }))
         } else {
             Ok(None)

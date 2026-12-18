@@ -61,13 +61,14 @@ impl IntoScriptErased for ReflectReference {
         self_: ReflectReference,
         world: WorldGuard,
     ) -> Result<ScriptValue, InteropError> {
-        let erased = self_.with_reflect(world.clone(), |r| into_script_erased(r, world))??;
+        let erased =
+            self_.with_reflect(world.clone(), |r| into_script_erased(r, world.clone()))??;
         Ok(match erased {
             Erased::Value(value) => value,
             Erased::Reference { somes } => {
                 let mut self_ = self_;
                 for _ in 0..somes {
-                    self_.push_path(ReferencePart::IntegerAccess(0));
+                    self_.push_path(ReferencePart::IntegerAccess(0), &world);
                 }
                 ScriptValue::Reference(self_)
             }

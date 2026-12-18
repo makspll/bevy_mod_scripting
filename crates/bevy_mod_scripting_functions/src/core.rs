@@ -1149,7 +1149,7 @@ impl ReflectReference {
                 return Ok(ScriptValue::Unit);
             }
 
-            let (next_ref, _) = infinite_iter.next_ref();
+            let (next_ref, _) = infinite_iter.next_ref(&world);
 
             let converted = ReflectReference::into_script_erased(next_ref, world);
             len -= 1;

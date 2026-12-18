@@ -97,7 +97,7 @@ pub fn index_name<'n>(
                 )
             {
                 let mut reference = reference.into_owned();
-                reference.push_path(ReferencePart::StringAccess(Cow::Borrowed(field)));
+                reference.push_path(ReferencePart::StringAccess(Cow::Borrowed(field)), &world);
                 // access to the value is checked once it's read
                 if is_reference {
                     return Ok(Member::Static(ScriptValue::Reference(reference)));
@@ -120,7 +120,8 @@ pub fn index_name<'n>(
 /// The type of the value `reference` points to, from type info only (no world access), and its field `name` if it's a
 /// struct with one: its name, and whether its value is returned as a reference (not a primitive or an option).
 ///
-/// `None` if the path goes through anything but struct fields and tuple struct fields.
+/// `None` if the path goes through anything but struct fields and tuple struct fields, or has spilled steps (see
+/// [`crate::ReferencePath`]).
 fn static_field(
     world: &WorldGuard,
     reference: &ReflectReference,
@@ -128,17 +129,15 @@ fn static_field(
 ) -> Option<(TypeId, Option<(&'static str, bool)>)> {
     let registry = world.type_registry();
     let registry = registry.read();
-    let mut info = registry.get_type_info(reference.base.type_id())?;
-    for part in reference.reflect_path.parts() {
-        let field_type = match (part, info) {
-            (ReferencePart::StringAccess(n), TypeInfo::Struct(s)) => s.field(n)?.type_id(),
-            (ReferencePart::IntegerAccess(i), TypeInfo::TupleStruct(s)) => {
-                s.field_at(*i as usize)?.type_id()
-            }
-            _ => return None,
-        };
-        info = registry.get_type_info(field_type)?;
-    }
+    let info = match reference.reflect_path.field_tail() {
+        Some(tail) => tail?,
+        // not rooted yet
+        None if reference.reflect_path.is_empty() => {
+            registry.get_type_info(reference.base.type_id())?
+        }
+        // spilled: dispatched from the value instead
+        None => return None,
+    };
     let field = match info {
         TypeInfo::Struct(s) => s.field(name).and_then(|field| {
             let is_reference = matches!(

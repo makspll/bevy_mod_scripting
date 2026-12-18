@@ -3,7 +3,7 @@
 use bevy_ecs::{ptr::OwningPtr, query::QueryBuilder};
 use bevy_mod_scripting_world::WorldGuard;
 
-use super::{DynamicComponent, ReflectReference};
+use super::{DynamicComponent, ReferencePath, ReflectReference};
 use crate::{
     GetTypeDependencies, IntoScript, PartialReflectExt, ReflectNoTypeFunctions, ScriptValue,
     ThroughTypeInfo, TypedThrough, WorldExtensions,
@@ -600,13 +600,16 @@ impl ScriptQueryBuilder {
             .map(|(index, c)| {
                 (!self.is_optional(index) || entity.contains_id(c.component_id())).then(|| {
                     // Safety: the registration and component id come from the same `ScriptComponentRegistration`
-                    unsafe {
+                    let mut reference = unsafe {
                         ReflectReference::new_component_ref_by_id(
                             entity.id(),
                             c.component_id(),
                             c.type_registration().type_id(),
                         )
-                    }
+                    };
+                    reference.reflect_path =
+                        ReferencePath::rooted(Some(c.type_registration().registration.type_info()));
+                    reference
                 })
             })
             .collect();
