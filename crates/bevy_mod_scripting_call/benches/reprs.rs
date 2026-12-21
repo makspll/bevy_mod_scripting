@@ -83,6 +83,7 @@ impl Sink for Pushed {
     fn str(&mut self, _: &str) {}
     fn reference(&mut self, _: Reference) {}
     fn type_index(&mut self, _: TypeIndex) {}
+    fn variant(&mut self, _: TypeIndex, _: u32) {}
     fn function(&mut self, _: Arc<dyn Callable>) {}
     fn list(
         &mut self,

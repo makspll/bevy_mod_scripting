@@ -22,6 +22,8 @@ pub enum Arg<'a> {
     Reference(ReferenceArg<'a>),
     /// A type itself, to reach its static members
     Type(TypeIndex),
+    /// A variant of an enum (`Shape.Rect`): the enum and the variant's index
+    Variant(TypeIndex, u32),
     /// A table: a sequence, a map, or both. The target type decides how to read it.
     Table(&'a dyn ArgTable),
     /// A function
@@ -39,6 +41,7 @@ impl Arg<'_> {
             Arg::Str(_) => ArgKind::Str,
             Arg::Reference(_) => ArgKind::Reference,
             Arg::Type(_) => ArgKind::Type,
+            Arg::Variant(..) => ArgKind::Variant,
             Arg::Table(_) => ArgKind::Table,
             Arg::Function(_) => ArgKind::Function,
         }
@@ -53,6 +56,9 @@ impl fmt::Debug for Arg<'_> {
             Arg::Float(value) => write!(f, "Float({value})"),
             Arg::Str(value) => write!(f, "Str({value:?})"),
             Arg::Type(type_index) => write!(f, "Type({type_index:?})"),
+            Arg::Variant(type_index, variant_index) => {
+                write!(f, "Variant({type_index:?}, {variant_index})")
+            }
             other => write!(f, "{:?}", other.kind()),
         }
     }
@@ -103,6 +109,8 @@ pub enum ArgKind {
     Reference,
     /// [`Arg::Type`]
     Type,
+    /// [`Arg::Variant`]
+    Variant,
     /// [`Arg::Table`]
     Table,
     /// [`Arg::Function`]

@@ -3,6 +3,7 @@
 
 use crate::{
     Arg, Args, CallAccess, CallError, Frame, FromArg, IntoSink, M, R, ScriptTypeDescriptor, Sink,
+    reference::is_nil,
 };
 use bevy_ecs::{component::ComponentId, resource::Resource};
 use bevy_mod_scripting_reference::{ReferenceError, ReflectBase};
@@ -75,10 +76,7 @@ impl<T: FromArg> CallParam for T {
         let received = args.len();
         if index < received {
             // SAFETY: the caller's guarantee
-            unsafe { args.get::<T>(index, resolved, frame) }.map_err(|error| CallError::Argument {
-                position: index,
-                error: Box::new(error),
-            })
+            unsafe { args.get::<T>(index, resolved, frame) }
         } else {
             T::missing().ok_or(CallError::ArgumentCount { expected, received })
         }
@@ -133,18 +131,20 @@ impl<T: FromArg> CallParam for Rest<T> {
     }
 }
 
-/// One argument of either of two kinds: `T1` if it converts, else `T2`.
-pub struct Union<T1, T2>(Result<T1, T2>);
+/// A value of either of two kinds: `T1` if it converts, else `T2`. Unlike a [`Union`] parameter it nests (in an
+/// `Option`, a `Vec`, a field) and is returned, as its kinds are values, not borrows.
+#[derive(Clone, Debug)]
+pub struct UnionV<T1, T2>(Result<T1, T2>);
 
-impl<T1, T2> Union<T1, T2> {
+impl<T1, T2> UnionV<T1, T2> {
     /// The left kind.
     pub fn new_left(value: T1) -> Self {
-        Union(Ok(value))
+        UnionV(Ok(value))
     }
 
     /// The right kind.
     pub fn new_right(value: T2) -> Self {
-        Union(Err(value))
+        UnionV(Err(value))
     }
 
     /// Whether it's the left kind.
@@ -175,12 +175,12 @@ impl<T1, T2> Union<T1, T2> {
         self,
         left: impl FnOnce(T1) -> U1,
         right: impl FnOnce(T2) -> U2,
-    ) -> Union<U1, U2> {
-        Union(self.0.map(left).map_err(right))
+    ) -> UnionV<U1, U2> {
+        UnionV(self.0.map(left).map_err(right))
     }
 }
 
-impl<T1: FromArg, T2: FromArg> FromArg for Union<T1, T2> {
+impl<T1: FromArg, T2: FromArg> FromArg for UnionV<T1, T2> {
     type Resolved = (T1::Resolved, T2::Resolved);
 
     unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
@@ -196,16 +196,18 @@ impl<T1: FromArg, T2: FromArg> FromArg for Union<T1, T2> {
         // SAFETY: the caller's guarantee, for both
         unsafe {
             match T1::from_arg(arg, resolved.0, frame) {
-                Ok(left) => Ok(Union(Ok(left))),
-                Err(_) => T2::from_arg(arg, resolved.1, frame).map(|right| Union(Err(right))),
+                Ok(left) => Ok(UnionV(Ok(left))),
+                Err(left) => T2::from_arg(arg, resolved.1, frame)
+                    .map(|right| UnionV(Err(right)))
+                    .map_err(|right| neither(left, right)),
             }
         }
     }
 
     fn missing() -> Option<Self> {
         T1::missing()
-            .map(|left| Union(Ok(left)))
-            .or_else(|| T2::missing().map(|right| Union(Err(right))))
+            .map(|left| UnionV(Ok(left)))
+            .or_else(|| T2::missing().map(|right| UnionV(Err(right))))
     }
 
     fn script_type() -> ScriptTypeDescriptor {
@@ -213,7 +215,134 @@ impl<T1: FromArg, T2: FromArg> FromArg for Union<T1, T2> {
     }
 }
 
-impl<T1: IntoSink, T2: IntoSink> IntoSink for Union<T1, T2> {
+fn neither(left: CallError, right: CallError) -> CallError {
+    // both arms read the same position: if it's missing for one, it's missing
+    if let CallError::ArgumentCount { .. } = right {
+        return right;
+    }
+    CallError::message(format!(
+        "neither kind of the union converts: {left}; {right}"
+    ))
+}
+
+/// A parameter of either of two kinds, which may borrow from the world: `Union<R<Quat>, R<Vec3>>` reads either in
+/// place. Each kind reads the same argument, the left first.
+///
+/// A parameter of its own: it can't be nested (in an `Option`, a `Vec`, a `TypeOf`), as a borrow isn't a
+/// [`FromArg`]. Nested, or returned, take a [`UnionV`] of values.
+///
+/// ```rust,ignore
+/// fn mul(q: R<Quat>, rhs: Union<R<Quat>, R<Vec3>>) -> UnionV<V<Quat>, V<Vec3>> {
+///     match rhs.into_left() {
+///         Ok(other) => UnionV::new_left(V(*q * *other)),
+///         Err(v) => UnionV::new_right(V(*q * *v)),
+///     }
+/// }
+/// ```
+pub struct Union<T1, T2>(pub UnionV<T1, T2>);
+
+impl<T1, T2> Union<T1, T2> {
+    /// The union.
+    pub fn into_union(self) -> UnionV<T1, T2> {
+        self.0
+    }
+
+    /// The left kind, or else the right one.
+    pub fn into_left(self) -> Result<T1, T2> {
+        self.0.into_left()
+    }
+
+    /// The right kind, or else the left one.
+    pub fn into_right(self) -> Result<T2, T1> {
+        self.0.into_right()
+    }
+}
+
+impl<T1: CallParam, T2: CallParam> CallParam for Union<T1, T2> {
+    type Item<'s> = Union<T1::Item<'s>, T2::Item<'s>>;
+    type Resolved = (T1::Resolved, T2::Resolved);
+
+    unsafe fn resolve(
+        schema: &Schema,
+        access: &mut CallAccess,
+    ) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { Ok((T1::resolve(schema, access)?, T2::resolve(schema, access)?)) }
+    }
+
+    unsafe fn from_args<'s>(
+        args: &dyn Args,
+        position: &mut usize,
+        expected: usize,
+        resolved: Self::Resolved,
+        frame: &'s Frame<'s>,
+        scope: Option<&'s CallScope<'_>>,
+    ) -> Result<Self::Item<'s>, CallError> {
+        let start = *position;
+        // SAFETY: the caller's guarantee, for both
+        unsafe {
+            match T1::from_args(args, position, expected, resolved.0, frame, scope) {
+                Ok(left) => Ok(Union(UnionV(Ok(left)))),
+                Err(left) => {
+                    *position = start;
+                    T2::from_args(args, position, expected, resolved.1, frame, scope)
+                        .map(|right| Union(UnionV(Err(right))))
+                        .map_err(|right| neither(left, right))
+                }
+            }
+        }
+    }
+
+    fn script_type() -> Option<ScriptTypeDescriptor> {
+        Some(ScriptTypeDescriptor::Union(
+            [T1::script_type(), T2::script_type()]
+                .into_iter()
+                .flatten()
+                .collect(),
+        ))
+    }
+}
+
+/// An optional [`Union`]: `nil` or a missing argument is `None`, anything else reads as the union. Hand-written like
+/// `Option<R<T>>`: a blanket `Option<P: CallParam>` would overlap the one every [`FromArg`] gets.
+impl<T1: CallParam, T2: CallParam> CallParam for Option<Union<T1, T2>> {
+    type Item<'s> = Option<Union<T1::Item<'s>, T2::Item<'s>>>;
+    type Resolved = (T1::Resolved, T2::Resolved);
+
+    unsafe fn resolve(
+        schema: &Schema,
+        access: &mut CallAccess,
+    ) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { <Union<T1, T2> as CallParam>::resolve(schema, access) }
+    }
+
+    unsafe fn from_args<'s>(
+        args: &dyn Args,
+        position: &mut usize,
+        expected: usize,
+        resolved: Self::Resolved,
+        frame: &'s Frame<'s>,
+        scope: Option<&'s CallScope<'_>>,
+    ) -> Result<Self::Item<'s>, CallError> {
+        if is_nil(args, *position)? {
+            *position += 1;
+            return Ok(None);
+        }
+        // SAFETY: the caller's guarantee
+        unsafe {
+            <Union<T1, T2> as CallParam>::from_args(args, position, expected, resolved, frame, scope)
+        }
+        .map(Some)
+    }
+
+    fn script_type() -> Option<ScriptTypeDescriptor> {
+        <Union<T1, T2> as CallParam>::script_type()
+            .map(|union| ScriptTypeDescriptor::Option(Box::new(union)))
+    }
+}
+
+impl<T1: IntoSink, T2: IntoSink> IntoSink for UnionV<T1, T2> {
     type Resolved = (T1::Resolved, T2::Resolved);
 
     unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {

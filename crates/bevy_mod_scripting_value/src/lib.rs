@@ -13,7 +13,7 @@ use bevy_mod_scripting_call::{
     MapSink, ScriptTypeDescriptor, Sink, SinkFill,
 };
 use bevy_mod_scripting_reference::Reference;
-use bevy_mod_scripting_schema::{Schema, TypeIndex};
+use bevy_mod_scripting_schema::TypeIndex;
 use bevy_reflect::Reflect;
 use std::{borrow::Cow, fmt, sync::Arc};
 
@@ -45,6 +45,8 @@ pub enum ScriptValue {
     Reference(Reference),
     /// A type itself, to reach its static members
     Type(TypeIndex),
+    /// A variant of an enum (`Shape.Rect`): the enum and the variant's index
+    Variant(TypeIndex, u32),
     /// A function
     Function(Arc<dyn Callable>),
 }
@@ -61,6 +63,9 @@ impl ScriptValue {
             ScriptValue::List(_) | ScriptValue::Tuple(_) | ScriptValue::Map(_) => Arg::Table(self),
             ScriptValue::Reference(reference) => Arg::reference(reference),
             ScriptValue::Type(type_index) => Arg::Type(*type_index),
+            ScriptValue::Variant(type_index, variant_index) => {
+                Arg::Variant(*type_index, *variant_index)
+            }
             ScriptValue::Function(function) => Arg::Function(function),
         })
     }
@@ -73,6 +78,9 @@ impl ScriptValue {
             (ScriptValue::Float(value), Arg::Float(key)) => *value == key,
             (ScriptValue::String(value), Arg::Str(key)) => value == key,
             (ScriptValue::Type(value), Arg::Type(key)) => *value == key,
+            (ScriptValue::Variant(value, variant), Arg::Variant(key, key_variant)) => {
+                (*value, *variant) == (key, key_variant)
+            }
             _ => false,
         }
     }
@@ -93,6 +101,9 @@ impl fmt::Debug for ScriptValue {
                 f.debug_tuple("Reference").field(reference.place()).finish()
             }
             ScriptValue::Type(type_index) => write!(f, "Type({type_index:?})"),
+            ScriptValue::Variant(type_index, variant_index) => {
+                write!(f, "Variant({type_index:?}, {variant_index})")
+            }
             ScriptValue::Function(_) => write!(f, "Function"),
         }
     }
@@ -180,11 +191,7 @@ impl Args for ScriptValueArgs<'_> {
 /// Any argument, kept as it is: strings copied, references and functions retained. A table with a sequence part is a
 /// list (its other keys dropped), any other table a map.
 impl FromArg for ScriptValue {
-    type Resolved = ();
-
-    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
-        Ok(())
-    }
+    bevy_mod_scripting_call::nothing_to_resolve!();
 
     unsafe fn from_arg(arg: Arg<'_>, _: (), frame: &Frame<'_>) -> Result<Self, CallError> {
         Ok(match arg {
@@ -198,6 +205,9 @@ impl FromArg for ScriptValue {
                 ScriptValue::Reference(unsafe { Reference::from_arg(arg, (), frame) }?)
             }
             Arg::Type(type_index) => ScriptValue::Type(type_index),
+            Arg::Variant(type_index, variant_index) => {
+                ScriptValue::Variant(type_index, variant_index)
+            }
             Arg::Function(function) => ScriptValue::Function(function.retain()),
             Arg::Table(table) if !table.is_empty() => {
                 let mut values = Vec::with_capacity(table.len());
@@ -269,6 +279,9 @@ impl ScriptValue {
             }
             ScriptValue::Reference(reference) => sink.reference(reference),
             ScriptValue::Type(type_index) => sink.type_index(type_index),
+            ScriptValue::Variant(type_index, variant_index) => {
+                sink.variant(type_index, variant_index)
+            }
             ScriptValue::Function(function) => sink.function(function),
         }
         Ok(())
@@ -296,11 +309,7 @@ fn write_once(value: &mut Option<ScriptValue>, sink: &mut dyn Sink) -> Result<()
 
 /// A kept value, written into the language.
 impl IntoSink for ScriptValue {
-    type Resolved = ();
-
-    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
-        Ok(())
-    }
+    bevy_mod_scripting_call::nothing_to_resolve!();
 
     unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
         self.write(sink)
@@ -339,6 +348,10 @@ impl Sink for ScriptValue {
 
     fn type_index(&mut self, type_index: TypeIndex) {
         *self = ScriptValue::Type(type_index);
+    }
+
+    fn variant(&mut self, type_index: TypeIndex, variant_index: u32) {
+        *self = ScriptValue::Variant(type_index, variant_index);
     }
 
     fn function(&mut self, function: Arc<dyn Callable>) {
@@ -412,6 +425,7 @@ impl MapSink for Entries {
 mod test {
     use super::*;
     use bevy_mod_scripting_call::{IntoCallable, Rest};
+    use bevy_mod_scripting_schema::Schema;
     use std::collections::HashMap;
 
     fn call(function: Arc<dyn Callable>, args: &[ScriptValue]) -> ScriptValue {

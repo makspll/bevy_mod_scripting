@@ -21,12 +21,15 @@ use std::any::TypeId;
 
 use bevy_asset::ReflectAsset;
 use bevy_ecs::{reflect::ReflectComponent, world::World};
-use bevy_reflect::{ReflectFromPtr, Type, TypeInfo, TypeRegistry, enums::VariantInfo};
+use bevy_reflect::{
+    ReflectFromPtr, ReflectFromReflect, Type, TypeInfo, TypeRegistry,
+    enums::{DynamicEnum, DynamicVariant, VariantInfo},
+};
 
 use super::layouts::OverlayMismatchReason;
 use crate::{
     Backing, DeclaredMember, ElementAccess, FieldAccess, Member, MemberKey, ReflectMemberAccess,
-    Schema, SchemaError, TypeIndex, TypeTable, VariantFieldAccess,
+    Schema, SchemaError, TypeIndex, TypeTable, UnitValue, VariantFieldAccess,
 };
 
 /// Builds the table of every type in `registry` which has none yet: from reflection, with offsets
@@ -151,7 +154,10 @@ fn apply_member_access(
                     applied = true;
                 }
                 // element access comes from reflection only, a field's access covers its elements
-                Member::Variant { .. } | Member::Method(_) | Member::Element(_) => {}
+                Member::Variant { .. }
+                | Member::Method(_)
+                | Member::Shared(_)
+                | Member::Element(_) => {}
             }
         }
         if !applied {
@@ -286,10 +292,15 @@ fn members_of(
             for (variant_index, variant) in enum_info.iter().enumerate() {
                 let name = schema.symbols_mut().intern(variant.name());
                 variant_names.push(MemberKey::Name(name));
+                let unit = match variant {
+                    VariantInfo::Unit(_) => unit_value(registry, type_info, variant_index, variant.name()),
+                    _ => None,
+                };
                 members.push((
                     MemberKey::Name(name),
                     Member::Variant {
                         variant_index: variant_index as u32,
+                        unit,
                     },
                 ));
             }
@@ -383,6 +394,20 @@ fn members_of(
     }
     members.sort_by_key(|(key, _)| *key);
     members.into()
+}
+
+/// The value of a unit variant, built through the enum's `ReflectFromReflect` and leaked: built once per table.
+fn unit_value(
+    registry: &TypeRegistry,
+    type_info: &'static TypeInfo,
+    variant_index: usize,
+    name: &str,
+) -> Option<UnitValue> {
+    let from_reflect = registry.get_type_data::<ReflectFromReflect>(type_info.type_id())?;
+    let mut unit = DynamicEnum::new_with_index(variant_index, name, DynamicVariant::Unit);
+    unit.set_represented_type(Some(type_info));
+    let value = from_reflect.from_reflect(&unit)?;
+    Some(UnitValue(Box::leak(value)))
 }
 
 fn field_access(field_index: usize, field_type: TypeIndex) -> FieldAccess {
@@ -646,7 +671,7 @@ mod test {
         );
         // and under each variant's key, with the declared access
         let variant_index = |variant_name: &str| match shape.member(name(variant_name)) {
-            Some(Member::Variant { variant_index }) => *variant_index,
+            Some(Member::Variant { variant_index, .. }) => *variant_index,
             _ => panic!("{variant_name} is a variant"),
         };
         let field_in = |variant_name: &str, field_name: &str| {

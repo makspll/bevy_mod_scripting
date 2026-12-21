@@ -33,8 +33,10 @@ pub enum ReflectionPrimitiveKind {
     ScriptValue,
     DynamicFunctionMut,
     ReflectReference,
-    /// A type itself, i.e. what scripts use to reach a type's static members
-    StaticTypeRef,
+    /// A type itself, i.e. what scripts use to reach a type's static members: `Vec3` in `Vec3.new{}`
+    Type,
+    /// A variant of an enum itself, i.e. `Shape.Rect`
+    Variant,
     /// A primitive defined outside of BMS, useful for custom implementations of FromScript and IntoScript.
     /// Downstream processors like mdbook plugins won't know how to treat these.
     External(String),
@@ -68,7 +70,8 @@ impl std::fmt::Display for ReflectionPrimitiveKind {
             ReflectionPrimitiveKind::ScriptValue => f.write_str("ScriptValue"),
             ReflectionPrimitiveKind::DynamicFunctionMut => f.write_str("DynamicFunctionMut"),
             ReflectionPrimitiveKind::ReflectReference => f.write_str("ReflectReference"),
-            ReflectionPrimitiveKind::StaticTypeRef => f.write_str("StaticTypeRef"),
+            ReflectionPrimitiveKind::Type => f.write_str("Type"),
+            ReflectionPrimitiveKind::Variant => f.write_str("Variant"),
             ReflectionPrimitiveKind::External(e) => f.write_str(e.as_str()),
         }
     }

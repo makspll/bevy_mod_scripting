@@ -1,7 +1,7 @@
 //! References kept by scripts.
 
 use crate::{ReferenceError, ReflectAllocationId, ReflectBase};
-use bevy_asset::{Asset, Assets, Handle, UntypedHandle};
+use bevy_asset::UntypedHandle;
 use bevy_ecs::{
     component::{Component, ComponentId},
     entity::Entity,
@@ -12,7 +12,7 @@ use bevy_reflect::PartialReflect;
 use std::any::{Any, TypeId};
 
 /// The type index of `T`, or [`ReferenceError::NoTypeTable`].
-fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, ReferenceError> {
+pub fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, ReferenceError> {
     schema
         .type_index_of(TypeId::of::<T>())
         .ok_or(ReferenceError::NoTypeTable(std::any::type_name::<T>()))
@@ -133,20 +133,6 @@ impl Reference {
         Ok((type_index, component_id))
     }
 
-    /// The asset of `handle`, in its `Assets<T>` resource.
-    pub fn asset<T: Asset>(handle: Handle<T>, schema: &Schema) -> Result<Self, ReferenceError> {
-        let type_index = type_index_of::<T>(schema)?;
-        let assets_id = schema
-            .type_table(type_index)
-            .and_then(|table| table.assets_component_id)
-            .ok_or(ReferenceError::Unregistered(
-                std::any::type_name::<Assets<T>>(),
-            ))?;
-        Ok(Self {
-            base: ReflectBase::Asset(handle.untyped(), assets_id),
-            place: Place::root(schema, type_index),
-        })
-    }
 
     /// The asset of `handle`, whose assets are of the Rust type `type_id`, in its `Assets` resource.
     ///

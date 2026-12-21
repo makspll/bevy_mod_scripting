@@ -112,6 +112,8 @@ fn slot_of(key: MemberKey, seed: u64, shift: u32) -> usize {
             variant_index,
             index,
         } => ((4 | u64::from(variant_index) << 3) << 32) | u64::from(index),
+        MemberKey::Static(Symbol(symbol)) => (5 << 32) | u64::from(symbol),
+        MemberKey::VariantStatic(Symbol(symbol)) => (6 << 32) | u64::from(symbol),
     };
     (key_bits.wrapping_mul(seed) >> shift) as usize
 }
@@ -179,6 +181,12 @@ pub enum MemberKey {
         /// The field, 0-based
         index: u32,
     },
+    /// What a name is on the type itself, resolved at freeze: its own function (`Vec3.splat`), else its variant
+    /// (`Option.None`), else its groups' function (`new` in `Vec3.new{..}`). Apart from [`MemberKey::Name`] so a field
+    /// or a value's group function of the same name doesn't hide it
+    Static(Symbol),
+    /// A function shared by the variants' group functions, reached on a variant: `new` in `Shape.Rect.new{..}`
+    VariantStatic(Symbol),
 }
 
 impl MemberKey {
@@ -208,6 +216,19 @@ impl MemberKey {
     }
 }
 
+/// The value of a unit variant (`Option.None`), built once with its table and never freed: it's constant, so read in
+/// place by anything taking the enum by reference, without claims.
+#[derive(Clone, Copy, Debug)]
+pub struct UnitValue(pub &'static dyn Reflect);
+
+impl PartialEq for UnitValue {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(self.0, other.0)
+    }
+}
+
+impl Eq for UnitValue {}
+
 /// What a key on a type is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Member {
@@ -222,9 +243,14 @@ pub enum Member {
     Variant {
         /// The variant
         variant_index: u32,
+        /// A unit variant's value, `None` for other variants and enums that can't be built by reflection
+        unit: Option<UnitValue>,
     },
     /// A script function, called as a method or a static function
     Method(FunctionId),
+    /// A function of a group, under [`MemberKey::Static`] / [`MemberKey::VariantStatic`]: called with the type (or
+    /// variant) it's reached on as its first argument
+    Shared(FunctionId),
     /// The elements of a list, array, map or set, under [`MemberKey::Element`]
     Element(ElementAccess),
 }
@@ -310,6 +336,18 @@ impl TypeTable {
     pub fn member(&self, key: MemberKey) -> Option<&Member> {
         self.member_position(key)
             .map(|position| &self.members[position].1)
+    }
+
+    /// The value of the unit variant at `variant_index`, `None` for other variants. Searches the members: enum tables
+    /// are small, and a variant may be shadowed under its name.
+    pub fn unit_value(&self, variant_index: u32) -> Option<&'static dyn Reflect> {
+        self.members.iter().find_map(|(_, member)| match member {
+            Member::Variant {
+                variant_index: index,
+                unit: Some(unit),
+            } if *index == variant_index => Some(unit.0),
+            _ => None,
+        })
     }
 
     /// Where `key` is in [`TypeTable::members`], `None` if the type has no such member.

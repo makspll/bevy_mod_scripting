@@ -6,7 +6,7 @@ pub use bevy_mod_scripting_core::{
 };
 
 pub use bevy_mod_scripting_bindings::{
-    CoreScriptGlobalsPlugin, NamespaceMembers, ScriptValue, function::namespace::NamespaceBuilder,
+    CoreScriptGlobalsPlugin, ScriptValue, function::namespace::NamespaceBuilder,
 };
 
 pub use bevy_mod_scripting_functions::ConstructorsPlugin;

@@ -29,6 +29,7 @@ world.add_default_component(bms.current_entity(), transform.Transform)
 
 Import once at the top of a script, and keep the types you use in locals. In Lua, don't name the table of the `math` namespace `math`: that would hide Lua's own `math` library.
 
+* The entries are the types themselves, with `type_name()`, `short_name()` and `namespace()`, i.e. `transform.Transform.short_name()`. Components registered by scripts are `ComponentType` values with the same functions.
 * If two types in a namespace share a short name, the first one registered wins.
 * Each call reads the shared type catalogue, so the result is always up to date. A table imported earlier does not pick up later registrations: import again.
 * A namespace which does not exist is an error, with suggestions: `namespace "transfrom" does not exist. ... Did you mean: transform?`
@@ -63,7 +64,7 @@ world.trigger_event(ai.Hit, { damage = 3 })
 ```
 
 * Names are unique within a namespace, across components, events and exports: `script.game.ai.Enemy` and `script.game.ui.Enemy` are different components.
-* Registering a taken name is an error. `allow_existing` returns the existing registration instead, which is useful for scripts which run again.
+* Registering a taken name is an error. `allow_existing` returns the existing one instead, which is useful for scripts which run again.
 * A script namespace exists once something is registered or exported into it.
 * Components and events stay registered when their script unloads, as Bevy cannot unregister components.
 

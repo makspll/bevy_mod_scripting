@@ -176,6 +176,29 @@ impl Schema {
         true
     }
 
+    /// Adds `member` under `key` to the pending table of `type_index`, unless the key is taken: a type's own members
+    /// keep their keys. `false` if taken, or if the table is final or missing.
+    pub fn insert_vacant(&mut self, type_index: TypeIndex, key: MemberKey, member: Member) -> bool {
+        let Some(type_table) = self.pending_table_mut(type_index) else {
+            return false;
+        };
+        let Err(position) = type_table
+            .members
+            .binary_search_by_key(&key, |(member_key, _)| *member_key)
+        else {
+            return false;
+        };
+        let mut members = std::mem::take(&mut type_table.members).into_vec();
+        members.insert(position, (key, member));
+        type_table.members = members.into();
+        true
+    }
+
+    /// Every table, by index.
+    pub fn type_tables(&self) -> &[TypeTable] {
+        &self.type_tables
+    }
+
     /// Makes every pending table final, building its member lookup. Sources leave their tables pending so methods
     /// can be added ([`Schema::insert_method`]); lookups in pending tables search instead of hashing.
     pub fn finalize_tables(&mut self) {

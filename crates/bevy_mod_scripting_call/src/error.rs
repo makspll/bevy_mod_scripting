@@ -113,6 +113,21 @@ impl CallError {
         }
     }
 
+    /// Marks a parameter's error as about the argument at `position`, unless it's about the call or frame. Done once
+    /// per call, not per parameter, so a union's arm that misses allocates nothing.
+    pub(crate) fn at_argument(self, position: usize) -> Self {
+        match self {
+            CallError::ArgumentCount { .. }
+            | CallError::Argument { .. }
+            | CallError::NoWorld
+            | CallError::NoSchema => self,
+            error => CallError::Argument {
+                position,
+                error: Box::new(error),
+            },
+        }
+    }
+
     /// Wraps a boxed error.
     pub fn external_boxed(error: Box<dyn Error + Send + Sync>) -> Self {
         CallError::Custom(error)

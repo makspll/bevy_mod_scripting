@@ -110,10 +110,6 @@ impl ReflectAllocationId {
         self.value.get_ptr()
     }
 
-    /// Returns the number of ids pointing to this allocation, including the ones held by claims
-    pub fn strong_count(&self) -> usize {
-        Arc::strong_count(&self.value)
-    }
 }
 
 impl DebugWithTypeInfo for ReflectAllocationId {
@@ -186,7 +182,7 @@ mod test {
         let id = ReflectAllocationId::new(1usize);
         let key = WorldAccessRange::from(&id);
         let clone = id.clone();
-        assert_eq!(id.strong_count(), 3);
+        assert_eq!(Arc::strong_count(&id.value), 3);
         // the key identifies the allocation by the same id
         let WorldAccessRange::External(owner) = &key else {
             panic!("allocations are external")
@@ -195,7 +191,7 @@ mod test {
         assert_eq!(clone.id(), id.id());
         drop(key);
         drop(clone);
-        assert_eq!(id.strong_count(), 1);
+        assert_eq!(Arc::strong_count(&id.value), 1);
     }
 
     #[test]

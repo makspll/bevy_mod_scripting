@@ -1,57 +1,62 @@
-//! The `new` constructors available on every type and enum variant, i.e. `MyType.new{...}` and `MyEnum.Variant:new{...}`.
+//! The `new` constructors available on every type and enum variant, i.e. `MyType.new{...}` and `MyEnum.Variant.new{...}`.
 
 use std::borrow::Cow;
 
 use bevy_app::{App, Plugin};
 use bevy_mod_scripting_bindings::{
-    CallError, EnumVariantRef, FunctionCallContext, Reference, ScriptValue, StaticTypeRef, V,
-    construct::construct_reference, function::namespace::NamespaceBuilder,
+    CallError, EnumVariant, EnumVariantExt, FunctionCallContext, FunctionGroup, Receiver,
+    ReflectNoConstructor, SelfFields, SelfValue, TypeIndex, construct::construct_reference,
+    function::namespace::NamespaceBuilder, type_info_of,
 };
+use bevy_reflect::TypeRegistration;
 
-/// The type level constructor, registered once on [`StaticTypeRef`] and bound to the type
-/// when accessed through a static type reference, i.e. `Type.new{...}`.
+/// The constructor of every type, i.e. `MyType.new{...}`, see [`ConstructorsPlugin`].
+pub enum Constructors {}
+
+/// The constructor of every enum variant, i.e. `MyEnum.Variant.new{...}`, see [`ConstructorsPlugin`].
+pub enum VariantConstructors {}
+
+/// Whether scripts construct values of the type: unless it opts out with [`ReflectNoConstructor`].
+fn constructible(registration: &TypeRegistration) -> bool {
+    !registration.contains::<ReflectNoConstructor>()
+}
+
+/// The type level constructor, bound to the type it's reached on, i.e. `Type.new{...}`.
 fn construct_type(
     ctxt: FunctionCallContext,
-    type_ref: StaticTypeRef,
-    // TODO: documented as the fields / a value of the bound type, once `BoundFields` / `BoundValue` are ported
-    // payload: BoundFields,
-    // ) -> Result<BoundValue, InteropError> {
-    payload: ScriptValue,
-) -> Result<Reference, CallError> {
-    let world = ctxt.world()?;
-    let type_info = type_ref.type_info(&world)?;
-    // TODO: one-based indexes, once the call knows its language
-    // construct_reference(&world, type_info, None, payload, ctxt.convert_to_0_indexed())
-    //     .map(BoundValue)
-    construct_reference(ctxt, type_info, None, payload, false)
-}
-
-/// The constructor of a variant, i.e. `MyEnum.Variant:new{...}`.
-fn construct_variant(
-    ctxt: FunctionCallContext,
-    variant: V<EnumVariantRef>,
-    // TODO: documented as the fields / a value of the variant, once `BoundFields` / `BoundValue` are ported
-    // payload: BoundFields,
-    // ) -> Result<BoundValue, InteropError> {
-    payload: ScriptValue,
-) -> Result<Reference, CallError> {
-    let world = ctxt.world()?;
+    type_index: TypeIndex,
+    payload: SelfFields,
+) -> Result<SelfValue, CallError> {
     construct_reference(
         ctxt,
-        variant.type_info(&world)?,
-        Some(variant.variant_name(&world)?),
-        payload,
-        // TODO: one-based indexes, once the call knows its language
-        // ctxt.convert_to_0_indexed(),
-        false,
+        type_info_of(&ctxt, type_index)?,
+        None,
+        payload.0,
+        ctxt.convert_to_0_indexed(),
     )
-    // .map(BoundValue)
+    .map(SelfValue::new)
 }
 
-/// Adds a type level constructor to scripts, i.e. `MyType.new{ field = value }`, and to enum variants, i.e. `MyEnum.Variant:new{ field = value }`.
+/// The constructor of a variant, bound to the variant it's reached on, i.e. `MyEnum.Variant.new{...}`.
+fn construct_variant(
+    ctxt: FunctionCallContext,
+    variant: EnumVariant,
+    payload: SelfFields,
+) -> Result<SelfValue, CallError> {
+    construct_reference(
+        ctxt,
+        variant.type_info(&ctxt)?,
+        Some(variant.variant_name(&ctxt)?),
+        payload.0,
+        ctxt.convert_to_0_indexed(),
+    )
+    .map(SelfValue::new)
+}
+
+/// Adds a type level constructor to scripts, i.e. `MyType.new{ field = value }`, and to enum variants, i.e. `MyEnum.Variant.new{ field = value }`.
 ///
-/// The constructor is a single function registered on [`StaticTypeRef`], and is made available on
-/// every type's static reference. Functions registered on the type itself with the same name take priority.
+/// The constructors are groups ([`Constructors`], [`VariantConstructors`]) on every type not opting out with
+/// [`ReflectNoConstructor`]. Functions registered on the type itself with the same name take priority.
 /// The global `construct` function is always available for types whose own functions shadow the constructor.
 ///
 /// The constructor takes a table of fields, keyed by name or index, or a list of the fields in order.
@@ -72,7 +77,16 @@ impl Default for ConstructorsPlugin {
 
 impl Plugin for ConstructorsPlugin {
     fn build(&self, app: &mut App) {
-        NamespaceBuilder::<EnumVariantRef>::new(app.world_mut()).register_documented(
+        NamespaceBuilder::<VariantConstructors>::group(
+            app.world_mut(),
+            FunctionGroup {
+                name: Cow::Borrowed("VariantConstructors"),
+                receiver: Receiver::Variant,
+                applies_to: Some(constructible),
+                docs: Some(Cow::Borrowed("The constructor of every enum variant.")),
+            },
+        )
+        .register_documented(
             self.constructor_name.clone(),
             construct_variant,
             "Constructs a value of this enum variant from a table of its fields.\n\
@@ -84,7 +98,16 @@ impl Plugin for ConstructorsPlugin {
              * `reference`: The constructed value.",
             &["ctxt", "variant", "payload"],
         );
-        NamespaceBuilder::<StaticTypeRef>::new(app.world_mut()).register_documented(
+        NamespaceBuilder::<Constructors>::group(
+            app.world_mut(),
+            FunctionGroup {
+                name: Cow::Borrowed("Constructors"),
+                receiver: Receiver::Type,
+                applies_to: Some(constructible),
+                docs: Some(Cow::Borrowed("The constructor of every type.")),
+            },
+        )
+        .register_documented(
             self.constructor_name.clone(),
             construct_type,
             "Constructs a new instance of the type from a table of its fields.\n\
@@ -115,19 +138,23 @@ mod test {
         let registry = app
             .world()
             .get_resource::<AppScriptFunctionRegistry>()
-            .unwrap()
-            .read();
-        for type_id in [
-            TypeId::of::<StaticTypeRef>(),
-            TypeId::of::<EnumVariantRef>(),
+            .unwrap();
+        let registry = &registry.0;
+        for (marker, receiver) in [
+            (TypeId::of::<Constructors>(), Receiver::Type),
+            (TypeId::of::<VariantConstructors>(), Receiver::Variant),
         ] {
-            let scope = FunctionScope::OnType(type_id);
-            assert!(registry.contains(&scope, "create"));
-            assert!(!registry.contains(&scope, "new"));
+            let names: Vec<_> = registry
+                .iter()
+                .filter(|function| function.scope == FunctionScope::Group(marker))
+                .map(|function| function.name.as_ref())
+                .collect();
+            assert_eq!(names, ["create"]);
+            assert_eq!(registry.group(marker).unwrap().receiver, receiver);
         }
         let names = registry
             .iter()
-            .find(|function| function.scope == FunctionScope::OnType(TypeId::of::<StaticTypeRef>()))
+            .find(|function| function.scope == FunctionScope::Group(TypeId::of::<Constructors>()))
             .unwrap()
             .signature
             .params

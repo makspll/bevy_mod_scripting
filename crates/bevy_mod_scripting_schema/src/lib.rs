@@ -32,5 +32,6 @@ pub use place::{ElementKey, Place, PlaceError, Segment, Step};
 pub use schema::{Schema, SchemaError, SchemaId};
 pub use symbols::SymbolInterner;
 pub use type_table::{
-    Backing, ElementAccess, FieldAccess, Member, MemberKey, TypeTable, VariantFieldAccess,
+    Backing, ElementAccess, FieldAccess, Member, MemberKey, TypeTable, UnitValue,
+    VariantFieldAccess,
 };

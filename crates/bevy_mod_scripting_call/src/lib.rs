@@ -21,6 +21,7 @@ pub mod params;
 pub mod reference;
 pub mod registry;
 pub mod repr;
+pub mod schema_values;
 pub mod script_type_descriptor;
 pub mod sink;
 
@@ -30,14 +31,25 @@ pub use callable::{Callable, Frame};
 pub use convert::{FromArg, IntoSink};
 pub use error::CallError;
 pub use function::IntoCallable;
-pub use params::{CallParam, Injected, Rest, Union};
+pub use params::{CallParam, Injected, Rest, UnionV, Union};
 pub use reference::{M, R, V};
-pub use registry::{FunctionRegistry, FunctionScope, Functions, RegisteredFunction, RegistryError};
+pub use registry::{
+    FunctionGroup, FunctionRegistry, FunctionScope, Functions, Receiver, RegisteredFunction,
+    RegistryError,
+};
+pub use schema_values::{Bound, EnumVariant, call_bound};
 pub use repr::{
     ReprRegistry, Reprs, ScriptRepr, ValueRepr, copied_value, with_reflect, with_reflect_mut,
 };
-pub use script_type_descriptor::{Param, ScriptTypeDescriptor, Signature};
+pub use script_type_descriptor::{
+    DataField, DataInfo, DataStructure, Param, ScriptTypeDescriptor, Signature,
+};
 pub use sink::{ListSink, MapSink, Sink, SinkFill};
+
+#[doc(hidden)]
+pub mod __private {
+    pub use bevy_mod_scripting_schema::Schema;
+}
 
 #[cfg(test)]
 mod test {
@@ -78,6 +90,9 @@ mod test {
             *self = Recorded::Other;
         }
         fn type_index(&mut self, _: bevy_mod_scripting_schema::TypeIndex) {
+            *self = Recorded::Other;
+        }
+        fn variant(&mut self, _: bevy_mod_scripting_schema::TypeIndex, _: u32) {
             *self = Recorded::Other;
         }
         fn function(&mut self, _: Arc<dyn Callable>) {
@@ -255,10 +270,7 @@ mod test {
             )
             .register(bms.clone(), "b", || 2i64)
             .register(bms.clone(), "a", || 3i64)
-            .register(bms.clone(), "a", || 4i64)
-            .register(bms.clone(), "removed", || ());
-        assert!(registry.remove(&bms, "removed").is_some());
-        assert!(!registry.contains(&bms, "removed"));
+            .register(bms.clone(), "a", || 4i64);
 
         #[derive(bevy_reflect::Reflect)]
         struct Named {
@@ -273,21 +285,26 @@ mod test {
             &type_registry,
             &mut bevy_ecs::world::World::new(),
         );
-        let (mut functions, errors) = registry.freeze(&mut schema);
+        let (functions, errors) = registry.freeze(&mut schema, &type_registry);
         assert!(errors.is_empty());
         // methods are members of their type, over a field of the same name
         let len = MemberKey::Name(schema.symbols().symbol_of("len").unwrap());
+        let len_in = |scope: &FunctionScope| {
+            functions
+                .in_scope(scope)
+                .find(|(name, _)| *name == "len")
+                .map(|(_, id)| id)
+        };
         let member_of = |scope: &FunctionScope, type_id| {
             let type_index = schema.type_index_of(type_id).unwrap();
             let member = schema.type_table(type_index).unwrap().member(len).cloned();
-            assert_eq!(member, functions.id_of(scope, "len").map(Member::Method));
+            assert_eq!(member, len_in(scope).map(Member::Method));
         };
         member_of(&on_type, TypeId::of::<f32>());
         member_of(
             &FunctionScope::OnType(TypeId::of::<Named>()),
             TypeId::of::<Named>(),
         );
-        let schema = &schema;
         let names: Vec<_> = functions
             .iter()
             .map(|(id, function)| (id.0, function.name.clone()))
@@ -311,9 +328,7 @@ mod test {
         assert_eq!(recorded, Recorded::Integer(4));
 
         // the signature comes from the conversions, docs and names from the registration
-        let len = functions
-            .get(functions.id_of(&on_type, "len").unwrap())
-            .unwrap();
+        let len = functions.get(len_in(&on_type).unwrap()).unwrap();
         assert!(matches!(
             &len.signature.params[..],
             [Param { script_type: ScriptTypeDescriptor::List(element), .. }] if matches!(element.as_ref(), ScriptTypeDescriptor::Primitive(info) if info.type_id() == TypeId::of::<f32>())
@@ -324,15 +339,5 @@ mod test {
         ));
         assert_eq!(len.docs.as_deref(), Some("The number of values"));
         assert_eq!(len.signature.params[0].name.as_deref(), Some("values"));
-
-        assert!(matches!(
-            functions.append(RegisteredFunction::new(bms, "a", || ()), schema),
-            Err(RegistryError::AlreadyRegistered(FunctionId(2)))
-        ));
-        assert!(matches!(
-            functions.append(RegisteredFunction::new(on_type.clone(), "a", || ()), schema),
-            Ok(FunctionId(4))
-        ));
-        assert_eq!(functions.id_of(&on_type, "a"), Some(FunctionId(4)));
     }
 }

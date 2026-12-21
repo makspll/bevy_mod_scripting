@@ -13,13 +13,12 @@ use bevy_ecs::{
     world::World,
 };
 use bevy_mod_scripting_bindings::{
-    AnyTypeRegistrationExt, AnyTypeRegistrationV, AnyTypeRegistrationVExt,
-    AppScriptNamespaceMembers, CallError, Callable, EnumVariantRef, FunctionCallContext,
-    IntoCallable, NamespaceMembers, NamespaceValue, PartialReflectExt, QueuedScriptCallback, R,
-    Reference, ReflectNoTypeFunctions, Rest, ScriptBundleRegistration, ScriptComponentRegistration,
-    ScriptEventRegistration, ScriptQueryBuilder, ScriptQueryResult, ScriptResourceRegistration,
-    ScriptTypeDescriptor, ScriptTypeRegistration, ScriptValue, StaticTypeRef, Union, V,
-    WorldExtensions,
+    AppScriptNamespaceMembers, BundleType, CallError, Callable, ComponentType, EnumVariant,
+    EnumVariantExt, FunctionCallContext, FunctionOf, IntoCallable, LookupOn, NamespaceValue,
+    PartialReflectExt, QueuedScriptCallback, R, Reference, ReflectNoConstructor,
+    RegisteredFunction, ResourceType, Rest, ScriptEventType, ScriptMember, ScriptQueryBuilder,
+    ScriptQueryResult, ScriptTypeDescriptor, ScriptValue, SelfFields, TypeByName, TypeIndex,
+    UnionV, V, WorldExtensions, members_on, rust_type_id, type_info_of, type_namespace,
     construct::construct_reference,
     function::generics::{A, TypeOf, ValueOf},
 };
@@ -28,11 +27,10 @@ use bevy_mod_scripting_core::{
     event::CallbackLabel,
     script_system::{ManageScriptSystems, ScriptRunCondition, ScriptSystemBuilder},
 };
-use bevy_mod_scripting_derive::script_bindings;
-use bevy_mod_scripting_display::OrFakeId;
+use bevy_mod_scripting_derive::{ScriptData, script_bindings};
 use bevy_mod_scripting_schema::ElementKey;
 use bevy_reflect::PartialReflect;
-use bevy_reflect::{ReflectRef, Typed};
+use bevy_reflect::{ReflectRef, TypeInfo, TypeRegistration, Typed};
 use bevy_system_reflection::{ReflectSchedule, ReflectSystem, ReflectSystemSet};
 use std::{
     any::TypeId,
@@ -77,6 +75,49 @@ pub fn register_bevy_bindings(app: &mut App) {
     app.add_plugins(bevy_mod_scripting_bevy_window_bindings::BevyWindowBindingsPlugin);
 }
 
+/// A function scripts can call, as `functions` lists it.
+#[derive(ScriptData)]
+#[script_data(bms_bindings_path = "bevy_mod_scripting_bindings", namespace = "bms")]
+pub struct FunctionSummary {
+    /// Its name
+    pub name: String,
+    /// What it's called with, the injected parameters left out
+    pub params: Vec<ParamSummary>,
+    /// What it returns, i.e. `Vec3?`
+    pub returns: String,
+    /// Its documentation
+    pub docs: Option<String>,
+}
+
+/// A parameter of a [`FunctionSummary`].
+#[derive(ScriptData)]
+#[script_data(bms_bindings_path = "bevy_mod_scripting_bindings", namespace = "bms")]
+pub struct ParamSummary {
+    /// Its name, if registered with one
+    pub name: Option<String>,
+    /// How scripts pass it, i.e. `number[]`
+    pub script_type: String,
+}
+
+impl From<&RegisteredFunction> for FunctionSummary {
+    fn from(function: &RegisteredFunction) -> Self {
+        FunctionSummary {
+            name: function.name.to_string(),
+            params: function
+                .signature
+                .params
+                .iter()
+                .map(|param| ParamSummary {
+                    name: param.name.as_deref().map(str::to_owned),
+                    script_type: param.script_type.to_string(),
+                })
+                .collect(),
+            returns: function.signature.returns.to_string(),
+            docs: function.docs.as_deref().map(str::to_owned),
+        }
+    }
+}
+
 #[script_bindings(
     remote,
     bms_bindings_path = "bevy_mod_scripting_bindings",
@@ -84,23 +125,23 @@ pub fn register_bevy_bindings(app: &mut App) {
     unregistered
 )]
 impl World {
-    /// Returns either a `ScriptComponentRegistration`, `ScriptResourceRegistration` or `ScriptBundleRegistration` depending on the type of the type requested.
-    /// If the type is none of these returns a `ScriptTypeRegistration`.
+    /// Retrieves a type by its full path: the type itself, as if imported from its namespace, or the component
+    /// registered by a script.
     ///
     /// Arguments:
     /// * `ctxt`: The function call context.
     /// * `type_name`: The full path of the type to retrieve, i.e. `bevy_transform::components::transform::Transform` or `script.my_game.Enemy`.
     /// Returns:
-    /// * `type`: The registration of the type, if it exists.
+    /// * `type`: The type, if it exists.
     fn get_type_by_name(
         ctxt: FunctionCallContext,
         type_name: TypeOf<String, A>,
-    ) -> Result<Option<TypeOf<AnyTypeRegistrationV, A>>, CallError> {
+    ) -> Result<Option<TypeOf<TypeByName, A>>, CallError> {
         profiling::function_scope!("get_type_by_name");
         let world = ctxt.world()?;
-        world
-            .get_type_registration_by_name(type_name.into_inner())
-            .map(|v| v.map(|v| TypeOf::new(v.into_script())))
+        Ok(world
+            .get_type_by_name(&type_name.into_inner())?
+            .map(TypeOf::new))
     }
 
     /// Retrieves the variant of an enum by name.
@@ -108,20 +149,19 @@ impl World {
     /// This is the same as accessing `MyEnum.Variant`, but works for variants which share a name with a function.
     ///
     /// Arguments:
+    /// * `ctxt`: The function call context.
     /// * `registration`: The enum type.
     /// * `variant_name`: The name of the variant.
     /// Returns:
     /// * `variant`: The variant, if the type is an enum with such a variant.
     fn get_enum_variant(
-        registration: AnyTypeRegistrationV,
+        ctxt: FunctionCallContext,
+        registration: TypeIndex,
         variant_name: String,
-    ) -> Result<Option<V<EnumVariantRef>>, CallError> {
+    ) -> Result<Option<EnumVariant>, CallError> {
         profiling::function_scope!("get_enum_variant");
-        let type_info = registration
-            .into_type_registration()
-            .type_registration()
-            .type_info();
-        Ok(EnumVariantRef::from_name(type_info, &variant_name).map(V))
+        let type_info = type_info_of(&ctxt, registration)?;
+        Ok(EnumVariant::from_name(registration, type_info, &variant_name))
     }
 
     /// Retrieves the schedule with the given name, Also ensures the schedule is initialized before returning it.
@@ -168,15 +208,11 @@ impl World {
     fn get_component(
         ctxt: FunctionCallContext,
         entity: V<Entity>,
-        registration: TypeOf<V<ScriptComponentRegistration>, A>,
+        registration: TypeOf<ComponentType, A>,
     ) -> Result<Option<ValueOf<A>>, CallError> {
         profiling::function_scope!("get_component");
         let world = ctxt.world()?;
-        let val = world.get_component(
-            ctxt.schema()?,
-            *entity,
-            registration.into_inner().into_inner(),
-        )?;
+        let val = world.get_component(*entity, registration.into_inner())?;
         Ok(val.map(ValueOf::new))
     }
 
@@ -191,11 +227,11 @@ impl World {
     fn has_component(
         ctxt: FunctionCallContext,
         entity: V<Entity>,
-        registration: V<ScriptComponentRegistration>,
+        registration: ComponentType,
     ) -> Result<bool, CallError> {
         profiling::function_scope!("has_component");
         let world = ctxt.world()?;
-        world.has_component(*entity, registration.component_id())
+        world.has_component(*entity, registration)
     }
 
     /// Removes the given component from the entity.
@@ -208,11 +244,11 @@ impl World {
     fn remove_component(
         ctxt: FunctionCallContext,
         entity: V<Entity>,
-        registration: V<ScriptComponentRegistration>,
+        registration: ComponentType,
     ) -> Result<(), CallError> {
         profiling::function_scope!("remove_component");
         let world = ctxt.world()?;
-        world.remove_component(*entity, registration.clone())
+        world.remove_component(*entity, registration)
     }
 
     /// Retrieves the resource with the given registration.
@@ -223,11 +259,11 @@ impl World {
     /// * `resource`: The resource, if it exists.
     fn get_resource(
         ctxt: FunctionCallContext,
-        registration: TypeOf<V<ScriptResourceRegistration>, A>,
+        registration: TypeOf<ResourceType, A>,
     ) -> Result<Option<ValueOf<A>>, CallError> {
         profiling::function_scope!("get_resource");
         let world = ctxt.world()?;
-        let val = world.get_resource(ctxt.schema()?, registration.resource_id())?;
+        let val = world.get_resource(registration.into_inner())?;
         Ok(val.map(ValueOf::new))
     }
 
@@ -240,11 +276,11 @@ impl World {
     /// * `has_resource`: Whether the world has the resource.
     fn has_resource(
         ctxt: FunctionCallContext,
-        registration: V<ScriptResourceRegistration>,
+        registration: ResourceType,
     ) -> Result<bool, CallError> {
         profiling::function_scope!("has_resource");
         let world = ctxt.world()?;
-        world.has_resource(registration.resource_id())
+        world.has_resource(registration)
     }
 
     /// Removes the given resource from the world.
@@ -255,11 +291,11 @@ impl World {
     /// * `result`: Nothing if the resource was removed successfully or didn't exist in the first place.
     fn remove_resource(
         ctxt: FunctionCallContext,
-        registration: V<ScriptResourceRegistration>,
+        registration: ResourceType,
     ) -> Result<(), CallError> {
         profiling::function_scope!("remove_resource");
         let world = ctxt.world()?;
-        world.remove_resource(registration.into_inner())
+        world.remove_resource(registration)
     }
 
     /// Adds an observer which runs the callback `callback` of the calling script whenever an event of the given type is triggered.
@@ -284,9 +320,9 @@ impl World {
     /// * `observer`: The observer entity, despawn it to remove the observer.
     fn add_observer(
         ctxt: FunctionCallContext,
-        event: Union<V<ScriptTypeRegistration>, V<ScriptEventRegistration>>,
+        event: UnionV<TypeIndex, ScriptEventType>,
         callback: String,
-        components: Option<Vec<V<ScriptComponentRegistration>>>,
+        components: Option<Vec<ComponentType>>,
         entities: Option<Vec<V<Entity>>>,
     ) -> Result<V<Entity>, CallError> {
         profiling::function_scope!("add_observer");
@@ -300,18 +336,14 @@ impl World {
             Ok(event) => event,
             Err(script_event) => {
                 return world
-                    .add_script_event_observer(script_event.into_inner(), callback, attachment)
+                    .add_script_event_observer(script_event, callback, attachment)
                     .map(V);
             }
         };
         world
             .add_script_observer(
-                event.into_inner(),
-                components
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(V::into_inner)
-                    .collect(),
+                rust_type_id(ctxt.schema()?, event)?,
+                components.unwrap_or_default(),
                 entities
                     .unwrap_or_default()
                     .into_iter()
@@ -339,12 +371,10 @@ impl World {
         namespace: String,
         name: String,
         allow_existing: Option<bool>,
-    ) -> Result<V<ScriptEventRegistration>, CallError> {
+    ) -> Result<ScriptEventType, CallError> {
         profiling::function_scope!("register_new_event");
         let world = ctxt.world()?;
-        world
-            .register_script_event(&namespace, &name, allow_existing.unwrap_or(false))
-            .map(V)
+        world.register_script_event(&namespace, &name, allow_existing.unwrap_or(false))
     }
 
     /// Registers a new system set, which script systems can be put in and ordered against.
@@ -403,24 +433,25 @@ impl World {
     /// * `result`: Nothing if the event was triggered successfully.
     fn trigger_event(
         ctxt: FunctionCallContext,
-        event: Union<V<ScriptTypeRegistration>, V<ScriptEventRegistration>>,
+        event: UnionV<TypeIndex, ScriptEventType>,
         value: Option<ScriptValue>,
     ) -> Result<(), CallError> {
         profiling::function_scope!("trigger_event");
         let world = ctxt.world()?;
         match event.into_left() {
-            Ok(registration) => match value {
+            Ok(event_type) => match value {
                 Some(value) => {
-                    let value = ctxt.boxed(registration.type_id(), &value)?;
-                    world.trigger_event(registration.into_inner(), value)
+                    let type_id = rust_type_id(ctxt.schema()?, event_type)?;
+                    let value = ctxt.boxed(type_id, &value)?;
+                    world.trigger_event(type_id, value)
                 }
                 None => Err(CallError::string(format!(
                     "triggering the event `{}` needs an event value, i.e. built with `construct`",
-                    registration.short_name()
+                    type_info_of(&ctxt, event_type)?.type_path_table().short_path()
                 ))),
             },
             Err(script_event) => world.trigger_script_event(
-                script_event.into_inner(),
+                script_event,
                 value.unwrap_or(ScriptValue::Unit),
             ),
         }
@@ -436,13 +467,14 @@ impl World {
     /// * `result`: Nothing if the message was written successfully.
     fn write_message(
         ctxt: FunctionCallContext,
-        registration: V<ScriptTypeRegistration>,
+        registration: TypeIndex,
         message: ScriptValue,
     ) -> Result<(), CallError> {
         profiling::function_scope!("write_message");
         let world = ctxt.world()?;
-        let message = ctxt.boxed(registration.type_id(), &message)?;
-        world.write_message(registration.into_inner(), message)
+        let type_id = rust_type_id(ctxt.schema()?, registration)?;
+        let message = ctxt.boxed(type_id, &message)?;
+        world.write_message(type_id, message)
     }
 
     /// Adds the given resource to the world.
@@ -454,11 +486,11 @@ impl World {
     fn add_default_component(
         ctxt: FunctionCallContext,
         entity: V<Entity>,
-        registration: V<ScriptComponentRegistration>,
+        registration: ComponentType,
     ) -> Result<(), CallError> {
         profiling::function_scope!("add_default_component");
         let world = ctxt.world()?;
-        world.add_default_component(*entity, registration.clone())
+        world.add_default_component(*entity, registration)
     }
 
     /// Spawns a new entity and returns it
@@ -485,13 +517,13 @@ impl World {
     fn insert_component(
         ctxt: FunctionCallContext,
         entity: V<Entity>,
-        registration: TypeOf<V<ScriptComponentRegistration>, A>,
+        registration: TypeOf<ComponentType, A>,
         value: ValueOf<A, ScriptValue>,
     ) -> Result<(), CallError> {
         profiling::function_scope!("insert_component");
         let world = ctxt.world()?;
-        let registration = registration.into_inner().into_inner();
-        let value = ctxt.boxed(registration.type_registration().type_id(), &value)?;
+        let registration = registration.into_inner();
+        let value = ctxt.boxed(registration.type_id(), &value)?;
         world.insert_component(*entity, registration, value)
     }
 
@@ -509,13 +541,13 @@ impl World {
     fn insert_bundle(
         ctxt: FunctionCallContext,
         entity: V<Entity>,
-        registration: V<ScriptBundleRegistration>,
+        registration: BundleType,
         value: ScriptValue,
     ) -> Result<(), CallError> {
         profiling::function_scope!("insert_bundle");
         let world = ctxt.world()?;
-        let value = ctxt.boxed(registration.type_registration().type_id(), &value)?;
-        world.insert_bundle(*entity, registration.into_inner(), value)
+        let value = ctxt.boxed(registration.type_id(), &value)?;
+        world.insert_bundle(*entity, registration, value)
     }
 
     /// Spawns a new entity with the given bundle value and returns it.
@@ -528,13 +560,13 @@ impl World {
     /// * `entity`: The newly spawned entity
     fn spawn_bundle(
         ctxt: FunctionCallContext,
-        registration: V<ScriptBundleRegistration>,
+        registration: BundleType,
         value: ScriptValue,
     ) -> Result<V<Entity>, CallError> {
         profiling::function_scope!("spawn_bundle");
         let world = ctxt.world()?;
-        let value = ctxt.boxed(registration.type_registration().type_id(), &value)?;
-        Ok(V(world.spawn_bundle(registration.into_inner(), value)?))
+        let value = ctxt.boxed(registration.type_id(), &value)?;
+        Ok(V(world.spawn_bundle(registration, value)?))
     }
 
     /// Inserts the given children entities into the provided parent entity.
@@ -554,12 +586,11 @@ impl World {
     ) -> Result<(), CallError> {
         profiling::function_scope!("insert_children");
         let world = ctxt.world()?;
-        // TODO: one-based indexes, once the call knows its language
-        // let index = if ctxt.convert_to_0_indexed() {
-        //     index - 1
-        // } else {
-        //     index
-        // };
+        let index = if ctxt.convert_to_0_indexed() {
+            index.saturating_sub(1)
+        } else {
+            index
+        };
         world.insert_children(
             *entity,
             index,
@@ -756,59 +787,61 @@ impl World {
         namespace: String,
         name: String,
         allow_existing: Option<bool>,
-    ) -> Result<V<ScriptComponentRegistration>, CallError> {
+    ) -> Result<ComponentType, CallError> {
         profiling::function_scope!("register_new_component");
         let world = ctxt.world()?;
         world
             .register_script_component(&namespace, &name, allow_existing.unwrap_or(false))
-            .map(V)
-    }
-
-    /// Retrieves an asset by its handle and asset type registration.
-    ///
-    /// Arguments:
-    /// * `ctxt`: The function call context.
-    /// * `handle_reference`: The handle to the asset (as a reflect reference).
-    /// * `registration`: The type registration of the asset type.
-    /// Returns:
-    /// * `asset`: The asset reference, if the asset is loaded.
-    fn get_asset(
-        ctxt: FunctionCallContext,
-        handle_reference: ValueOf<Handle<A>>,
-        registration: TypeOf<V<ScriptTypeRegistration>, A>,
-    ) -> Result<Option<ValueOf<A>>, CallError> {
-        profiling::function_scope!("get_asset");
-        let untyped_handle = ctxt.asset_handle(&handle_reference)?;
-        let asset_type_id = registration.type_id();
-        if untyped_handle.type_id() != asset_type_id {
-            return Err(CallError::type_mismatch(
-                asset_type_id,
-                Some(untyped_handle.type_id()),
-            ));
-        }
-        // SAFETY: the handle is to assets of `asset_type_id`, checked above
-        let reference =
-            unsafe { Reference::asset_by_id(untyped_handle, asset_type_id, ctxt.schema()?) }?;
-        Ok(Some(ValueOf::new(reference)))
-    }
-
-    /// Checks if can get asset handle
-    fn has_asset(
-        ctxt: FunctionCallContext,
-        handle_reference: ValueOf<Handle<A>>,
-    ) -> Result<bool, CallError> {
-        profiling::function_scope!("has_asset");
-        Ok(ctxt.asset_handle(&handle_reference).is_ok())
     }
 }
 
+/// Functions on every value: `v:clone()`, `v:display()`
+pub enum ValueFunctions {}
+
+/// Functions on every enum value: `v:variant()`
+pub enum EnumFunctions {}
+
+/// Functions on every list, array, map and set: `v:len()`, `v:iter()`
+pub enum ContainerFunctions {}
+
+/// Functions on every list: `v:push(x)`
+pub enum ListFunctions {}
+
+/// Functions on every map: `v:map_get(k)`
+pub enum MapFunctions {}
+
+/// Functions on every variant: `Shape.Rect.variant_name()`
+pub enum VariantFunctions {}
+
+/// Whether the type is an enum.
+fn is_enum(registration: &TypeRegistration) -> bool {
+    matches!(registration.type_info(), TypeInfo::Enum(_))
+}
+
+/// Whether the type is a list or an array.
+fn is_list(registration: &TypeRegistration) -> bool {
+    matches!(registration.type_info(), TypeInfo::List(_) | TypeInfo::Array(_))
+}
+
+/// Whether the type is a map.
+fn is_map(registration: &TypeRegistration) -> bool {
+    matches!(registration.type_info(), TypeInfo::Map(_))
+}
+
+/// Whether the type is a list, an array, a map or a set.
+fn is_container(registration: &TypeRegistration) -> bool {
+    is_list(registration)
+        || matches!(registration.type_info(), TypeInfo::Map(_) | TypeInfo::Set(_))
+}
+
+/// Functions on every value: `v:clone()`, `v:display()`
 #[script_bindings(
     remote,
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    name = "reflect_reference_functions",
-    unregistered
+    name = "value_functions",
+    on_values
 )]
-impl Reference {
+impl ValueFunctions {
     /// Whether two values are equal, compared through reflection.
     ///
     /// This is what `==` uses for types which don't define their own equality.
@@ -827,12 +860,20 @@ impl Reference {
         other: ScriptValue,
     ) -> Result<bool, CallError> {
         profiling::function_scope!("eq");
-        let ScriptValue::Reference(other) = other else {
-            return Ok(false);
+        let other = match other {
+            ScriptValue::Reference(other) => other,
+            ScriptValue::Variant(type_index, variant_index) => {
+                return value_is_variant(
+                    ctxt,
+                    &reference,
+                    EnumVariant {
+                        type_index,
+                        variant_index,
+                    },
+                );
+            }
+            _ => return Ok(false),
         };
-        if let Some(variant) = as_variant(ctxt, &other)? {
-            return value_is_variant(ctxt, &reference, variant);
-        }
         let other = copied_value(ctxt.frame(), &other)?;
         with_reflect(ctxt.frame(), &reference, |value| {
             Ok(value.reflect_partial_eq(other.as_ref()).unwrap_or(false))
@@ -849,48 +890,6 @@ impl Reference {
     fn clone(ctxt: FunctionCallContext, reference: Reference) -> Result<Reference, CallError> {
         profiling::function_scope!("clone");
         ctxt.allocate(copied_value(ctxt.frame(), &reference)?)
-    }
-
-    /// If this is an enum, returns a reference to the variant it is currently in.
-    ///
-    /// This can be compared to `MyEnum.Variant` to check which variant a value is in.
-    ///
-    /// Arguments:
-    /// * `ctxt`: The function call context.
-    /// * `reference`: The reference to get the variant of.
-    /// Returns:
-    /// * `variant`: The variant, if the reference is an enum.
-    fn variant(
-        ctxt: FunctionCallContext,
-        reference: Reference,
-    ) -> Result<Option<V<EnumVariantRef>>, CallError> {
-        profiling::function_scope!("variant");
-        with_reflect(ctxt.frame(), &reference, |value| {
-            Ok(value
-                .get_represented_type_info()
-                .and_then(|info| EnumVariantRef::from_value(info.type_id(), value))
-                .map(V))
-        })
-    }
-
-    /// If this type is an enum, will return the name of the variant it represents on the type.
-    ///
-    /// Arguments:
-    /// * `ctxt`: The function call context.
-    /// * `reference`: The reference to get the variant name of.
-    /// Returns:
-    /// * `variant_name`: The name of the variant, if the reference is an enum.
-    fn variant_name(
-        ctxt: FunctionCallContext,
-        reference: Reference,
-    ) -> Result<Option<String>, CallError> {
-        profiling::function_scope!("variant_name");
-        with_reflect(ctxt.frame(), &reference, |value| {
-            Ok(match value.reflect_ref() {
-                ReflectRef::Enum(value) => Some(value.variant_name().to_owned()),
-                _ => None,
-            })
-        })
     }
 
     /// Displays this reference and its contents if possible.
@@ -921,6 +920,89 @@ impl Reference {
         with_reflect(ctxt.frame(), &reference, |value| Ok(format!("{value:#?}")))
     }
 
+    /// Lists the functions available on the reference, with their signatures.
+    ///
+    /// Arguments:
+    /// * `ctxt`: The function call context.
+    /// * `reference`: The reference to list the functions of.
+    /// Returns:
+    /// * `functions`: The functions available on the reference.
+    fn functions(
+        ctxt: FunctionCallContext,
+        reference: Reference,
+    ) -> Result<Vec<FunctionSummary>, CallError> {
+        profiling::function_scope!("functions");
+        let world = ctxt.world()?;
+        let script_schema = world.script_schema()?;
+        let on = LookupOn::Value(reference.place().end_type());
+        Ok(members_on(&script_schema, on)
+            .filter_map(|(_, member)| match member {
+                ScriptMember::Function(id) => script_schema.functions.get(id),
+                _ => None,
+            })
+            .map(FunctionSummary::from)
+            .collect())
+    }
+}
+
+/// Functions on every enum value: `v:variant()`
+#[script_bindings(
+    remote,
+    bms_bindings_path = "bevy_mod_scripting_bindings",
+    name = "enum_functions",
+    on_values(applies_if = is_enum)
+)]
+impl EnumFunctions {
+    /// The variant the value is in.
+    ///
+    /// This can be compared to `MyEnum.Variant` to check which variant a value is in.
+    ///
+    /// Arguments:
+    /// * `ctxt`: The function call context.
+    /// * `reference`: The enum value.
+    /// Returns:
+    /// * `variant`: The variant it's in.
+    fn variant(ctxt: FunctionCallContext, reference: Reference) -> Result<EnumVariant, CallError> {
+        profiling::function_scope!("variant");
+        let schema = ctxt.schema()?;
+        with_reflect(ctxt.frame(), &reference, |value| {
+            value
+                .get_represented_type_info()
+                .and_then(|info| schema.type_index_of(info.type_id()))
+                .and_then(|type_index| EnumVariant::from_value(type_index, value))
+                .ok_or(CallError::str("the value is not an enum"))
+        })
+    }
+
+    /// If this type is an enum, will return the name of the variant it represents on the type.
+    ///
+    /// Arguments:
+    /// * `ctxt`: The function call context.
+    /// * `reference`: The reference to get the variant name of.
+    /// Returns:
+    /// * `variant_name`: The name of the variant, if the reference is an enum.
+    fn variant_name(
+        ctxt: FunctionCallContext,
+        reference: Reference,
+    ) -> Result<Option<String>, CallError> {
+        profiling::function_scope!("variant_name");
+        with_reflect(ctxt.frame(), &reference, |value| {
+            Ok(match value.reflect_ref() {
+                ReflectRef::Enum(value) => Some(value.variant_name().to_owned()),
+                _ => None,
+            })
+        })
+    }
+}
+
+/// Functions on every map: `v:map_get(k)`
+#[script_bindings(
+    remote,
+    bms_bindings_path = "bevy_mod_scripting_bindings",
+    name = "map_functions",
+    on_values(applies_if = is_map)
+)]
+impl MapFunctions {
     /// Gets and clones the value under the specified key if the underlying type is a map type.
     ///
     /// Arguments:
@@ -944,7 +1026,16 @@ impl Reference {
         })?;
         value.map(|value| ctxt.allocate(value)).transpose()
     }
+}
 
+/// Functions on every list: `v:push(x)`
+#[script_bindings(
+    remote,
+    bms_bindings_path = "bevy_mod_scripting_bindings",
+    name = "list_functions",
+    on_values(applies_if = is_list)
+)]
+impl ListFunctions {
     /// Pushes the value into the reference, if the reference is an appropriate container type.
     ///
     /// Arguments:
@@ -980,7 +1071,16 @@ impl Reference {
         let popped = with_reflect_mut(ctxt.frame(), &reference, |target| target.try_pop_boxed())?;
         ctxt.allocate(popped)
     }
+}
 
+/// Functions on every list, array, map and set: `v:len()`, `v:iter()`
+#[script_bindings(
+    remote,
+    bms_bindings_path = "bevy_mod_scripting_bindings",
+    name = "container_functions",
+    on_values(applies_if = is_container)
+)]
+impl ContainerFunctions {
     /// Inserts the value into the reference at the specified index, if the reference is an appropriate container type.
     ///
     /// Arguments:
@@ -997,11 +1097,10 @@ impl Reference {
         value: ScriptValue,
     ) -> Result<(), CallError> {
         profiling::function_scope!("insert");
-        let key = container_key(ctxt, &reference, &key)?;
-        // TODO: one-based indexes, once the call knows its language
-        // if ctxt.convert_to_0_indexed() {
-        //     key.convert_to_0_indexed_key();
-        // }
+        let mut key = container_key(ctxt, &reference, &key)?;
+        if ctxt.convert_to_0_indexed() {
+            key.convert_to_0_indexed_key();
+        }
         let element_type_id = container_type_ids(ctxt, &reference)?.1.ok_or_else(|| {
             CallError::str("Could not get element type id. Are you trying to insert elements into a type that's not a map?")
         })?;
@@ -1048,11 +1147,10 @@ impl Reference {
         key: ScriptValue,
     ) -> Result<Option<Reference>, CallError> {
         profiling::function_scope!("remove");
-        let key = container_key(ctxt, &reference, &key)?;
-        // TODO: one-based indexes, once the call knows its language
-        // if ctxt.convert_to_0_indexed() {
-        //     key.convert_to_0_indexed_key();
-        // }
+        let mut key = container_key(ctxt, &reference, &key)?;
+        if ctxt.convert_to_0_indexed() {
+            key.convert_to_0_indexed_key();
+        }
         let removed = with_reflect_mut(ctxt.frame(), &reference, |target| {
             target.try_remove_boxed(key)
         })?;
@@ -1129,42 +1227,16 @@ impl Reference {
         next.resolve(ctxt.schema()?)?;
         Ok(next)
     }
-
-    /// Lists the names of the functions available on the reference.
-    ///
-    /// Arguments:
-    /// * `ctxt`: The function call context.
-    /// * `reference`: The reference to list the functions of.
-    /// Returns:
-    /// * `functions`: The names of the functions available on the reference.
-    fn functions(
-        ctxt: FunctionCallContext,
-        reference: Reference,
-        // TODO: the infos of the functions, once `FunctionInfo` is ported
-        // ) -> Result<Vec<V<FunctionInfo>>, InteropError> {
-    ) -> Result<Vec<String>, CallError> {
-        profiling::function_scope!("functions");
-        let type_id = with_reflect(ctxt.frame(), &reference, |value| {
-            Ok(value.get_represented_type_info().map(|info| info.type_id()))
-        })?
-        .or_fake_id();
-        Ok(ctxt
-            .world()?
-            .get_functions_on_type(type_id)?
-            .into_iter()
-            .map(|(name, _)| name.into_owned())
-            .collect())
-    }
 }
 
+/// Functions on every variant: `Shape.Rect.variant_name()`
 #[script_bindings(
     remote,
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    name = "enum_variant_ref_functions",
-    core,
-    namespace = "bms"
+    name = "variant_functions",
+    on_variants
 )]
-impl EnumVariantRef {
+impl VariantFunctions {
     /// Retrieves the name of the variant.
     ///
     /// Arguments:
@@ -1172,12 +1244,9 @@ impl EnumVariantRef {
     /// * `variant`: The variant.
     /// Returns:
     /// * `variant_name`: The name of the variant.
-    fn variant_name(
-        ctxt: FunctionCallContext,
-        variant: V<EnumVariantRef>,
-    ) -> Result<String, CallError> {
+    fn variant_name(ctxt: FunctionCallContext, variant: EnumVariant) -> Result<String, CallError> {
         profiling::function_scope!("variant_name");
-        variant.variant_name(&ctxt.world()?).map(str::to_owned)
+        variant.variant_name(&ctxt).map(str::to_owned)
     }
 
     /// Checks whether two variants are the same variant of the same enum, or whether a value is in this variant.
@@ -1190,220 +1259,161 @@ impl EnumVariantRef {
     /// * `equal`: Whether the other value is the same variant.
     fn eq(
         ctxt: FunctionCallContext,
-        variant: V<EnumVariantRef>,
+        variant: EnumVariant,
         other: ScriptValue,
     ) -> Result<bool, CallError> {
         profiling::function_scope!("eq");
-        let ScriptValue::Reference(other) = other else {
-            return Ok(false);
-        };
-        if let Some(other_variant) = as_variant(ctxt, &other)? {
-            return Ok(other_variant == *variant);
+        match other {
+            ScriptValue::Variant(type_index, variant_index) => Ok(EnumVariant {
+                type_index,
+                variant_index,
+            } == variant),
+            ScriptValue::Reference(other) => value_is_variant(ctxt, &other, variant),
+            _ => Ok(false),
         }
-        value_is_variant(ctxt, &other, *variant)
     }
 }
 
+/// Functions on every type: `Transform.type_name()`
+pub enum TypeFunctions {}
+
+/// Functions on every type: `Transform.type_name()`
 #[script_bindings(
     remote,
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    name = "script_type_registration_functions",
-    core,
-    namespace = "bms"
+    name = "type_functions",
+    on_types
 )]
-impl ScriptTypeRegistration {
-    /// Retrieves the name of the type.
+impl TypeFunctions {
+    /// Retrieves the full path of the type, i.e. `bevy_transform::components::transform::Transform`.
     ///
     /// Arguments:
-    /// * `registration`: The type registration.
+    /// * `ctxt`: The function call context.
+    /// * `ty`: The type.
     /// Returns:
-    /// * `type_name`: The name of the type.
-    fn type_name(registration: R<ScriptTypeRegistration>) -> String {
+    /// * `type_name`: The full path of the type.
+    fn type_name(ctxt: FunctionCallContext, ty: TypeIndex) -> Result<&'static str, CallError> {
         profiling::function_scope!("type_name");
-        registration.type_name().to_string()
+        Ok(type_info_of(&ctxt, ty)?.type_path())
     }
 
-    /// Retrieves the short name of the type.
-    /// The short name is a more human-readable version of the type name.
+    /// Retrieves the short name of the type, i.e. `Transform`.
+    ///
     /// Arguments:
-    /// * `registration`: The type registration.
+    /// * `ctxt`: The function call context.
+    /// * `ty`: The type.
     /// Returns:
-    /// * `short_name`: The short name of the
-    fn short_name(registration: R<ScriptTypeRegistration>) -> String {
+    /// * `short_name`: The short name of the type.
+    fn short_name(ctxt: FunctionCallContext, ty: TypeIndex) -> Result<&'static str, CallError> {
         profiling::function_scope!("short_name");
-        registration.short_name().to_string()
+        Ok(type_info_of(&ctxt, ty)?.type_path_table().short_path())
     }
 
     /// Retrieves the script namespace of the type, by default the name of the crate defining it.
     /// Types in the root namespace have the empty string as namespace.
     ///
     /// Arguments:
-    /// * `registration`: The type registration.
+    /// * `ctxt`: The function call context.
+    /// * `ty`: The type.
     /// Returns:
     /// * `namespace`: The namespace of the type.
-    fn namespace(registration: R<ScriptTypeRegistration>) -> String {
+    fn namespace(ctxt: FunctionCallContext, ty: TypeIndex) -> Result<String, CallError> {
         profiling::function_scope!("namespace");
-        registration.namespace().to_owned()
+        let type_id = rust_type_id(ctxt.schema()?, ty)?;
+        let world = ctxt.world()?;
+        let registry = world.type_registry();
+        let registry = registry.read();
+        let registration = registry
+            .get(type_id)
+            .ok_or_else(|| CallError::str("the type is not registered"))?;
+        Ok(type_namespace(registration).to_owned())
     }
 }
 
+/// The components registered by scripts are values (Rust types are their own), with the same functions as types.
 #[script_bindings(
     remote,
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    name = "script_component_registration_functions",
+    name = "component_type_functions",
     core,
     namespace = "bms"
 )]
-impl ScriptComponentRegistration {
-    /// Retrieves the name of the type.
+impl ComponentType {
+    /// Retrieves the full path of the component, i.e. `script.game.Enemy`.
     ///
     /// Arguments:
-    /// * `registration`: The type registration.
+    /// * `component`: The component registered by a script.
     /// Returns:
-    /// * `type_name`: The name of the type.
-    fn type_name(registration: R<ScriptComponentRegistration>) -> &'static str {
+    /// * `type_name`: The full path of the component.
+    fn type_name(component: R<ComponentType>) -> String {
         profiling::function_scope!("type_name");
-        registration.type_registration().type_name()
+        component.script_path().unwrap_or_default().to_owned()
     }
 
-    /// Retrieves the short name of the type.
-    /// The short name is a more human-readable version of the type name.
-    /// Arguments:
-    /// * `registration`: The type registration.
-    /// Returns:
-    /// * `short_name`: The short name of the
-    fn short_name(registration: R<ScriptComponentRegistration>) -> &'static str {
-        profiling::function_scope!("short_name");
-        registration.type_registration().short_name()
-    }
-
-    /// Retrieves the script namespace of the type, by default the name of the crate defining it.
-    /// Types in the root namespace have the empty string as namespace.
+    /// Retrieves the name of the component within its namespace, i.e. `Enemy`.
     ///
     /// Arguments:
-    /// * `registration`: The type registration.
+    /// * `component`: The component registered by a script.
     /// Returns:
-    /// * `namespace`: The namespace of the type.
-    fn namespace(registration: R<ScriptComponentRegistration>) -> String {
+    /// * `short_name`: The name of the component.
+    fn short_name(component: R<ComponentType>) -> String {
+        profiling::function_scope!("short_name");
+        let path = component.script_path().unwrap_or_default();
+        path.rsplit_once('.').map_or(path, |(_, name)| name).to_owned()
+    }
+
+    /// Retrieves the script namespace the component was registered in, i.e. `script.game`.
+    ///
+    /// Arguments:
+    /// * `component`: The component registered by a script.
+    /// Returns:
+    /// * `namespace`: The namespace of the component.
+    fn namespace(component: R<ComponentType>) -> String {
         profiling::function_scope!("namespace");
-        registration.namespace().to_owned()
+        let path = component.script_path().unwrap_or_default();
+        path.rsplit_once('.').map_or("", |(namespace, _)| namespace).to_owned()
     }
 }
 
 #[script_bindings(
     remote,
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    name = "script_resource_registration_functions",
+    name = "script_event_type_functions",
     core,
     namespace = "bms"
 )]
-impl ScriptResourceRegistration {
-    /// Retrieves the name of the type.
+impl ScriptEventType {
+    /// Retrieves the full path of the event, i.e. `script.game.Hit`.
     ///
     /// Arguments:
-    /// * `registration`: The type registration.
+    /// * `event`: The script event.
     /// Returns:
-    /// * `type_name`: The name of the type.
-    fn type_name(registration: R<ScriptResourceRegistration>) -> &'static str {
+    /// * `type_name`: The full path of the event.
+    fn type_name(event: R<ScriptEventType>) -> String {
         profiling::function_scope!("type_name");
-        registration.type_registration().type_name()
+        event.name.to_string()
     }
 
-    /// Retrieves the short name of the type.
-    /// The short name is a more human-readable version of the type name.
-    /// Arguments:
-    /// * `registration`: The type registration.
-    /// Returns:
-    /// * `short_name`: The short name of the
-    fn short_name(registration: R<ScriptResourceRegistration>) -> &'static str {
-        profiling::function_scope!("short_name");
-        registration.type_registration().short_name()
-    }
-
-    /// Retrieves the script namespace of the type, by default the name of the crate defining it.
-    /// Types in the root namespace have the empty string as namespace.
-    ///
-    /// Arguments:
-    /// * `registration`: The type registration.
-    /// Returns:
-    /// * `namespace`: The namespace of the type.
-    fn namespace(registration: R<ScriptResourceRegistration>) -> String {
-        profiling::function_scope!("namespace");
-        registration.type_registration().namespace().to_owned()
-    }
-}
-
-#[script_bindings(
-    remote,
-    bms_bindings_path = "bevy_mod_scripting_bindings",
-    name = "script_bundle_registration_functions",
-    core,
-    namespace = "bms"
-)]
-impl ScriptBundleRegistration {
-    /// Retrieves the name of the type.
-    ///
-    /// Arguments:
-    /// * `registration`: The type registration.
-    /// Returns:
-    /// * `type_name`: The name of the type.
-    fn type_name(registration: R<ScriptBundleRegistration>) -> &'static str {
-        profiling::function_scope!("type_name");
-        registration.type_registration().type_name()
-    }
-
-    /// Retrieves the short name of the type.
-    /// The short name is a more human-readable version of the type name.
-    /// Arguments:
-    /// * `registration`: The type registration.
-    /// Returns:
-    /// * `short_name`: The short name of the
-    fn short_name(registration: R<ScriptBundleRegistration>) -> &'static str {
-        profiling::function_scope!("short_name");
-        registration.type_registration().short_name()
-    }
-
-    /// Retrieves the script namespace of the type, by default the name of the crate defining it.
-    /// Types in the root namespace have the empty string as namespace.
-    ///
-    /// Arguments:
-    /// * `registration`: The type registration.
-    /// Returns:
-    /// * `namespace`: The namespace of the type.
-    fn namespace(registration: R<ScriptBundleRegistration>) -> String {
-        profiling::function_scope!("namespace");
-        registration.namespace().to_owned()
-    }
-}
-
-#[script_bindings(
-    remote,
-    bms_bindings_path = "bevy_mod_scripting_bindings",
-    name = "script_event_registration_functions",
-    core,
-    namespace = "bms"
-)]
-impl ScriptEventRegistration {
     /// Retrieves the name of the event within its namespace, i.e. `Hit` for `script.game.Hit`.
     ///
     /// Arguments:
-    /// * `registration`: The event registration.
+    /// * `event`: The script event.
     /// Returns:
     /// * `short_name`: The name of the event.
-    fn short_name(registration: R<ScriptEventRegistration>) -> String {
+    fn short_name(event: R<ScriptEventType>) -> String {
         profiling::function_scope!("short_name");
-        registration.short_name().to_owned()
+        event.short_name().to_owned()
     }
 
     /// Retrieves the script namespace the event was registered in, i.e. `script.game` for `script.game.Hit`.
     ///
     /// Arguments:
-    /// * `registration`: The event registration.
+    /// * `event`: The script event.
     /// Returns:
     /// * `namespace`: The namespace of the event.
-    fn namespace(registration: R<ScriptEventRegistration>) -> String {
+    fn namespace(event: R<ScriptEventType>) -> String {
         profiling::function_scope!("namespace");
-        registration.namespace().to_owned()
+        event.namespace().to_owned()
     }
 }
 
@@ -1424,11 +1434,11 @@ impl ScriptQueryBuilder {
     /// * `query`: The query with the component added
     fn component(
         query: V<ScriptQueryBuilder>,
-        components: V<ScriptComponentRegistration>,
+        components: ComponentType,
     ) -> V<ScriptQueryBuilder> {
         profiling::function_scope!("component");
         let mut builder = query.into_inner();
-        builder.component(components.into_inner());
+        builder.component(components);
         V(builder)
     }
 
@@ -1443,11 +1453,11 @@ impl ScriptQueryBuilder {
     /// * `query`: The query with the component added
     fn component_read(
         query: V<ScriptQueryBuilder>,
-        component: V<ScriptComponentRegistration>,
+        component: ComponentType,
     ) -> V<ScriptQueryBuilder> {
         profiling::function_scope!("component_read");
         let mut builder = query.into_inner();
-        builder.component_read(component.into_inner());
+        builder.component_read(component);
         V(builder)
     }
 
@@ -1460,11 +1470,11 @@ impl ScriptQueryBuilder {
     /// * `query`: The query with the component added
     fn optional(
         query: V<ScriptQueryBuilder>,
-        component: V<ScriptComponentRegistration>,
+        component: ComponentType,
     ) -> V<ScriptQueryBuilder> {
         profiling::function_scope!("optional");
         let mut builder = query.into_inner();
-        builder.optional(component.into_inner());
+        builder.optional(component);
         V(builder)
     }
 
@@ -1477,11 +1487,11 @@ impl ScriptQueryBuilder {
     /// * `query`: The query with the component added
     fn optional_read(
         query: V<ScriptQueryBuilder>,
-        component: V<ScriptComponentRegistration>,
+        component: ComponentType,
     ) -> V<ScriptQueryBuilder> {
         profiling::function_scope!("optional_read");
         let mut builder = query.into_inner();
-        builder.optional_read(component.into_inner());
+        builder.optional_read(component);
         V(builder)
     }
 
@@ -1495,11 +1505,11 @@ impl ScriptQueryBuilder {
     /// * `query`: The query with the filter added
     fn added(
         query: V<ScriptQueryBuilder>,
-        component: V<ScriptComponentRegistration>,
+        component: ComponentType,
     ) -> V<ScriptQueryBuilder> {
         profiling::function_scope!("added");
         let mut builder = query.into_inner();
-        builder.added_component(component.into_inner());
+        builder.added_component(component);
         V(builder)
     }
 
@@ -1513,11 +1523,11 @@ impl ScriptQueryBuilder {
     /// * `query`: The query with the filter added
     fn changed(
         query: V<ScriptQueryBuilder>,
-        component: V<ScriptComponentRegistration>,
+        component: ComponentType,
     ) -> V<ScriptQueryBuilder> {
         profiling::function_scope!("changed");
         let mut builder = query.into_inner();
-        builder.changed_component(component.into_inner());
+        builder.changed_component(component);
         V(builder)
     }
 
@@ -1530,11 +1540,11 @@ impl ScriptQueryBuilder {
     /// * `query`: The query with the component added
     fn with(
         query: V<ScriptQueryBuilder>,
-        with: V<ScriptComponentRegistration>,
+        with: ComponentType,
     ) -> V<ScriptQueryBuilder> {
         profiling::function_scope!("with");
         let mut builder = query.into_inner();
-        builder.with_component(with.into_inner());
+        builder.with_component(with);
         V(builder)
     }
 
@@ -1547,11 +1557,11 @@ impl ScriptQueryBuilder {
     /// * `query`: The query with the component added
     fn without(
         query: V<ScriptQueryBuilder>,
-        without: V<ScriptComponentRegistration>,
+        without: ComponentType,
     ) -> V<ScriptQueryBuilder> {
         profiling::function_scope!("without");
         let mut builder = query.into_inner();
-        builder.without_component(without.into_inner());
+        builder.without_component(without);
         V(builder)
     }
 
@@ -1572,7 +1582,7 @@ impl ScriptQueryBuilder {
         profiling::function_scope!("build");
         let world = ctxt.world()?;
         let builder = query.into_inner();
-        Ok(world.query(ctxt.schema()?, builder)?.into())
+        Ok(world.query(builder)?.into())
     }
 
     /// Builds the query and iterates its results without making a list or a table for them: each call of the returned
@@ -1589,15 +1599,10 @@ impl ScriptQueryBuilder {
     fn iter(
         ctxt: FunctionCallContext,
         query: V<ScriptQueryBuilder>,
-        // TODO: documented with its signature, once `FunctionOf` is ported
-        // ) -> Result<
-        //     bevy_mod_scripting_bindings::function::FunctionOf<fn() -> Option<ScriptQueryResult>>,
-        //     InteropError,
-        // > {
-    ) -> Result<Arc<dyn Callable>, CallError> {
+    ) -> Result<FunctionOf<(), Option<ScriptQueryResult>>, CallError> {
         profiling::function_scope!("iter");
         let world = ctxt.world()?;
-        let results = Mutex::new(world.query(ctxt.schema()?, query.into_inner())?.into_iter());
+        let results = Mutex::new(world.query(query.into_inner())?.into_iter());
         // returns a tuple rather than the result's list: several values in Lua
         let next = (move |ctxt: FunctionCallContext| -> Result<ScriptValue, CallError> {
             let next = results
@@ -1619,7 +1624,7 @@ impl ScriptQueryBuilder {
         })
         .into_callable();
         next.resolve(ctxt.schema()?)?;
-        Ok(next)
+        Ok(FunctionOf::new(next))
     }
 }
 
@@ -1785,11 +1790,11 @@ impl ScriptSystemBuilder {
     /// * `builder`: The system builder with the resource added.
     fn resource(
         builder: V<ScriptSystemBuilder>,
-        resource: V<ScriptResourceRegistration>,
+        resource: ResourceType,
     ) -> V<ScriptSystemBuilder> {
         profiling::function_scope!("resource");
         let mut builder = builder.into_inner();
-        builder.resource(resource.into_inner());
+        builder.resource(resource);
         builder.into()
     }
 
@@ -1804,11 +1809,11 @@ impl ScriptSystemBuilder {
     /// * `builder`: The system builder with the resource added.
     fn resource_read(
         builder: V<ScriptSystemBuilder>,
-        resource: V<ScriptResourceRegistration>,
+        resource: ResourceType,
     ) -> V<ScriptSystemBuilder> {
         profiling::function_scope!("resource_read");
         let mut builder = builder.into_inner();
-        builder.resource_read(resource.into_inner());
+        builder.resource_read(resource);
         builder.into()
     }
 
@@ -2085,13 +2090,16 @@ impl Handle<ScriptAsset> {
 }
 
 /// The functions of BMS which don't belong to a type, i.e. `import_namespace("bms").log_info("hi")`
+pub enum BmsFunctions {}
+
+/// The functions of BMS which don't belong to a type, i.e. `import_namespace("bms").log_info("hi")`
 #[script_bindings(
     remote,
     bms_bindings_path = "bevy_mod_scripting_bindings",
     name = "bms_namespace_functions",
-    namespace = "bms"
+    in_namespace = "bms"
 )]
-impl NamespaceMembers {
+impl BmsFunctions {
     /// The entity the running script is attached to, or nil if it isn't attached to one.
     ///
     /// Arguments:
@@ -2137,20 +2145,15 @@ impl NamespaceMembers {
     /// * `reference`: The constructed type.
     fn construct(
         ctxt: FunctionCallContext,
-        registration: TypeOf<AnyTypeRegistrationV, A>,
-        // TODO: `BoundFields`, documented as the fields of the type, once it is ported
-        // payload: BoundFields,
-        payload: ScriptValue,
+        registration: TypeOf<TypeIndex, A>,
+        payload: SelfFields,
     ) -> Result<ValueOf<A>, CallError> {
-        let registration = registration.into_inner().into_type_registration();
         construct_reference(
             ctxt,
-            registration.type_registration().type_info(),
+            type_info_of(&ctxt, registration.into_inner())?,
             None,
-            payload,
-            // TODO: one-based indexes, once the call knows its language
-            // ctxt.convert_to_0_indexed(),
-            false,
+            payload.0,
+            ctxt.convert_to_0_indexed(),
         )
         .map(ValueOf::new)
     }
@@ -2192,7 +2195,7 @@ impl NamespaceMembers {
     fn run_script_callback(
         ctxt: FunctionCallContext,
         label: String,
-        target: Union<V<ScriptAttachment>, V<Recipients>>,
+        target: UnionV<V<ScriptAttachment>, V<Recipients>>,
         args: Rest<ScriptValue>,
     ) -> Result<ScriptValue, CallError> {
         profiling::function_scope!("run_script_callback");
@@ -2257,7 +2260,7 @@ impl NamespaceMembers {
     fn queue_script_callback(
         ctxt: FunctionCallContext,
         label: String,
-        target: Union<V<ScriptAttachment>, V<Recipients>>,
+        target: UnionV<V<ScriptAttachment>, V<Recipients>>,
         args: Rest<ScriptValue>,
     ) -> Result<(), CallError> {
         profiling::function_scope!("queue_script_callback");
@@ -2347,8 +2350,8 @@ impl ScriptRunCondition {
     /// * `resource`: The resource.
     /// Returns:
     /// * `condition`: The condition.
-    fn resource_exists(resource: V<ScriptResourceRegistration>) -> V<ScriptRunCondition> {
-        V(ScriptRunCondition::ResourceExists(resource.into_inner()))
+    fn resource_exists(resource: ResourceType) -> V<ScriptRunCondition> {
+        V(ScriptRunCondition::ResourceExists(resource))
     }
 
     /// Holds if the resource changed since the system last ran, doesn't hold if it doesn't exist.
@@ -2357,8 +2360,8 @@ impl ScriptRunCondition {
     /// * `resource`: The resource.
     /// Returns:
     /// * `condition`: The condition.
-    fn resource_changed(resource: V<ScriptResourceRegistration>) -> V<ScriptRunCondition> {
-        V(ScriptRunCondition::ResourceChanged(resource.into_inner()))
+    fn resource_changed(resource: ResourceType) -> V<ScriptRunCondition> {
+        V(ScriptRunCondition::ResourceChanged(resource))
     }
 
     /// Holds if the resource was added since the system last ran.
@@ -2367,8 +2370,8 @@ impl ScriptRunCondition {
     /// * `resource`: The resource.
     /// Returns:
     /// * `condition`: The condition.
-    fn resource_added(resource: V<ScriptResourceRegistration>) -> V<ScriptRunCondition> {
-        V(ScriptRunCondition::ResourceAdded(resource.into_inner()))
+    fn resource_added(resource: ResourceType) -> V<ScriptRunCondition> {
+        V(ScriptRunCondition::ResourceAdded(resource))
     }
 
     /// Holds if any entity has the component.
@@ -2377,8 +2380,8 @@ impl ScriptRunCondition {
     /// * `component`: The component.
     /// Returns:
     /// * `condition`: The condition.
-    fn any_with_component(component: V<ScriptComponentRegistration>) -> V<ScriptRunCondition> {
-        V(ScriptRunCondition::AnyWithComponent(component.into_inner()))
+    fn any_with_component(component: ComponentType) -> V<ScriptRunCondition> {
+        V(ScriptRunCondition::AnyWithComponent(component))
     }
 
     /// Holds once every given amount of seconds, measured with `Time`.
@@ -2450,14 +2453,16 @@ pub fn register_core_functions(app: &mut App) {
     {
         register_world_functions(world);
 
-        register_reflect_reference_functions(world);
+        register_value_functions(world);
+        register_enum_functions(world);
+        register_map_functions(world);
+        register_list_functions(world);
+        register_container_functions(world);
+        register_variant_functions(world);
 
-        register_script_type_registration_functions(world);
-        register_enum_variant_ref_functions(world);
-        register_script_component_registration_functions(world);
-        register_script_resource_registration_functions(world);
-        register_script_bundle_registration_functions(world);
-        register_script_event_registration_functions(world);
+        register_type_functions(world);
+        register_component_type_functions(world);
+        register_script_event_type_functions(world);
 
         register_script_query_builder_functions(world);
 
@@ -2468,9 +2473,9 @@ pub fn register_core_functions(app: &mut App) {
         {
             let registry = world.resource::<AppTypeRegistry>().clone();
             let mut registry = registry.write();
-            registry.register_type_data::<ReflectSchedule, ReflectNoTypeFunctions>();
-            registry.register_type_data::<ReflectSystem, ReflectNoTypeFunctions>();
-            registry.register_type_data::<ReflectSystemSet, ReflectNoTypeFunctions>();
+            registry.register_type_data::<ReflectSchedule, ReflectNoConstructor>();
+            registry.register_type_data::<ReflectSystem, ReflectNoConstructor>();
+            registry.register_type_data::<ReflectSystemSet, ReflectNoConstructor>();
         }
         register_script_system_builder_functions(world);
         register_script_run_condition_functions(world);
@@ -2491,9 +2496,7 @@ pub fn register_core_functions(app: &mut App) {
                     }),
                     type_information: ScriptTypeDescriptor::TypeOf(
                         ScriptRunCondition::type_info(),
-                        Box::new(ScriptTypeDescriptor::Primitive(
-                            <StaticTypeRef as Typed>::type_info(),
-                        )),
+                        Box::new(ScriptTypeDescriptor::Type),
                     ),
                     documentation: Some("Run conditions for script systems.".into()),
                 },
@@ -2512,13 +2515,14 @@ pub fn register_core_functions(app: &mut App) {
 fn value_is_variant(
     ctxt: FunctionCallContext,
     reference: &Reference,
-    variant: EnumVariantRef,
+    variant: EnumVariant,
 ) -> Result<bool, CallError> {
+    let enum_type = variant.type_id(ctxt.schema()?)?;
     with_reflect(ctxt.frame(), reference, |value| {
         Ok(value
             .get_represented_type_info()
-            .is_some_and(|info| info.type_id() == variant.type_id)
-            && EnumVariantRef::from_value(variant.type_id, value) == Some(variant))
+            .is_some_and(|info| info.type_id() == enum_type)
+            && EnumVariant::from_value(variant.type_index, value) == Some(variant))
     })
 }
 
@@ -2529,16 +2533,6 @@ fn owned_value(value: &dyn PartialReflect) -> Result<Box<dyn PartialReflect>, Ca
         .map(|value| value.into_partial_reflect())
         .or_else(|_| value.to_dynamic())
         .map_err(|error| CallError::Custom(Box::new(error)))
-}
-
-/// The enum variant behind `reference`, if it is one, i.e. `MyEnum.Variant`.
-fn as_variant(
-    ctxt: FunctionCallContext,
-    reference: &Reference,
-) -> Result<Option<EnumVariantRef>, CallError> {
-    with_reflect(ctxt.frame(), reference, |value| {
-        Ok(value.try_downcast_ref::<EnumVariantRef>().copied())
-    })
 }
 
 /// The key and element types of the container behind `reference`.

@@ -3,11 +3,11 @@
 use crate::{PartialReflectExt, Reference};
 use bevy_asset::{ReflectHandle, UntypedHandle};
 use bevy_mod_scripting_call::{
-    Args, CallAccess, CallError, CallParam, Callable, Frame, IntoSink, Reprs, ScriptTypeDescriptor,
+    Args, CallAccess, CallError, CallParam, Frame, IntoSink, Reprs, ScriptTypeDescriptor,
     with_reflect,
 };
 use bevy_mod_scripting_schema::Schema;
-use bevy_mod_scripting_value::{ScriptValue, ScriptValueArgs};
+use bevy_mod_scripting_value::ScriptValue;
 use bevy_mod_scripting_world::{CallScope, WorldGuard};
 use bevy_reflect::PartialReflect;
 use std::any::TypeId;
@@ -48,6 +48,11 @@ impl<'s> FunctionCallContext<'s> {
     /// The frame, to call other functions with.
     pub fn frame(&self) -> &'s Frame<'s> {
         self.frame
+    }
+
+    /// Whether the caller counts from 1 (Lua): indices it passes are converted to 0-based ones, and back.
+    pub fn convert_to_0_indexed(&self) -> bool {
+        self.frame.one_indexed()
     }
 
     /// `value` converted as a function would return it, kept as a [`ScriptValue`] (i.e. to put it in a table).
@@ -113,17 +118,6 @@ impl<'s> FunctionCallContext<'s> {
                 .downcast_handle_untyped(value.as_any())
                 .ok_or_else(|| CallError::str("not an asset handle"))
         })
-    }
-
-    /// Calls `function` with `args`, as a script would.
-    pub fn call(
-        &self,
-        function: &dyn Callable,
-        args: &[ScriptValue],
-    ) -> Result<ScriptValue, CallError> {
-        let mut result = ScriptValue::Unit;
-        function.call(self.frame, &ScriptValueArgs(args), &mut result)?;
-        Ok(result)
     }
 }
 

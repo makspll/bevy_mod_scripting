@@ -11,6 +11,10 @@ use std::{
 };
 
 /// A type read from an [`Arg`].
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be read from a script argument",
+    note = "`R<T>`/`M<T>` borrow only as a whole parameter, `Option<R<T>>`, a `Union` arm or `Option<Union>`; nested (in `Vec`, `UnionV`, fields...) take `V<T>` (a copy) or `Reference`"
+)]
 pub trait FromArg: Sized {
     /// What the conversion needs from the schema (a reference's type index), `()` for most types.
     type Resolved: Copy + Send + Sync + 'static;
@@ -38,6 +42,15 @@ pub trait FromArg: Sized {
 
     /// How scripts pass this type.
     fn script_type() -> ScriptTypeDescriptor;
+
+    /// Reads `arg`, resolving against the frame's schema first: for conversions not resolved ahead of time (fields
+    /// of data types, what a called function returns).
+    fn read(arg: Arg<'_>, frame: &Frame<'_>) -> Result<Self, CallError> {
+        // SAFETY: only used with `frame`
+        let resolved = unsafe { Self::resolve(frame.schema()?) }?;
+        // SAFETY: resolved against the frame's schema
+        unsafe { Self::from_arg(arg, resolved, frame) }
+    }
 }
 
 /// A type written into a [`Sink`].
@@ -64,14 +77,26 @@ pub trait IntoSink {
 
     /// How scripts receive this type.
     fn script_type() -> ScriptTypeDescriptor;
+
+    /// Writes `self` into `sink`, resolving against the frame's schema first, see [`FromArg::read`].
+    fn write(self, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError>
+    where
+        Self: Sized,
+    {
+        // SAFETY: only used with `frame`
+        let resolved = unsafe { Self::resolve(frame.schema()?) }?;
+        // SAFETY: resolved against the frame's schema
+        unsafe { self.into_sink(resolved, sink, frame) }
+    }
 }
 
-/// `Resolved = ()`: the conversion needs nothing from the schema.
+/// `type Resolved = ()` and its `resolve`, in a [`FromArg`] or [`IntoSink`] impl needing nothing from the schema.
+#[macro_export]
 macro_rules! nothing_to_resolve {
     () => {
         type Resolved = ();
 
-        unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+        unsafe fn resolve(_: &$crate::__private::Schema) -> Result<(), $crate::CallError> {
             Ok(())
         }
     };

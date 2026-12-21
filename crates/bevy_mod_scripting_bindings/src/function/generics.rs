@@ -1,15 +1,14 @@
 //! Generic parameters, which reflection can only see through the types they are instantiated with.
 
-use std::{any::TypeId, marker::PhantomData, ops::Deref};
+use std::{any::TypeId, marker::PhantomData};
 
 use bevy_app::App;
 use bevy_asset::Asset;
 use bevy_ecs::resource::Resource;
-use bevy_mod_scripting_call::{
-    Arg, CallError, Frame, FromArg, IntoSink, ScriptTypeDescriptor, Sink,
-};
+use bevy_mod_scripting_call::ScriptTypeDescriptor;
 use bevy_mod_scripting_reference::Reference;
-use bevy_mod_scripting_schema::Schema;
+
+use crate::function::documented::{DescribeArg, DescribeReturn, Documented};
 use bevy_reflect::{CreateTypeData, Reflect, TypeInfo, TypeRegistry, Typed};
 
 /// Stands in for the generic parameter of a generic type, so the type's definition can be reflected.
@@ -79,7 +78,7 @@ generic_marker! {
 /// A type passed to a generic script function, converted as `R`, i.e. the component type `get_component` takes:
 ///
 /// ```rust,ignore
-/// fn get_component(entity: V<Entity>, registration: TypeOf<V<ScriptComponentRegistration>, A>)
+/// fn get_component(entity: V<Entity>, registration: TypeOf<ComponentType, A>)
 ///     -> Result<Option<ValueOf<A>>, CallError>
 /// ```
 ///
@@ -87,74 +86,20 @@ generic_marker! {
 /// It only changes how the function is documented.
 ///
 /// A type passed as a `String` is named by its path, i.e. `get_type_by_name("bevy_transform::components::transform::Transform")`.
-pub struct TypeOf<R, M>(pub R, PhantomData<fn() -> M>);
+pub type TypeOf<R, M> = Documented<R, TypeOfDoc<M>>;
 
-impl<R, M> TypeOf<R, M> {
-    /// Wrap the value the type is passed as.
-    pub fn new(inner: R) -> Self {
-        TypeOf(inner, PhantomData)
-    }
+/// Documents [`TypeOf`].
+pub struct TypeOfDoc<M>(PhantomData<fn() -> M>);
 
-    /// Unwrap the value the type is passed as.
-    pub fn into_inner(self) -> R {
-        self.0
+impl<M: Typed> DescribeArg for TypeOfDoc<M> {
+    fn script_type(inner: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::TypeOf(M::type_info(), Box::new(inner))
     }
 }
 
-impl<R, M> Deref for TypeOf<R, M> {
-    type Target = R;
-
-    fn deref(&self) -> &R {
-        &self.0
-    }
-}
-
-impl<R: FromArg, M: Typed> FromArg for TypeOf<R, M> {
-    type Resolved = R::Resolved;
-
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
-        // SAFETY: the caller's guarantee
-        unsafe { R::resolve(schema) }
-    }
-
-    unsafe fn from_arg(
-        arg: Arg<'_>,
-        resolved: Self::Resolved,
-        frame: &Frame<'_>,
-    ) -> Result<Self, CallError> {
-        // SAFETY: the caller's guarantee
-        unsafe { R::from_arg(arg, resolved, frame) }.map(TypeOf::new)
-    }
-
-    fn missing() -> Option<Self> {
-        R::missing().map(TypeOf::new)
-    }
-
-    fn script_type() -> ScriptTypeDescriptor {
-        ScriptTypeDescriptor::TypeOf(M::type_info(), Box::new(R::script_type()))
-    }
-}
-
-impl<R: IntoSink, M: Typed> IntoSink for TypeOf<R, M> {
-    type Resolved = R::Resolved;
-
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
-        // SAFETY: the caller's guarantee
-        unsafe { R::resolve(schema) }
-    }
-
-    unsafe fn into_sink(
-        self,
-        resolved: Self::Resolved,
-        sink: &mut dyn Sink,
-        frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
-        // SAFETY: the caller's guarantee
-        unsafe { self.0.into_sink(resolved, sink, frame) }
-    }
-
-    fn script_type() -> ScriptTypeDescriptor {
-        ScriptTypeDescriptor::TypeOf(M::type_info(), Box::new(R::script_type()))
+impl<M: Typed> DescribeReturn for TypeOfDoc<M> {
+    fn script_type(inner: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
+        <Self as DescribeArg>::script_type(inner)
     }
 }
 
@@ -162,74 +107,20 @@ impl<R: IntoSink, M: Typed> IntoSink for TypeOf<R, M> {
 /// or of a parameter of the function, i.e. `fn signal(initial: ValueOf<A, ScriptValue>) -> V<Signal<A>>`.
 ///
 /// It converts as `R`, a reference unless given, and only changes how the function is documented.
-pub struct ValueOf<M, R = Reference>(pub R, PhantomData<fn() -> M>);
+pub type ValueOf<M, R = Reference> = Documented<R, ValueOfDoc<M>>;
 
-impl<M, R> ValueOf<M, R> {
-    /// Wrap the value.
-    pub fn new(inner: R) -> Self {
-        ValueOf(inner, PhantomData)
-    }
+/// Documents [`ValueOf`].
+pub struct ValueOfDoc<M>(PhantomData<fn() -> M>);
 
-    /// Unwrap the value.
-    pub fn into_inner(self) -> R {
-        self.0
-    }
-}
-
-impl<M, R> Deref for ValueOf<M, R> {
-    type Target = R;
-
-    fn deref(&self) -> &R {
-        &self.0
-    }
-}
-
-impl<M: Typed, R: FromArg> FromArg for ValueOf<M, R> {
-    type Resolved = R::Resolved;
-
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
-        // SAFETY: the caller's guarantee
-        unsafe { R::resolve(schema) }
-    }
-
-    unsafe fn from_arg(
-        arg: Arg<'_>,
-        resolved: Self::Resolved,
-        frame: &Frame<'_>,
-    ) -> Result<Self, CallError> {
-        // SAFETY: the caller's guarantee
-        unsafe { R::from_arg(arg, resolved, frame) }.map(ValueOf::new)
-    }
-
-    fn missing() -> Option<Self> {
-        R::missing().map(ValueOf::new)
-    }
-
-    fn script_type() -> ScriptTypeDescriptor {
+impl<M: Typed> DescribeArg for ValueOfDoc<M> {
+    fn script_type(_: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
         ScriptTypeDescriptor::Val(M::type_info())
     }
 }
 
-impl<M: Typed, R: IntoSink> IntoSink for ValueOf<M, R> {
-    type Resolved = R::Resolved;
-
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
-        // SAFETY: the caller's guarantee
-        unsafe { R::resolve(schema) }
-    }
-
-    unsafe fn into_sink(
-        self,
-        resolved: Self::Resolved,
-        sink: &mut dyn Sink,
-        frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
-        // SAFETY: the caller's guarantee
-        unsafe { self.0.into_sink(resolved, sink, frame) }
-    }
-
-    fn script_type() -> ScriptTypeDescriptor {
-        ScriptTypeDescriptor::Val(M::type_info())
+impl<M: Typed> DescribeReturn for ValueOfDoc<M> {
+    fn script_type(inner: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
+        <Self as DescribeArg>::script_type(inner)
     }
 }
 

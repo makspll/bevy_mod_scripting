@@ -12,17 +12,6 @@ pub mod core;
 pub use catalogue::*;
 pub use core::*;
 
-/// Marker type for registering functions into a script namespace instead of on a type:
-///
-/// ```rust,ignore
-/// #[script_bindings(namespace = "my_game")]
-/// impl NamespaceMembers {
-///     /// Scripts call this as `import_namespace("my_game").spawn_enemy(5)`
-///     fn spawn_enemy(ctxt: FunctionCallContext, hp: usize) -> Result<(), CallError> { .. }
-/// }
-/// ```
-pub struct NamespaceMembers;
-
 /// Makes the value of a namespace member, see [`NamespaceValue`].
 pub type NamespaceValueMaker =
     dyn Fn(FunctionCallContext) -> Result<ScriptValue, CallError> + 'static + Send + Sync;

@@ -2,31 +2,25 @@
 //! Implementations of [`WorldExtensions`] trait on the world guard.
 
 use super::{
-    AnyTypeRegistration, AppScriptCallbackRunners, AppScriptComponentRegistry, Callable,
-    FunctionScope, Reference, ReferenceError, Schema, ScriptBundleRegistration,
-    ScriptComponentRegistration, ScriptResourceRegistration, ScriptTypeRegistration, ScriptValue,
-    Union,
-    function::{AppScriptFunctionRegistry, ScriptSchema},
-    schedule::AppScheduleRegistry,
+    AppScriptCallbackRunners, AppScriptComponentRegistry, BundleType, ComponentType, Reference,
+    ReferenceError, ResourceType, ScriptValue, TypeIndex, UnionV,
+    function::ScriptSchema, schedule::AppScheduleRegistry,
 };
 use crate::{
-    AppScriptTypeCatalogue, DynamicComponent, DynamicComponentInfo, SCRIPT_NAMESPACE_PREFIX,
-    ScriptEvent, ScriptEventRegistration, ScriptNamedSet, ScriptQueryBuilder, ScriptQueryResult,
+    DynamicComponent, DynamicComponentInfo, SCRIPT_NAMESPACE_PREFIX,
+    ScriptEvent, ScriptEventType, ScriptNamedSet, ScriptQueryBuilder, ScriptQueryResult,
     ScriptSystemSetRegistry, error::CallError, reflection_extensions::PartialReflectExt,
     script_path, validate_script_namespace_and_name,
 };
 use ::{
-    bevy_asset::{AssetServer, Handle, LoadState},
     bevy_ecs::{
-        component::ComponentId,
         entity::Entity,
-        reflect::{ReflectBundle, ReflectEvent, ReflectFromWorld, ReflectMessage, ReflectResource},
+        reflect::{ReflectEvent, ReflectFromWorld, ReflectMessage},
         world::World,
     },
     bevy_reflect::{PartialReflect, std_traits::ReflectDefault},
 };
 use bevy_app::AppExit;
-use bevy_asset::AssetPath;
 use bevy_ecs::schedule::SystemSet;
 use bevy_ecs::{
     component::{Component, ComponentCloneBehavior, ComponentDescriptor, Mutable},
@@ -36,21 +30,22 @@ use bevy_ecs::{
     system::Commands,
     world::{CommandQueue, DeferredWorld, Mut},
 };
-use bevy_mod_scripting_asset::ScriptAsset;
 use bevy_mod_scripting_script::{Recipients, ScriptAttachment};
 use bevy_mod_scripting_world::{CachedRegistry, RegistryCache, WorldAccessGuard, WorldGuard};
-use bevy_reflect::{GetTypeRegistration, Reflect, TypeRegistration};
+use bevy_reflect::{Reflect, TypeData};
 use bevy_system_reflection::{ReflectSchedule, ReflectSystemSet};
 use std::{
     alloc::Layout,
     any::TypeId,
-    borrow::Cow,
     cell::{Ref, RefCell},
     collections::VecDeque,
     mem::needs_drop,
     rc::Rc,
-    sync::Arc,
 };
+
+/// A type found by its name: a Rust type, or a component registered by a script, see
+/// [`WorldExtensions::get_type_by_name`].
+pub type TypeByName = UnionV<TypeIndex, ComponentType>;
 
 /// Functional extensions to the [`WorldGuard`]
 pub trait WorldExtensions {
@@ -67,23 +62,16 @@ pub trait WorldExtensions {
     fn despawn_descendants(&self, parent: Entity) -> Result<(), CallError>;
 
     /// Checks whether the entity exists and is valid.
-    fn is_valid_entity(&self, entity: Entity) -> Result<bool, CallError>;
-
-    /// Alias for `is_valid_entity`.
     fn has_entity(&self, entity: Entity) -> Result<bool, CallError>;
 
     /// Runs a query and returns matching entities and component references.
-    fn query(
-        &self,
-        schema: &Schema,
-        query: ScriptQueryBuilder,
-    ) -> Result<VecDeque<ScriptQueryResult>, CallError>;
+    fn query(&self, query: ScriptQueryBuilder) -> Result<VecDeque<ScriptQueryResult>, CallError>;
 
     /// Inserts a component value (possibly dynamic) into an entity.
     fn insert_component(
         &self,
         entity: Entity,
-        registration: ScriptComponentRegistration,
+        component: ComponentType,
         value: Box<dyn PartialReflect>,
     ) -> Result<(), CallError>;
 
@@ -91,39 +79,35 @@ pub trait WorldExtensions {
     fn add_default_component(
         &self,
         entity: Entity,
-        registration: ScriptComponentRegistration,
+        component: ComponentType,
     ) -> Result<(), CallError>;
 
     /// Removes a component from an entity.
-    fn remove_component(
-        &self,
-        entity: Entity,
-        registration: ScriptComponentRegistration,
-    ) -> Result<(), CallError>;
+    fn remove_component(&self, entity: Entity, component: ComponentType)
+    -> Result<(), CallError>;
 
     /// Retrieves a component reference from an entity if present.
     fn get_component(
         &self,
-        schema: &Schema,
         entity: Entity,
-        component_registration: ScriptComponentRegistration,
+        component: ComponentType,
     ) -> Result<Option<Reference>, CallError>;
 
     /// Checks if an entity contains a specific component.
-    fn has_component(&self, entity: Entity, component_id: ComponentId) -> Result<bool, CallError>;
+    fn has_component(&self, entity: Entity, component: ComponentType) -> Result<bool, CallError>;
 
     /// Inserts a bundle value into an entity.
     fn insert_bundle(
         &self,
         entity: Entity,
-        registration: ScriptBundleRegistration,
+        bundle: BundleType,
         value: Box<dyn PartialReflect>,
     ) -> Result<(), CallError>;
 
     /// Spawns a new entity with the given bundle value and returns its ID.
     fn spawn_bundle(
         &self,
-        registration: ScriptBundleRegistration,
+        bundle: BundleType,
         value: Box<dyn PartialReflect>,
     ) -> Result<Entity, CallError>;
 
@@ -134,36 +118,21 @@ pub trait WorldExtensions {
         f: F,
     ) -> Result<O, CallError>;
 
-    /// Executes a closure with access to a component (if present).
+    /// Executes a closure with mutable access to a component (if present).
     fn with_component_mut<C: Component<Mutability = Mutable>, O, F: FnOnce(Option<Mut<C>>) -> O>(
         &self,
         entity: Entity,
         f: F,
     ) -> Result<O, CallError>;
 
-    /// Executes a closure with access to a component after inserting its default value if it doesn't exist (if present).
-    fn with_or_insert_component_mut<
-        C: Component<Mutability = Mutable> + Default,
-        O,
-        F: FnOnce(&mut C) -> O,
-    >(
-        &self,
-        entity: Entity,
-        f: F,
-    ) -> Result<O, CallError>;
-
     /// Retrieves a resource reference if it exists.
-    fn get_resource(
-        &self,
-        schema: &Schema,
-        resource_id: ComponentId,
-    ) -> Result<Option<Reference>, CallError>;
+    fn get_resource(&self, resource: ResourceType) -> Result<Option<Reference>, CallError>;
 
     /// Removes a resource from the world.
-    fn remove_resource(&self, registration: ScriptResourceRegistration) -> Result<(), CallError>;
+    fn remove_resource(&self, resource: ResourceType) -> Result<(), CallError>;
 
     /// Checks if a resource exists.
-    fn has_resource(&self, resource_id: ComponentId) -> Result<bool, CallError>;
+    fn has_resource(&self, resource: ResourceType) -> Result<bool, CallError>;
 
     /// Executes a closure with shared access to a resource.
     fn with_resource<R: Resource, O, F: FnOnce(&R) -> O>(&self, f: F) -> Result<O, CallError>;
@@ -179,7 +148,7 @@ pub trait WorldExtensions {
     /// Observers run synchronously with exclusive world access, this fails if any other access is currently held.
     fn trigger_event(
         &self,
-        registration: ScriptTypeRegistration,
+        event_type: TypeId,
         event: Box<dyn PartialReflect>,
     ) -> Result<(), CallError>;
 
@@ -214,7 +183,7 @@ pub trait WorldExtensions {
         namespace: &str,
         name: &str,
         allow_existing: bool,
-    ) -> Result<ScriptEventRegistration, CallError>;
+    ) -> Result<ScriptEventType, CallError>;
 
     /// Registers a system set of the script `owner` in a script namespace (which must start with `script.`), and returns it.
     ///
@@ -238,7 +207,7 @@ pub trait WorldExtensions {
     /// See [`Self::add_script_observer`] for when callbacks run.
     fn add_script_event_observer(
         &self,
-        event: ScriptEventRegistration,
+        event: ScriptEventType,
         label: String,
         attachment: ScriptAttachment,
     ) -> Result<Entity, CallError>;
@@ -246,7 +215,7 @@ pub trait WorldExtensions {
     /// Triggers a script event with the given payload, observers of the event queue their callbacks.
     fn trigger_script_event(
         &self,
-        event: ScriptEventRegistration,
+        event: ScriptEventType,
         payload: ScriptValue,
     ) -> Result<(), CallError>;
 
@@ -265,8 +234,8 @@ pub trait WorldExtensions {
     /// Returns the observer entity, despawn it to remove the observer.
     fn add_script_observer(
         &self,
-        event: ScriptTypeRegistration,
-        components: Vec<ScriptComponentRegistration>,
+        event_type: TypeId,
+        components: Vec<ComponentType>,
         entities: Vec<Entity>,
         label: String,
         attachment: ScriptAttachment,
@@ -275,7 +244,7 @@ pub trait WorldExtensions {
     /// Writes a reflected [`bevy_ecs::message::Message`] (buffered) to the world, using the type's [`ReflectMessage`] type data.
     fn write_message(
         &self,
-        registration: ScriptTypeRegistration,
+        message_type: TypeId,
         message: Box<dyn PartialReflect>,
     ) -> Result<(), CallError>;
 
@@ -308,76 +277,18 @@ pub trait WorldExtensions {
     /// Sends an AppExit::Success event to the world.
     fn exit(&self) -> Result<(), CallError>;
 
-    // /// Retrieves all systems in the given schedule.
-    // fn systems(&self, schedule: &ReflectSchedule) -> Result<Vec<ReflectSystem>, CallError>;
-
-    // /// Temporarily removes a schedule, mutates it, then reinserts it.
-    // fn scope_schedule<O, F>(&self, label: &ReflectSchedule, f: F) -> Result<O, CallError>
-    // where
-    //     F: FnOnce(&mut World, &mut Schedule) -> O;
-
     /// Retrieves a schedule by its name.
     fn get_schedule_by_name(&self, schedule_name: String) -> Option<ReflectSchedule>;
 
-    /// Loads a script asset from the given path.
-    fn load_script_asset<'a>(
-        &self,
-        asset_path: impl Into<AssetPath<'a>>,
-    ) -> Result<Handle<ScriptAsset>, CallError>;
+    /// Finds a type by its full path, i.e. `bevy_transform::components::transform::Transform` for a Rust type, or
+    /// `script.game.Enemy` for a component registered by a script.
+    fn get_type_by_name(&self, type_name: &str) -> Result<Option<TypeByName>, CallError>;
 
-    /// Returns the load state of a script asset.
-    fn get_script_asset_load_state(
-        &self,
-        script: Handle<ScriptAsset>,
-    ) -> Result<LoadState, CallError>;
-
-    /// Lists all functions available on a type (including the ones shared by all references), once frozen.
-    fn get_functions_on_type(
-        &self,
-        type_id: TypeId,
-    ) -> Result<Vec<(Cow<'static, str>, Arc<dyn Callable>)>, CallError>;
-
-    /// Resolves a type registration by its full type path, i.e. `bevy_transform::components::transform::Transform`.
-    fn get_type_by_name(&self, type_name: &str) -> Option<ScriptTypeRegistration>;
-
-    /// Resolves a type registration and determines if it's a component or resource.
-    fn get_type_registration(
-        &self,
-        registration: ScriptTypeRegistration,
-    ) -> Result<AnyTypeRegistration, CallError>;
-
-    /// Resolves a type registration by name with component/resource detection.
-    fn get_type_registration_by_name(
-        &self,
-        type_name: String,
-    ) -> Result<Option<AnyTypeRegistration>, CallError>;
-
-    /// Attempts to interpret a type as a resource type.
-    fn get_resource_type(
-        &self,
-        registration: ScriptTypeRegistration,
-    ) -> Result<Result<ScriptResourceRegistration, ScriptTypeRegistration>, CallError>;
-
-    /// Attempts to interpret a type as a component type.
-    fn get_component_type(
-        &self,
-        registration: ScriptTypeRegistration,
-    ) -> Result<Result<ScriptComponentRegistration, ScriptTypeRegistration>, CallError>;
-
-    /// Attempts to interpret a type as a bundle type, i.e. a type with `ReflectBundle` type data.
-    fn get_bundle_type(
-        &self,
-        registration: ScriptTypeRegistration,
-    ) -> Result<Result<ScriptBundleRegistration, ScriptTypeRegistration>, CallError>;
-
-    /// Returns the script function registry.
-    fn script_function_registry(&'_ self) -> Ref<'_, AppScriptFunctionRegistry>;
+    /// The frozen schema, functions and reprs, see [`ScriptSchema::freeze`]. Fails before the freeze.
+    fn script_schema(&'_ self) -> Result<Ref<'_, ScriptSchema>, CallError>;
 
     /// Returns the callback runners of all scripting plugins.
     fn script_callback_runners(&'_ self) -> Ref<'_, AppScriptCallbackRunners>;
-
-    /// Returns the type catalogue.
-    fn type_catalogue(&'_ self) -> Ref<'_, AppScriptTypeCatalogue>;
 
     /// Returns the component registry.
     fn component_registry(&'_ self) -> Ref<'_, AppScriptComponentRegistry>;
@@ -391,28 +302,27 @@ pub trait WorldExtensions {
     /// Sets the current attachment for the world guard context.
     fn set_current_attachment(&self, attachment: ScriptAttachment);
 
-    /// Registers a dynamic script component in a script namespace (which must start with `script.`), and returns a reference to its registration
+    /// Registers a dynamic script component in a script namespace (which must start with `script.`), and returns its type.
     ///
     /// Fails if a component with the same namespace and name is already registered, unless `allow_existing` is set,
-    /// in which case the existing component's registration is returned instead.
+    /// in which case the existing component is returned instead.
     fn register_script_component(
         &self,
         namespace: &str,
         component_name: &str,
         allow_existing: bool,
-    ) -> Result<ScriptComponentRegistration, CallError>;
+    ) -> Result<ComponentType, CallError>;
 
     /// Initializes cached registries from the world.
     fn setup_cache(world: &World, attachment: CurrentScriptAttachment) -> RegistryCache;
 
-    /// Initializes cached registries from the world, from raw components.
+    /// Initializes cached registries from the world, from raw components. `script_schema` is `None` before the freeze.
     fn setup_cache_raw(
         attachment: CurrentScriptAttachment,
-        function_registry: AppScriptFunctionRegistry,
+        script_schema: Option<ScriptSchema>,
         schedule_registry: AppScheduleRegistry,
         component_registry: AppScriptComponentRegistry,
         callback_runners: AppScriptCallbackRunners,
-        type_catalogue: AppScriptTypeCatalogue,
     ) -> RegistryCache;
 }
 
@@ -428,7 +338,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     }
 
     fn despawn(&self, entity: Entity) -> Result<(), CallError> {
-        if !self.is_valid_entity(entity)? {
+        if !self.has_entity(entity)? {
             return Err(CallError::missing_entity(entity));
         }
 
@@ -441,7 +351,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     }
 
     fn despawn_recursive(&self, parent: Entity) -> Result<(), CallError> {
-        if !self.is_valid_entity(parent)? {
+        if !self.has_entity(parent)? {
             return Err(CallError::missing_entity(parent));
         }
         self.with_world_mut(|world| {
@@ -453,7 +363,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     }
 
     fn despawn_descendants(&self, parent: Entity) -> Result<(), CallError> {
-        if !self.is_valid_entity(parent)? {
+        if !self.has_entity(parent)? {
             return Err(CallError::missing_entity(parent));
         }
 
@@ -465,20 +375,17 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         })
     }
 
-    fn is_valid_entity(&self, entity: Entity) -> Result<bool, CallError> {
+    fn has_entity(&self, entity: Entity) -> Result<bool, CallError> {
         let cell = self.as_unsafe_world_cell()?;
         Ok(cell.get_entity(entity).is_ok() && entity.index().index() != 0)
     }
 
-    fn has_entity(&self, entity: Entity) -> Result<bool, CallError> {
-        self.is_valid_entity(entity)
-    }
-
     fn query(
         &self,
-        schema: &Schema,
         query: crate::ScriptQueryBuilder,
     ) -> Result<VecDeque<ScriptQueryResult>, CallError> {
+        let script_schema = self.script_schema()?;
+        let schema = &script_schema.schema;
         self.with_world_mut(|world| {
             let mut built_query =
                 query.as_query_state::<Entity>(world, crate::QueryAccess::MatchOnly);
@@ -501,10 +408,10 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     fn insert_component(
         &self,
         entity: Entity,
-        registration: ScriptComponentRegistration,
+        registration: ComponentType,
         instance: Box<dyn PartialReflect>,
     ) -> Result<(), CallError> {
-        let type_id = registration.type_registration().type_id();
+        let type_id = registration.type_id();
 
         // inserting a value of another type panics inside bevy
         let instance_type_id = instance.get_represented_type_info().map(|i| i.type_id());
@@ -527,12 +434,9 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     fn add_default_component(
         &self,
         entity: Entity,
-        registration: ScriptComponentRegistration,
+        registration: ComponentType,
     ) -> Result<(), CallError> {
-        let instance = default_instance(
-            self.clone(),
-            registration.type_registration().type_registration(),
-        )?;
+        let instance = default_instance(self.clone(), registration.type_id())?;
 
         registration.insert_into_entity(self.clone(), entity, instance)
     }
@@ -541,52 +445,43 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     fn remove_component(
         &self,
         entity: Entity,
-        registration: ScriptComponentRegistration,
+        registration: ComponentType,
     ) -> Result<(), CallError> {
         registration.remove_from_entity(self.clone(), entity)
     }
 
-    /// get the component from the entity
     fn get_component(
         &self,
-        schema: &Schema,
         entity: Entity,
-        component_registration: ScriptComponentRegistration,
+        component: ComponentType,
     ) -> Result<Option<Reference>, CallError> {
-        let cell = self.as_unsafe_world_cell()?;
-        let entity = cell
-            .get_entity(entity)
-            .map_err(|_| CallError::missing_entity(entity))?;
-
-        if entity.contains_id(component_registration.component_id) {
-            // SAFETY: the registration's component id and type come from the same registration
-            Ok(Some(unsafe {
-                Reference::component_by_id(
-                    entity.id(),
-                    component_registration.component_id,
-                    component_registration.type_registration().type_id(),
-                    schema,
-                )
-            }?))
-        } else {
-            Ok(None)
+        if !self.has_component(entity, component.clone())? {
+            return Ok(None);
         }
+        // SAFETY: the component id and type come from the same `ComponentType`
+        Ok(Some(unsafe {
+            Reference::component_by_id(
+                entity,
+                component.component_id(),
+                component.type_id(),
+                &self.script_schema()?.schema,
+            )
+        }?))
     }
 
-    /// check if the entity has the component
-    fn has_component(&self, entity: Entity, component_id: ComponentId) -> Result<bool, CallError> {
+    fn has_component(&self, entity: Entity, component: ComponentType) -> Result<bool, CallError> {
         let cell = self.as_unsafe_world_cell()?;
         let entity = cell
             .get_entity(entity)
             .map_err(|_| CallError::missing_entity(entity))?;
 
-        Ok(entity.contains_id(component_id))
+        Ok(entity.contains_id(component.component_id()))
     }
 
     fn insert_bundle(
         &self,
         entity: Entity,
-        registration: ScriptBundleRegistration,
+        registration: BundleType,
         value: Box<dyn PartialReflect>,
     ) -> Result<(), CallError> {
         let instance = registration.instance_from_reflect(self.clone(), value)?;
@@ -595,7 +490,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
 
     fn spawn_bundle(
         &self,
-        registration: ScriptBundleRegistration,
+        registration: BundleType,
         value: Box<dyn PartialReflect>,
     ) -> Result<Entity, CallError> {
         let instance = registration.instance_from_reflect(self.clone(), value)?;
@@ -643,78 +538,31 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         .map_err(Into::into)
     }
 
-    fn with_or_insert_component_mut<
-        C: Component<Mutability = Mutable> + Default,
-        O,
-        F: FnOnce(&mut C) -> O,
-    >(
-        &self,
-        entity: Entity,
-        f: F,
-    ) -> Result<O, CallError> {
-        self.with_world_mut(|world| match world.get_mut::<C>(entity) {
-            Some(mut component) => f(&mut component),
-            None => {
-                let mut component = C::default();
-                let mut commands = world.commands();
-                let result = f(&mut component);
-                commands.entity(entity).insert(component);
-                world.flush();
-                result
-            }
-        })
-    }
-
-    /// get the given resource
-    fn get_resource(
-        &self,
-        schema: &Schema,
-        resource_id: ComponentId,
-    ) -> Result<Option<Reference>, CallError> {
-        let cell = self.as_unsafe_world_cell()?;
-        let component_info = match cell.components().get_info(resource_id) {
-            Some(info) => info,
-            None => return Ok(None),
-        };
-        let type_id = component_info.type_id().ok_or_else(|| {
-            CallError::unsupported_operation(
-                None,
-                None,
-                format!(
-                    "Resource {} does not have a type id. Such resources are not supported by BMS.",
-                    component_info.name()
-                ),
-            )
-        })?;
-        // SAFETY: the type id is the resource's own
+    fn get_resource(&self, resource: ResourceType) -> Result<Option<Reference>, CallError> {
+        if !self.has_resource(resource)? {
+            return Ok(None);
+        }
+        // SAFETY: the resource id and type come from the same `ResourceType`
         Ok(Some(unsafe {
-            Reference::resource_by_id(resource_id, type_id, schema)
+            Reference::resource_by_id(
+                resource.resource_id(),
+                resource.type_id(),
+                &self.script_schema()?.schema,
+            )
         }?))
     }
 
-    fn remove_resource(&self, registration: ScriptResourceRegistration) -> Result<(), CallError> {
-        // check is a resource
-        registration
-            .type_registration()
-            .type_registration()
-            .data::<ReflectResource>()
-            .ok_or_else(|| {
-                CallError::missing_type_data(
-                    registration.registration.type_id(),
-                    "ReflectResource".to_owned(),
-                )
-            })?;
-
+    fn remove_resource(&self, registration: ResourceType) -> Result<(), CallError> {
         //  TODO: this shouldn't need entire world access it feels
         self.with_world_mut(|world| {
-            let _ = world.remove_resource_by_id(registration.resource_id);
+            let _ = world.remove_resource_by_id(registration.resource_id());
         })
     }
 
-    fn has_resource(&self, resource_id: ComponentId) -> Result<bool, CallError> {
+    fn has_resource(&self, resource: ResourceType) -> Result<bool, CallError> {
         let cell = self.as_unsafe_world_cell()?;
         // Safety: we are not reading the value at all
-        let res_ptr = unsafe { cell.get_resource_by_id(resource_id) };
+        let res_ptr = unsafe { cell.get_resource_by_id(resource.resource_id()) };
         Ok(res_ptr.is_some())
     }
 
@@ -725,12 +573,12 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             .ok_or(CallError::unregistered_component_or_resource_type(type_id))?;
         let cell = self.as_unsafe_world_cell()?;
         // Safety: we claimed access to this resource
-        self.with_read_access_and_then(resource_id, || {
+        self.with_read_access(resource_id, || {
             Ok(f(unsafe {
                 cell.get_resource::<R>()
                     .ok_or_else(|| CallError::missing_resource(type_id))?
             }))
-        })
+        })?
     }
 
     fn with_resource_mut<R: Resource<Mutability = Mutable>, O, F: FnOnce(Mut<R>) -> O>(
@@ -743,27 +591,21 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             .ok_or(CallError::unregistered_component_or_resource_type(type_id))?;
         let cell = self.as_unsafe_world_cell()?;
         // Safety: we claimed access to this resource
-        self.with_write_access_and_then(resource_id, || {
+        self.with_write_access(resource_id, || {
             Ok(f(unsafe {
                 cell.get_resource_mut::<R>()
                     .ok_or_else(|| CallError::missing_resource(type_id))?
             }))
-        })
+        })?
     }
 
     fn trigger_event(
         &self,
-        registration: ScriptTypeRegistration,
+        event_type: TypeId,
         value: Box<dyn PartialReflect>,
     ) -> Result<(), CallError> {
-        let reflect_event = registration
-            .type_registration()
-            .data::<ReflectEvent>()
-            .ok_or_else(|| {
-                CallError::missing_type_data(registration.type_id(), "ReflectEvent".to_owned())
-            })?
-            .clone();
-        expect_type(&registration, value.as_ref())?;
+        let reflect_event = type_data::<ReflectEvent>(self, event_type, "ReflectEvent")?;
+        expect_type(event_type, value.as_ref())?;
         let registry = self.type_registry().clone();
         self.with_world_mut(|world| {
             let registry = registry.read();
@@ -775,19 +617,13 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
 
     fn add_script_observer(
         &self,
-        event: ScriptTypeRegistration,
-        components: Vec<ScriptComponentRegistration>,
+        event_type: TypeId,
+        components: Vec<ComponentType>,
         entities: Vec<Entity>,
         label: String,
         attachment: ScriptAttachment,
     ) -> Result<Entity, CallError> {
-        let reflect_event = event
-            .type_registration()
-            .data::<ReflectEvent>()
-            .ok_or_else(|| {
-                CallError::missing_type_data(event.type_id(), "ReflectEvent".to_owned())
-            })?
-            .clone();
+        let reflect_event = type_data::<ReflectEvent>(self, event_type, "ReflectEvent")?;
         let runners = self.script_callback_runners().clone();
         let recipients = Recipients::from(attachment.clone());
 
@@ -820,7 +656,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             );
         }));
         for component in components {
-            observer = observer.with_component(component.component_id);
+            observer = observer.with_component(component.component_id());
         }
         if !entities.is_empty() {
             observer = observer.with_entities(entities);
@@ -891,7 +727,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         namespace: &str,
         name: &str,
         allow_existing: bool,
-    ) -> Result<ScriptEventRegistration, CallError> {
+    ) -> Result<ScriptEventType, CallError> {
         validate_script_namespace_and_name(namespace, name)?;
         let path = script_path(namespace, name);
         let component_registry = self.component_registry();
@@ -929,7 +765,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
                 format!("a script registered system set named '{path}' already exists"),
             ));
         }
-        let registration = ScriptEventRegistration { name: path.into() };
+        let registration = ScriptEventType { name: path.into() };
         registry.register_event(registration.clone());
         Ok(registration)
     }
@@ -990,7 +826,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
 
     fn add_script_event_observer(
         &self,
-        event: ScriptEventRegistration,
+        event: ScriptEventType,
         label: String,
         attachment: ScriptAttachment,
     ) -> Result<Entity, CallError> {
@@ -1019,7 +855,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
 
     fn trigger_script_event(
         &self,
-        event: ScriptEventRegistration,
+        event: ScriptEventType,
         payload: ScriptValue,
     ) -> Result<(), CallError> {
         self.with_world_mut(|world| {
@@ -1034,17 +870,11 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
 
     fn write_message(
         &self,
-        registration: ScriptTypeRegistration,
+        message_type: TypeId,
         value: Box<dyn PartialReflect>,
     ) -> Result<(), CallError> {
-        let reflect_message = registration
-            .type_registration()
-            .data::<ReflectMessage>()
-            .ok_or_else(|| {
-                CallError::missing_type_data(registration.type_id(), "ReflectMessage".to_owned())
-            })?
-            .clone();
-        expect_type(&registration, value.as_ref())?;
+        let reflect_message = type_data::<ReflectMessage>(self, message_type, "ReflectMessage")?;
+        expect_type(message_type, value.as_ref())?;
         let registry = self.type_registry().clone();
         self.with_world_mut(|world| {
             let registry = registry.read();
@@ -1061,7 +891,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     }
 
     fn get_parent(&self, entity: Entity) -> Result<Option<Entity>, CallError> {
-        if !self.is_valid_entity(entity)? {
+        if !self.has_entity(entity)? {
             return Err(CallError::missing_entity(entity));
         }
 
@@ -1069,7 +899,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     }
 
     fn get_children(&self, entity: Entity) -> Result<Vec<Entity>, CallError> {
-        if !self.is_valid_entity(entity)? {
+        if !self.has_entity(entity)? {
             return Err(CallError::missing_entity(entity));
         }
 
@@ -1080,11 +910,11 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
 
     fn push_children(&self, parent: Entity, children: &[Entity]) -> Result<(), CallError> {
         // verify entities exist
-        if !self.is_valid_entity(parent)? {
+        if !self.has_entity(parent)? {
             return Err(CallError::missing_entity(parent));
         }
         for c in children {
-            if !self.is_valid_entity(*c)? {
+            if !self.has_entity(*c)? {
                 return Err(CallError::missing_entity(*c));
             }
         }
@@ -1102,12 +932,12 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         index: usize,
         children: &[Entity],
     ) -> Result<(), CallError> {
-        if !self.is_valid_entity(parent)? {
+        if !self.has_entity(parent)? {
             return Err(CallError::missing_entity(parent));
         }
 
         for c in children {
-            if !self.is_valid_entity(*c)? {
+            if !self.has_entity(*c)? {
                 return Err(CallError::missing_entity(*c));
             }
         }
@@ -1121,12 +951,12 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     }
 
     fn remove_children(&self, parent: Entity, children: &[Entity]) -> Result<(), CallError> {
-        if !self.is_valid_entity(parent)? {
+        if !self.has_entity(parent)? {
             return Err(CallError::missing_entity(parent));
         }
 
         for c in children {
-            if !self.is_valid_entity(*c)? {
+            if !self.has_entity(*c)? {
                 return Err(CallError::missing_entity(*c));
             }
         }
@@ -1153,131 +983,30 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             .cloned()
     }
 
-    fn load_script_asset<'a>(
-        &self,
-        asset_path: impl Into<AssetPath<'a>>,
-    ) -> Result<Handle<ScriptAsset>, CallError> {
-        self.with_resource(|r: &AssetServer| r.load(asset_path))
-    }
-
-    fn get_script_asset_load_state(
-        &self,
-        script: Handle<ScriptAsset>,
-    ) -> Result<LoadState, CallError> {
-        self.with_resource(|r: &AssetServer| r.load_state(script.id()))
-    }
-
-    fn get_functions_on_type(
-        &self,
-        type_id: TypeId,
-    ) -> Result<Vec<(Cow<'static, str>, Arc<dyn Callable>)>, CallError> {
-        let functions = self.with_resource(|schema: &ScriptSchema| schema.functions.clone())?;
-        Ok(functions
-            .in_scope(&FunctionScope::OnType(type_id))
-            .chain(functions.in_scope(&crate::all_references()))
-            .filter_map(|(name, id)| Some((name.clone(), functions.get(id)?.callable.clone())))
-            .collect())
-    }
-
-    fn get_type_by_name(&self, type_name: &str) -> Option<ScriptTypeRegistration> {
-        let type_registry = self.type_registry();
-        let type_registry = type_registry.read();
-        type_registry
+    fn get_type_by_name(&self, type_name: &str) -> Result<Option<TypeByName>, CallError> {
+        let type_id = self
+            .type_registry()
+            .read()
             .get_with_type_path(type_name)
-            .map(|registration| ScriptTypeRegistration::new(Arc::new(registration.clone())))
-    }
-
-    fn get_type_registration(
-        &self,
-        registration: ScriptTypeRegistration,
-    ) -> Result<AnyTypeRegistration, CallError> {
-        let registration = match self.get_resource_type(registration)? {
-            Ok(res) => {
-                return Ok(Union::new_right(Union::new_right(Union::new_left(res))));
-            }
-            Err(registration) => registration,
-        };
-
-        let registration = match self.get_component_type(registration)? {
-            Ok(comp) => {
-                return Ok(Union::new_right(Union::new_left(comp)));
-            }
-            Err(registration) => registration,
-        };
-
-        let registration = match self.get_bundle_type(registration)? {
-            Ok(bundle) => {
-                return Ok(Union::new_right(Union::new_right(Union::new_right(bundle))));
-            }
-            Err(registration) => registration,
-        };
-
-        Ok(Union::new_left(registration))
-    }
-
-    fn get_type_registration_by_name(
-        &self,
-        type_name: String,
-    ) -> Result<Option<AnyTypeRegistration>, CallError> {
-        let val = self.get_type_by_name(&type_name);
-        Ok(match val {
-            Some(registration) => Some(self.get_type_registration(registration)?),
-            None => {
-                // try the script registered components
-                let components = self.component_registry();
-                let components = components.read();
-                // by full path (i.e. `script.game.Enemy`)
-                components
-                    .find(&type_name)
-                    .map(|c| Union::new_right(Union::new_left(c.registration.clone())))
-            }
-        })
-    }
-
-    fn get_resource_type(
-        &self,
-        registration: ScriptTypeRegistration,
-    ) -> Result<Result<ScriptResourceRegistration, ScriptTypeRegistration>, CallError> {
-        Ok(match self.get_resource_id(registration.type_id())? {
-            // Safety: the id was looked up by this registration's type id
-            Some(resource_id) => {
-                Ok(unsafe { ScriptResourceRegistration::new(registration, resource_id) })
-            }
-            None => Err(registration),
-        })
-    }
-
-    fn get_component_type(
-        &self,
-        registration: ScriptTypeRegistration,
-    ) -> Result<Result<ScriptComponentRegistration, ScriptTypeRegistration>, CallError> {
-        Ok(match self.get_component_id(registration.type_id())? {
-            // Safety: the id was looked up by this registration's type id
-            Some(comp_id) => Ok(unsafe { ScriptComponentRegistration::new(registration, comp_id) }),
-            None => Err(registration),
-        })
-    }
-
-    fn get_bundle_type(
-        &self,
-        registration: ScriptTypeRegistration,
-    ) -> Result<Result<ScriptBundleRegistration, ScriptTypeRegistration>, CallError> {
-        if registration
-            .type_registration()
-            .data::<ReflectBundle>()
-            .is_none()
-        {
-            return Ok(Err(registration));
+            .map(|registration| registration.type_id());
+        if let Some(type_id) = type_id {
+            return Ok(self
+                .script_schema()?
+                .schema
+                .type_index_of(type_id)
+                .map(UnionV::new_left));
         }
-        Ok(Ok(ScriptBundleRegistration::new(registration)))
+        // the components registered by scripts, by full path (i.e. `script.game.Enemy`)
+        let components = self.component_registry();
+        let components = components.read();
+        Ok(components
+            .get(type_name)
+            .map(|component| UnionV::new_right(component.component.clone())))
     }
 
-    fn script_function_registry(&'_ self) -> Ref<'_, AppScriptFunctionRegistry> {
-        #[allow(
-            clippy::unwrap_used,
-            reason = "internal domain boundary, enforced at creation of the guard"
-        )]
-        self.get_cached_registry().unwrap()
+    fn script_schema(&'_ self) -> Result<Ref<'_, ScriptSchema>, CallError> {
+        self.get_cached_registry()
+            .ok_or_else(|| CallError::message("the script functions aren't frozen yet"))
     }
 
     fn script_callback_runners(&'_ self) -> Ref<'_, AppScriptCallbackRunners> {
@@ -1288,13 +1017,6 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         self.get_cached_registry().unwrap()
     }
 
-    fn type_catalogue(&'_ self) -> Ref<'_, AppScriptTypeCatalogue> {
-        #[allow(
-            clippy::unwrap_used,
-            reason = "internal domain boundary, enforced at creation of the guard"
-        )]
-        self.get_cached_registry().unwrap()
-    }
 
     fn component_registry(&'_ self) -> Ref<'_, AppScriptComponentRegistry> {
         #[allow(
@@ -1329,14 +1051,14 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         namespace: &str,
         component_name: &str,
         allow_existing: bool,
-    ) -> Result<ScriptComponentRegistration, CallError> {
+    ) -> Result<ComponentType, CallError> {
         validate_script_namespace_and_name(namespace, component_name)?;
         let path = script_path(namespace, component_name);
         let component_registry = self.component_registry();
         let component_registry_read = component_registry.read();
         if let Some(existing) = component_registry_read.get(&path) {
             if allow_existing {
-                return Ok(existing.registration.clone());
+                return Ok(existing.component.clone());
             }
             return Err(CallError::unsupported_operation(
                 None,
@@ -1390,128 +1112,82 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             w.register_component_with_descriptor(descriptor)
         })?;
         drop(component_registry_read);
-        let mut component_registry = component_registry.write();
-
         // Safety: the component was just registered with a `DynamicComponent` layout
-        let mut registration = unsafe {
-            ScriptComponentRegistration::new(
-                ScriptTypeRegistration::new(Arc::new(
-                    <DynamicComponent as GetTypeRegistration>::get_type_registration(),
-                )),
-                component_id,
-            )
-        };
-        registration.script_namespace = Some(namespace.to_owned());
-
-        let component_info = DynamicComponentInfo {
+        let component = unsafe {
+            ComponentType::script_component(&self.script_schema()?.schema, component_id, &path)
+        }?;
+        component_registry.write().register(DynamicComponentInfo {
             name: component_name.to_owned(),
             namespace: namespace.to_owned(),
-            registration: registration.clone(),
-        };
-
-        component_registry.register(component_info);
-
-        // TODO: we should probably retrieve this from the registry, but I don't see what people would want to register on this type
-        // in addition to the existing registrations.
-        Ok(registration)
+            component: component.clone(),
+        });
+        Ok(component)
     }
 
     fn setup_cache_raw(
         attachment: CurrentScriptAttachment,
-        function_registry: AppScriptFunctionRegistry,
+        script_schema: Option<ScriptSchema>,
         schedule_registry: AppScheduleRegistry,
         component_registry: AppScriptComponentRegistry,
         callback_runners: AppScriptCallbackRunners,
-        type_catalogue: AppScriptTypeCatalogue,
     ) -> RegistryCache {
-        debug_assert_eq!(AppScriptFunctionRegistry::SLOT, 0);
+        debug_assert_eq!(ScriptSchema::SLOT, 0);
         debug_assert_eq!(AppScheduleRegistry::SLOT, 1);
         debug_assert_eq!(AppScriptComponentRegistry::SLOT, 2);
         debug_assert_eq!(CurrentScriptAttachment::SLOT, 3);
         debug_assert_eq!(AppScriptCallbackRunners::SLOT, 4);
-        debug_assert_eq!(AppScriptTypeCatalogue::SLOT, 5);
 
         [
-            Rc::new(RefCell::new(function_registry)),
+            schema_slot(script_schema),
             Rc::new(RefCell::new(schedule_registry)),
             Rc::new(RefCell::new(component_registry)),
             Rc::new(RefCell::new(attachment)),
             Rc::new(RefCell::new(callback_runners)),
-            Rc::new(RefCell::new(type_catalogue)),
         ]
     }
 
     fn setup_cache(world: &World, attachment: CurrentScriptAttachment) -> RegistryCache {
-        debug_assert_eq!(AppScriptFunctionRegistry::SLOT, 0);
-        debug_assert_eq!(AppScheduleRegistry::SLOT, 1);
-        debug_assert_eq!(AppScriptComponentRegistry::SLOT, 2);
-        debug_assert_eq!(CurrentScriptAttachment::SLOT, 3);
-        debug_assert_eq!(AppScriptCallbackRunners::SLOT, 4);
-        debug_assert_eq!(AppScriptTypeCatalogue::SLOT, 5);
-
-        [
-            Rc::new(RefCell::new(
-                world
-                    .get_resource::<AppScriptFunctionRegistry>()
-                    .cloned()
-                    .unwrap_or_default(),
-            )),
-            Rc::new(RefCell::new(
-                world
-                    .get_resource::<AppScheduleRegistry>()
-                    .cloned()
-                    .unwrap_or_default(),
-            )),
-            Rc::new(RefCell::new(
-                world
-                    .get_resource::<AppScriptComponentRegistry>()
-                    .cloned()
-                    .unwrap_or_default(),
-            )),
-            Rc::new(RefCell::new(attachment)),
-            Rc::new(RefCell::new(
-                world
-                    .get_resource::<AppScriptCallbackRunners>()
-                    .cloned()
-                    .unwrap_or_default(),
-            )),
-            Rc::new(RefCell::new(
-                world
-                    .get_resource::<AppScriptTypeCatalogue>()
-                    .cloned()
-                    .unwrap_or_default(),
-            )),
-        ]
+        Self::setup_cache_raw(
+            attachment,
+            world.get_resource::<ScriptSchema>().cloned(),
+            world
+                .get_resource::<AppScheduleRegistry>()
+                .cloned()
+                .unwrap_or_default(),
+            world
+                .get_resource::<AppScriptComponentRegistry>()
+                .cloned()
+                .unwrap_or_default(),
+            world
+                .get_resource::<AppScriptCallbackRunners>()
+                .cloned()
+                .unwrap_or_default(),
+        )
     }
-
-    // /// Creates a system from a system builder and inserts it into the given schedule
-    // pub fn add_system<P: IntoScriptPluginParams>(
-    //     &self,
-    //     schedule: &ReflectSchedule,
-    //     builder: ScriptSystemBuilder,
-    // ) -> Result<ReflectSystem, CallError> {
-    //     debug!(
-    //         "Adding script system '{}' for script '{}' to schedule '{}'",
-    //         builder.name,
-    //         builder.attachment,
-    //         schedule.identifier()
-    //     );
-
-    //     builder.build::<P>(self.clone(), schedule)
-    // }
 }
 
-/// Fails unless `value` represents the registered type.
-fn expect_type(
-    registration: &ScriptTypeRegistration,
-    value: &dyn PartialReflect,
-) -> Result<(), CallError> {
+/// Fails unless `value` represents the type `expected`.
+fn expect_type(expected: TypeId, value: &dyn PartialReflect) -> Result<(), CallError> {
     let received = value.get_represented_type_info().map(|info| info.type_id());
-    if received == Some(registration.type_id()) {
+    if received == Some(expected) {
         Ok(())
     } else {
-        Err(CallError::type_mismatch(registration.type_id(), received))
+        Err(CallError::type_mismatch(expected, received))
     }
+}
+
+/// The type data `D` of the type `type_id`, or an error naming it.
+fn type_data<D: TypeData + Clone>(
+    world: &WorldAccessGuard<'_>,
+    type_id: TypeId,
+    name: &str,
+) -> Result<D, CallError> {
+    world
+        .type_registry()
+        .read()
+        .get_type_data::<D>(type_id)
+        .cloned()
+        .ok_or_else(|| CallError::missing_type_data(type_id, name.to_owned()))
 }
 
 /// Delivers an event to the callback of a script observer through the callback runners.
@@ -1546,9 +1222,14 @@ fn run_observer_callback(
     });
 }
 
-impl CachedRegistry for AppScriptFunctionRegistry {
-    const SLOT: usize = 0;
+/// The schema's cache slot: a placeholder before the freeze, so [`WorldExtensions::script_schema`] finds nothing.
+fn schema_slot(script_schema: Option<ScriptSchema>) -> Rc<RefCell<dyn std::any::Any>> {
+    match script_schema {
+        Some(script_schema) => Rc::new(RefCell::new(script_schema)),
+        None => Rc::new(RefCell::new(())),
+    }
 }
+
 impl CachedRegistry for AppScheduleRegistry {
     const SLOT: usize = 1;
 }
@@ -1577,22 +1258,24 @@ impl CachedRegistry for CurrentScriptAttachment {
 impl CachedRegistry for AppScriptCallbackRunners {
     const SLOT: usize = 4;
 }
-impl CachedRegistry for AppScriptTypeCatalogue {
-    const SLOT: usize = 5;
-}
 
 /// Default constructs an instance of the given type, using its `ReflectDefault` or `ReflectFromWorld` type data.
-pub(crate) fn default_instance(
-    world: WorldGuard,
-    registration: &TypeRegistration,
-) -> Result<Box<dyn Reflect>, CallError> {
-    if let Some(default_td) = registration.data::<ReflectDefault>() {
+pub(crate) fn default_instance(world: WorldGuard, type_id: TypeId) -> Result<Box<dyn Reflect>, CallError> {
+    let (default_td, from_world_td) = {
+        let registry = world.type_registry();
+        let registry = registry.read();
+        (
+            registry.get_type_data::<ReflectDefault>(type_id).cloned(),
+            registry.get_type_data::<ReflectFromWorld>(type_id).cloned(),
+        )
+    };
+    if let Some(default_td) = default_td {
         Ok(default_td.default())
-    } else if let Some(from_world_td) = registration.data::<ReflectFromWorld>() {
+    } else if let Some(from_world_td) = from_world_td {
         world.with_world_mut(|world| from_world_td.from_world(world))
     } else {
         Err(CallError::missing_type_data(
-            registration.type_id(),
+            type_id,
             "ReflectDefault or ReflectFromWorld".to_owned(),
         ))
     }
@@ -1601,164 +1284,121 @@ pub(crate) fn default_instance(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::{Bound, FunctionScope};
+    use bevy_asset::Handle;
     use bevy_reflect::Reflect;
     use std::sync::Arc;
     use test_utils::test_data::{
         CompWithDefaultAndComponentData, GetTestEntityId, SimpleStruct, TestBundle,
-        TestNestedBundle, TestResource, UnitStruct, setup_world,
+        TestNestedBundle, TestResource, setup_world,
     };
 
-    // TODO: member lookups move to the language glue (static members, variants, bound shared functions); port these
-    // against it once it exists
-    // #[test]
-    // fn lookup_type_function_prefers_own_functions_and_binds_shared_ones() {
-    //     use crate::function::namespace::NamespaceBuilder;
-    //
-    //     let mut world = setup_world(|_, _| {});
-    //     NamespaceBuilder::<StaticTypeRef>::new_unregistered(&mut world)
-    //         .register("describe", |_: StaticTypeRef| 1usize);
-    //     NamespaceBuilder::<SimpleStruct>::new_unregistered(&mut world)
-    //         .register("describe", || 2usize);
-    //
-    //     let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
-    //     let world = WorldAccessGuard::new_exclusive(&mut world, cache);
-    //     let lookup_type_function =
-    //         |type_id, name| Lookups::with(&world, |lookups| lookups.type_function(type_id, name));
-    //
-    //     // shared functions have the type bound
-    //     let shared = lookup_type_function(TypeId::of::<SimpleTupleStruct>(), "describe").unwrap();
-    //     assert!(shared.info.arg_info.is_empty());
-    //     assert_eq!(
-    //         shared.info.namespace,
-    //         FunctionScope::OnType(TypeId::of::<SimpleTupleStruct>())
-    //     );
-    //
-    //     // functions on the type itself take priority
-    //     let own = lookup_type_function(TypeId::of::<SimpleStruct>(), "describe").unwrap();
-    //     assert_eq!(
-    //         own.info.namespace,
-    //         FunctionScope::OnType(TypeId::of::<SimpleStruct>())
-    //     );
-    //
-    //     assert!(lookup_type_function(TypeId::of::<SimpleStruct>(), "missing").is_err());
-    // }
-    //
-    // #[test]
-    // fn lookup_member_reaches_static_members_through_registrations_and_enum_functions_through_variants()
-    //  {
-    //     use crate::function::namespace::NamespaceBuilder;
-    //
-    //     let mut world = setup_world(|_, _| {});
-    //     NamespaceBuilder::<SimpleStruct>::new_unregistered(&mut world)
-    //         .register("describe", || 2usize);
-    //     NamespaceBuilder::<SimpleEnum>::new_unregistered(&mut world)
-    //         .register("describe", |_: R<SimpleEnum>| 3usize);
-    //
-    //     let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
-    //     let world = WorldAccessGuard::new_exclusive(&mut world, cache);
-    //     let registration_of = |type_id: TypeId| {
-    //         let registration = world.type_registry().read().get(type_id).unwrap().clone();
-    //         let registration = ScriptTypeRegistration::new(Arc::new(registration));
-    //         ReflectReference::new_allocated(registration)
-    //     };
-    //
-    //     // a registration, i.e. an entry of `import_namespace`, gives access to the static functions of its type
-    //     let registration = registration_of(TypeId::of::<SimpleStruct>());
-    //     let registration_type = TypeId::of::<ScriptTypeRegistration>();
-    //     let Ok(ScriptValue::Function(function)) =
-    //         world.lookup_member(&registration, registration_type, "describe")
-    //     else {
-    //         panic!("expected the static function of the registered type")
-    //     };
-    //     assert_eq!(
-    //         function.info.namespace,
-    //         FunctionScope::OnType(TypeId::of::<SimpleStruct>())
-    //     );
-    //     // the functions of the registration itself still come first
-    //     assert!(
-    //         world
-    //             .lookup_member(&registration, registration_type, "missing")
-    //             .is_err()
-    //     );
-    //
-    //     // and to its enum variants
-    //     let enum_registration = registration_of(TypeId::of::<SimpleEnum>());
-    //     let Ok(ScriptValue::Reference(variant)) =
-    //         world.lookup_member(&enum_registration, registration_type, "Unit")
-    //     else {
-    //         panic!("expected the variant of the registered enum")
-    //     };
-    //
-    //     // a variant gives access to the functions of its enum
-    //     let Ok(ScriptValue::Function(function)) =
-    //         world.lookup_member(&variant, TypeId::of::<EnumVariantRef>(), "describe")
-    //     else {
-    //         panic!("expected the function of the enum")
-    //     };
-    //     assert_eq!(
-    //         function.info.namespace,
-    //         FunctionScope::OnType(TypeId::of::<SimpleEnum>())
-    //     );
-    // }
-    //
-    // #[test]
-    // fn function_registry_is_not_read_while_functions_run() {
-    //     use crate::function::namespace::NamespaceBuilder;
-    //     use std::time::Duration;
-    //
-    //     let mut world = setup_world(|_, _| {});
-    //     let lock = world
-    //         .get_resource_or_init::<AppScriptFunctionRegistry>()
-    //         .0
-    //         .0
-    //         .clone();
-    //     // a writer queued on another thread blocks new reads, so a read held by the caller would deadlock this one
-    //     NamespaceBuilder::<SimpleStruct>::new_unregistered(&mut world).register("op", move || {
-    //         let writer = lock.clone();
-    //         std::thread::spawn(move || drop(writer.write()));
-    //         std::thread::sleep(Duration::from_millis(50));
-    //         lock.try_read_for(Duration::from_secs(1)).is_some()
-    //     });
-    //
-    //     let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
-    //     WorldAccessGuard::with_static_guard(&mut world, cache, |world| {
-    //         let ctx = FunctionCallContext::new(bevy_mod_scripting_asset::Language::Unknown);
-    //         let result = world.call_operator(TypeId::of::<SimpleStruct>(), "op", vec![], ctx);
-    //         assert!(matches!(result, Ok(ScriptValue::Bool(true))), "{result:?}");
-    //     });
-    // }
-    //
-    // #[test]
-    // fn lookup_static_member_finds_variants_after_functions() {
-    //     use crate::function::namespace::NamespaceBuilder;
-    //
-    //     let mut world = setup_world(|_, _| {});
-    //     NamespaceBuilder::<SimpleEnum>::new_unregistered(&mut world).register("Struct", || 1usize);
-    //
-    //     let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
-    //     let world = WorldAccessGuard::new_exclusive(&mut world, cache);
-    //     let enum_id = TypeId::of::<SimpleEnum>();
-    //
-    //     // a variant is a reference to a variant ref value
-    //     assert!(matches!(
-    //         world.lookup_static_member(enum_id, "Unit"),
-    //         Ok(ScriptValue::Reference(_))
-    //     ));
-    //
-    //     // functions take priority
-    //     assert!(matches!(
-    //         world.lookup_static_member(enum_id, "Struct"),
-    //         Ok(ScriptValue::Function(_))
-    //     ));
-    //
-    //     assert!(world.lookup_static_member(enum_id, "Missing").is_err());
-    //     // not an enum
-    //     assert!(
-    //         world
-    //             .lookup_static_member(TypeId::of::<SimpleStruct>(), "Unit")
-    //             .is_err()
-    //     );
-    // }
+    #[test]
+    fn lookup_prefers_own_functions_then_variants_then_groups() {
+        use crate::{
+            EnumVariant, FunctionGroup, LookupOn, Receiver, ScriptMember,
+            function::namespace::NamespaceBuilder, lookup, members_on,
+        };
+        use test_utils::test_data::{SimpleEnum, SimpleTupleStruct};
+
+        enum TypeGroup {}
+        enum VariantGroup {}
+        enum ValueGroup {}
+        let group = |receiver| FunctionGroup {
+            name: "test".into(),
+            receiver,
+            applies_to: None,
+            docs: None,
+        };
+        let mut world = setup_world(|_, _| {});
+        NamespaceBuilder::<TypeGroup>::group(&mut world, group(Receiver::Type))
+            .register("describe", |_: TypeIndex| 1usize)
+            .register("Unit", |_: TypeIndex| 1usize);
+        NamespaceBuilder::<VariantGroup>::group(&mut world, group(Receiver::Variant))
+            .register("describe", |_: EnumVariant| 1usize);
+        NamespaceBuilder::<ValueGroup>::group(&mut world, group(Receiver::Value))
+            .register("value_only", |_: Reference| 1usize);
+        NamespaceBuilder::<SimpleStruct>::new_unregistered(&mut world)
+            .register("describe", || 2usize);
+        NamespaceBuilder::<SimpleEnum>::new_unregistered(&mut world).register("Struct", || 1usize);
+        let script_schema = frozen(&mut world);
+        let index_of = |type_id| script_schema.schema.type_index_of(type_id).unwrap();
+        let symbol = |name| script_schema.symbol(name).unwrap();
+        // names no member has aren't symbols
+        let on_type = |type_id, name| {
+            let name = script_schema.symbol(name)?;
+            lookup(&script_schema, LookupOn::Type(index_of(type_id)), name)
+        };
+        let scope_of = |member| match member {
+            Some(ScriptMember::Function(function) | ScriptMember::Shared { function, .. }) => {
+                script_schema.functions.get(function).unwrap().scope.clone()
+            }
+            member => panic!("not a function: {member:?}"),
+        };
+
+        // functions of groups on types are bound to the type
+        let tuple_struct = index_of(TypeId::of::<SimpleTupleStruct>());
+        let shared = on_type(TypeId::of::<SimpleTupleStruct>(), "describe");
+        assert!(
+            matches!(shared, Some(ScriptMember::Shared { bound: Bound::Type(type_index), .. }) if type_index == tuple_struct)
+        );
+        assert_eq!(
+            scope_of(shared),
+            FunctionScope::Group(TypeId::of::<TypeGroup>())
+        );
+        // functions on the type itself take priority
+        assert_eq!(
+            scope_of(on_type(TypeId::of::<SimpleStruct>(), "describe")),
+            FunctionScope::OnType(TypeId::of::<SimpleStruct>())
+        );
+        assert_eq!(on_type(TypeId::of::<SimpleStruct>(), "missing"), None);
+
+        // variants come after the type's own functions, before groups
+        let enum_id = TypeId::of::<SimpleEnum>();
+        let Some(ScriptMember::Variant(unit)) = on_type(enum_id, "Unit") else {
+            panic!("expected the variant")
+        };
+        assert!(matches!(
+            on_type(enum_id, "Struct"),
+            Some(ScriptMember::Function(_))
+        ));
+        // not an enum, so the group's
+        assert!(matches!(
+            on_type(TypeId::of::<SimpleStruct>(), "Unit"),
+            Some(ScriptMember::Shared { .. })
+        ));
+
+        // functions of groups on variants are bound to the variant
+        let on_variant = lookup(&script_schema, LookupOn::Variant(unit), symbol("describe"));
+        assert!(
+            matches!(on_variant, Some(ScriptMember::Shared { bound: Bound::Variant(variant), .. }) if variant == unit)
+        );
+        assert_eq!(
+            scope_of(on_variant),
+            FunctionScope::Group(TypeId::of::<VariantGroup>())
+        );
+
+        // functions of groups on values are methods of values, not of types
+        let simple_struct = index_of(TypeId::of::<SimpleStruct>());
+        assert_eq!(
+            scope_of(lookup(&script_schema, LookupOn::Value(simple_struct), symbol("value_only"))),
+            FunctionScope::Group(TypeId::of::<ValueGroup>())
+        );
+        assert_eq!(on_type(TypeId::of::<SimpleStruct>(), "value_only"), None);
+
+        // listing gives what looking up each name gives
+        for on in [
+            LookupOn::Type(index_of(enum_id)),
+            LookupOn::Value(simple_struct),
+            LookupOn::Variant(unit),
+        ] {
+            let members: Vec<_> = members_on(&script_schema, on).collect();
+            assert!(!members.is_empty());
+            for (name, member) in members {
+                assert_eq!(lookup(&script_schema, on, name), Some(member));
+            }
+        }
+    }
 
     /// Freezes the world's functions and types, see [`ScriptSchema::freeze`].
     fn frozen(world: &mut World) -> ScriptSchema {
@@ -1766,37 +1406,53 @@ mod test {
         world.resource::<ScriptSchema>().clone()
     }
 
+    /// A guard of the world, frozen first unless it already is: the param types are built from the schema.
     fn make_guard(world: &mut World) -> WorldAccessGuard<'_> {
+        if !world.contains_resource::<ScriptSchema>() {
+            // backs script components, as registered by `DynamicScriptComponentPlugin`
+            world
+                .resource::<bevy_ecs::reflect::AppTypeRegistry>()
+                .write()
+                .register::<DynamicComponent>();
+            ScriptSchema::freeze(world);
+        }
         let cache = WorldAccessGuard::setup_cache(world, CurrentScriptAttachment::empty());
         WorldAccessGuard::new_exclusive(world, cache)
     }
 
-    fn comp_reg<C: Component + Reflect>(
-        guard: &WorldAccessGuard<'_>,
-    ) -> ScriptComponentRegistration {
+    fn comp_reg<C: Component + Reflect>(guard: &WorldAccessGuard<'_>) -> ComponentType {
+        ComponentType::of_type::<C>(&guard.script_schema().unwrap().schema).unwrap()
+    }
+
+    fn res_reg<R: Resource + Reflect>(guard: &WorldAccessGuard<'_>) -> ResourceType {
+        ResourceType::of(
+            &guard.script_schema().unwrap().schema,
+            &guard.type_registry().read(),
+            type_index::<R>(guard),
+        )
+        .unwrap()
+    }
+
+    /// The type index of `T` in the frozen schema
+    fn type_index<T: 'static>(guard: &WorldAccessGuard<'_>) -> TypeIndex {
         guard
-            .get_component_type(guard.get_type_by_name(std::any::type_name::<C>()).unwrap())
+            .script_schema()
             .unwrap()
+            .schema
+            .type_index_of(TypeId::of::<T>())
             .unwrap()
     }
 
-    fn res_reg<R: Resource + Reflect>(guard: &WorldAccessGuard<'_>) -> ScriptResourceRegistration {
-        guard
-            .get_resource_type(guard.get_type_by_name(std::any::type_name::<R>()).unwrap())
-            .unwrap()
-            .unwrap()
-    }
-
-    // ── spawn / is_valid_entity / has_entity ──────────────────────────────────
+    // ── spawn / has_entity ──────────────────────────────────
 
     #[test]
     fn spawn_produces_valid_entity() {
         let mut world = setup_world(|_, _| {});
         let guard = make_guard(&mut world);
         let e = guard.spawn().unwrap();
-        assert!(guard.is_valid_entity(e).unwrap());
+        assert!(guard.has_entity(e).unwrap());
         assert_eq!(
-            guard.is_valid_entity(e).unwrap(),
+            guard.has_entity(e).unwrap(),
             guard.has_entity(e).unwrap()
         );
     }
@@ -1809,7 +1465,7 @@ mod test {
         let guard = make_guard(&mut world);
         let e = guard.spawn().unwrap();
         guard.despawn(e).unwrap();
-        assert!(!guard.is_valid_entity(e).unwrap());
+        assert!(!guard.has_entity(e).unwrap());
     }
 
     #[test]
@@ -1831,8 +1487,8 @@ mod test {
         let child = guard.spawn().unwrap();
         guard.push_children(parent, &[child]).unwrap();
         guard.despawn_recursive(parent).unwrap();
-        assert!(!guard.is_valid_entity(parent).unwrap());
-        assert!(!guard.is_valid_entity(child).unwrap());
+        assert!(!guard.has_entity(parent).unwrap());
+        assert!(!guard.has_entity(child).unwrap());
     }
 
     #[test]
@@ -1843,8 +1499,8 @@ mod test {
         let child = guard.spawn().unwrap();
         guard.push_children(parent, &[child]).unwrap();
         guard.despawn_descendants(parent).unwrap();
-        assert!(guard.is_valid_entity(parent).unwrap());
-        assert!(!guard.is_valid_entity(child).unwrap());
+        assert!(guard.has_entity(parent).unwrap());
+        assert!(!guard.has_entity(child).unwrap());
     }
 
     // ── component CRUD ────────────────────────────────────────────────────────
@@ -1852,126 +1508,49 @@ mod test {
     #[test]
     fn add_default_has_get_remove_component_roundtrip() {
         let mut world = setup_world(|_, _| {});
-        let script_schema = frozen(&mut world);
+        ScriptSchema::freeze(&mut world);
         let guard = make_guard(&mut world);
         let e = guard.spawn().unwrap();
         let reg = comp_reg::<CompWithDefaultAndComponentData>(&guard);
-        let schema = &script_schema.schema;
 
-        assert!(!guard.has_component(e, reg.component_id).unwrap());
-        assert!(
-            guard
-                .get_component(schema, e, reg.clone())
-                .unwrap()
-                .is_none()
-        );
+        assert!(!guard.has_component(e, reg.clone()).unwrap());
+        assert!(guard.get_component(e, reg.clone()).unwrap().is_none());
 
         guard.add_default_component(e, reg.clone()).unwrap();
 
-        assert!(guard.has_component(e, reg.component_id).unwrap());
-        assert!(
-            guard
-                .get_component(schema, e, reg.clone())
-                .unwrap()
-                .is_some()
-        );
+        assert!(guard.has_component(e, reg.clone()).unwrap());
+        assert!(guard.get_component(e, reg.clone()).unwrap().is_some());
 
         guard.remove_component(e, reg.clone()).unwrap();
 
-        assert!(!guard.has_component(e, reg.component_id).unwrap());
+        assert!(!guard.has_component(e, reg).unwrap());
     }
 
     // ── with_component access-map: all four conflict cases ────────────────────
 
     #[test]
-    fn with_component_read_read_succeeds() {
+    fn with_component_reads_share_and_writes_conflict() {
+        type C = CompWithDefaultAndComponentData;
         let mut world = setup_world(|_, _| {});
         let guard = make_guard(&mut world);
         let e = guard.spawn().unwrap();
         guard
-            .add_default_component(e, comp_reg::<CompWithDefaultAndComponentData>(&guard))
+            .add_default_component(e, comp_reg::<C>(&guard))
             .unwrap();
 
         // two shared borrows of the same component must not conflict
-        let result = guard.with_component(e, |_: Option<&CompWithDefaultAndComponentData>| {
-            guard.with_component(e, |_: Option<&CompWithDefaultAndComponentData>| ())
-        });
+        let result =
+            guard.with_component(e, |_: Option<&C>| guard.with_component(e, |_: Option<&C>| ()));
         assert!(result.unwrap().is_ok());
-    }
 
-    #[test]
-    fn with_component_write_read_conflicts() {
-        let mut world = setup_world(|_, _| {});
-        let guard = make_guard(&mut world);
-        let e = guard.spawn().unwrap();
-        guard
-            .add_default_component(e, comp_reg::<CompWithDefaultAndComponentData>(&guard))
-            .unwrap();
-
-        let result =
-            guard.with_component_mut(e, |_: Option<Mut<CompWithDefaultAndComponentData>>| {
-                guard.with_component(e, |_: Option<&CompWithDefaultAndComponentData>| ())
-            });
-        assert!(result.unwrap().is_err());
-    }
-
-    #[test]
-    fn with_component_read_write_conflicts() {
-        let mut world = setup_world(|_, _| {});
-        let guard = make_guard(&mut world);
-        let e = guard.spawn().unwrap();
-        guard
-            .add_default_component(e, comp_reg::<CompWithDefaultAndComponentData>(&guard))
-            .unwrap();
-
-        let result = guard.with_component(e, |_: Option<&CompWithDefaultAndComponentData>| {
-            guard.with_component_mut(e, |_: Option<Mut<CompWithDefaultAndComponentData>>| ())
+        // a write excludes reads, and changes the component
+        let result = guard.with_component_mut(e, |c: Option<Mut<C>>| {
+            c.unwrap().0 = "written".to_owned();
+            guard.with_component(e, |_: Option<&C>| ())
         });
         assert!(result.unwrap().is_err());
-    }
-
-    #[test]
-    fn with_component_write_write_conflicts() {
-        let mut world = setup_world(|_, _| {});
-        let guard = make_guard(&mut world);
-        let e = guard.spawn().unwrap();
-        guard
-            .add_default_component(e, comp_reg::<CompWithDefaultAndComponentData>(&guard))
-            .unwrap();
-
-        let result =
-            guard.with_component_mut(e, |_: Option<Mut<CompWithDefaultAndComponentData>>| {
-                guard.with_component_mut(e, |_: Option<Mut<CompWithDefaultAndComponentData>>| ())
-            });
-        assert!(result.unwrap().is_err());
-    }
-
-    // ── with_or_insert_component_mut ─────────────────────────────────────────
-
-    #[test]
-    fn with_or_insert_inserts_when_absent_and_mutates_when_present() {
-        let mut world = setup_world(|_, _| {});
-        let guard = make_guard(&mut world);
-        let e = guard.spawn().unwrap();
-
-        // absent: inserts default then applies mutation
-        guard
-            .with_or_insert_component_mut(e, |c: &mut UnitStruct| {
-                let _ = c;
-            })
-            .unwrap();
-        assert!(
-            guard
-                .has_component(e, comp_reg::<UnitStruct>(&guard).component_id)
-                .unwrap()
-        );
-
-        // present: mutates existing value
-        guard
-            .with_or_insert_component_mut(e, |c: &mut UnitStruct| {
-                let _ = c;
-            })
-            .unwrap();
+        let value = guard.with_component(e, |c: Option<&C>| c.unwrap().0.clone());
+        assert_eq!(value.unwrap(), "written");
     }
 
     // ── resource operations ───────────────────────────────────────────────────
@@ -1982,27 +1561,18 @@ mod test {
         let script_schema = frozen(&mut world);
         let guard = make_guard(&mut world);
         let reg = res_reg::<TestResource>(&guard);
-        let schema = &script_schema.schema;
 
-        assert!(guard.has_resource(reg.resource_id).unwrap());
-        assert!(
-            guard
-                .get_resource(schema, reg.resource_id)
-                .unwrap()
-                .is_some()
-        );
+        assert!(guard.has_resource(reg).unwrap());
+        let ref_ = guard.get_resource(reg).unwrap().unwrap();
 
-        guard.remove_resource(reg.clone()).unwrap();
+        guard.remove_resource(reg).unwrap();
 
-        assert!(!guard.has_resource(reg.resource_id).unwrap());
-        // this might be unexpected but the resource component ID persists for some reason
-        // I guess it gets re-used if the resource is re-inserted, but
-        // the reference will fail
-        let ref_ = guard
-            .get_resource(schema, reg.resource_id)
-            .unwrap()
+        assert!(!guard.has_resource(reg).unwrap());
+        assert!(guard.get_resource(reg).unwrap().is_none());
+        // references made before the removal fail
+        let frame = script_schema
+            .frame(guard, bevy_mod_scripting_asset::Language::Unknown)
             .unwrap();
-        let frame = script_schema.frame(guard).unwrap();
         assert!(crate::with_reflect(&frame, &ref_, |_| Ok(())).is_err());
     }
 
@@ -2104,58 +1674,31 @@ mod test {
     // ── type registry helpers ─────────────────────────────────────────────────
 
     #[test]
-    fn get_type_by_name_known_and_unknown() {
+    fn get_type_by_name_and_param_types_classify_correctly() {
         let mut world = setup_world(|_, _| {});
         let guard = make_guard(&mut world);
-        assert!(
-            guard
-                .get_type_by_name("test_utils::test_data::SimpleStruct")
-                .is_some()
+        let simple = guard
+            .get_type_by_name("test_utils::test_data::SimpleStruct")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            simple.into_left().ok(),
+            Some(type_index::<SimpleStruct>(&guard))
         );
-        assert!(guard.get_type_by_name("NoSuchType_XYZ").is_none());
-    }
+        assert!(guard.get_type_by_name("NoSuchType_XYZ").unwrap().is_none());
 
-    #[test]
-    fn get_type_registration_classifies_correctly() {
-        let mut world = setup_world(|_, _| {});
-        let guard = make_guard(&mut world);
-
-        let plain = guard
-            .get_type_registration(guard.get_type_by_name("usize").unwrap())
-            .unwrap();
-        assert!(plain.is_left());
-
-        // component → Right(Left(_))
-        let comp = guard
-            .get_type_registration(
-                guard
-                    .get_type_by_name("test_utils::test_data::CompWithDefaultAndComponentData")
-                    .unwrap(),
-            )
-            .unwrap();
-        assert!(comp.into_right().unwrap().is_left());
-
-        // resource → Right(Right(_))
-        let res = guard
-            .get_type_registration(
-                guard
-                    .get_type_by_name("test_utils::test_data::TestResource")
-                    .unwrap(),
-            )
-            .unwrap();
-        assert!(res.into_right().unwrap().is_right());
-    }
-
-    #[test]
-    fn get_type_registration_by_name_unknown_returns_none() {
-        let mut world = setup_world(|_, _| {});
-        let guard = make_guard(&mut world);
-        assert!(
-            guard
-                .get_type_registration_by_name("NoSuchType_XYZ".to_owned())
-                .unwrap()
-                .is_none()
-        );
+        let script_schema = guard.script_schema().unwrap();
+        let schema = &script_schema.schema;
+        let registry = guard.type_registry();
+        let registry = registry.read();
+        let component = type_index::<CompWithDefaultAndComponentData>(&guard);
+        let resource = type_index::<TestResource>(&guard);
+        assert!(ComponentType::of(schema, component).is_ok());
+        assert!(ComponentType::of(schema, type_index::<usize>(&guard)).is_err());
+        assert!(ResourceType::of(schema, &registry, resource).is_ok());
+        assert!(ResourceType::of(schema, &registry, component).is_err());
+        assert!(BundleType::of(schema, &registry, type_index::<TestBundle>(&guard)).is_ok());
+        assert!(BundleType::of(schema, &registry, resource).is_err());
     }
 
     // ── dynamic component registration ────────────────────────────────────────
@@ -2182,70 +1725,43 @@ mod test {
     }
 
     #[test]
-    fn type_namespaces_default_to_the_crate_and_can_be_overridden() {
-        use crate::{AppScriptTypeCatalogue, ScriptNamespace};
+    fn type_catalogue_indexes_namespaces_and_suggests_similar_ones() {
+        use crate::{ScriptNamespace, similar_namespaces};
 
         #[derive(Reflect)]
         struct DefaultNs;
         #[derive(Reflect)]
-        struct OverriddenNs;
+        struct InTransform;
 
         let mut world = setup_world(|_, registry| {
             registry.register::<DefaultNs>();
-            registry.register::<OverriddenNs>();
-            registry.register_type_data_with::<OverriddenNs, ScriptNamespace, _>("custom");
+            registry.register::<InTransform>();
+            registry.register_type_data_with::<InTransform, ScriptNamespace, _>("bevy_transform");
         });
-        let guard = make_guard(&mut world);
-        let catalogue = AppScriptTypeCatalogue::default()
-            .get(guard.clone())
-            .unwrap();
+        let script_schema = frozen(&mut world);
+        let catalogue = &script_schema.types;
 
         // defined in this crate's test module
-        let default = catalogue.get_by_short_name("DefaultNs").unwrap();
-        assert_eq!(&*default.namespace, "bevy_mod_scripting_bindings");
-        let overridden = catalogue.get_by_short_name("OverriddenNs").unwrap();
-        assert_eq!(&*overridden.namespace, "custom");
-
-        assert!(catalogue.namespaces().any(|n| n == "custom"));
-        let in_custom: Vec<_> = catalogue.iter_namespace("custom").collect();
-        assert_eq!(in_custom.len(), 1);
-        assert_eq!(&*in_custom[0].short_name, "OverriddenNs");
-        assert_eq!(catalogue.iter_namespace("does_not_exist").count(), 0);
-    }
-
-    #[test]
-    fn namespace_views_and_suggestions() {
-        use crate::{AppScriptTypeCatalogue, ScriptNamespace};
-
-        #[derive(Reflect)]
-        struct InTransform;
-        #[derive(Reflect)]
-        struct InEcs;
-
-        let mut world = setup_world(|_, registry| {
-            registry.register::<InTransform>();
-            registry.register::<InEcs>();
-            registry.register_type_data_with::<InTransform, ScriptNamespace, _>("bevy_transform");
-            registry.register_type_data_with::<InEcs, ScriptNamespace, _>("bevy_ecs");
-        });
-        let guard = make_guard(&mut world);
-        let catalogue = AppScriptTypeCatalogue::default().get(guard).unwrap();
-
-        let view = catalogue.namespace_view("bevy_transform").unwrap();
-        assert!(view.contains_key("InTransform"));
-        assert!(!view.contains_key("InEcs"));
-        assert!(catalogue.namespace_view("nope").is_none());
-
+        let default_ns = catalogue
+            .types_in("bevy_mod_scripting_bindings")
+            .find(|(name, _)| *name == "DefaultNs")
+            .map(|(_, type_index)| type_index);
         assert_eq!(
-            catalogue.similar_namespaces("bevy_transfrom"),
-            vec!["bevy_transform"]
+            default_ns,
+            script_schema.schema.type_index_of(TypeId::of::<DefaultNs>())
         );
+        let in_transform: Vec<_> = catalogue
+            .types_in("bevy_transform")
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(in_transform, ["InTransform"]);
+        assert_eq!(catalogue.types_in("does_not_exist").count(), 0);
+
+        let similar = |requested| similar_namespaces(requested, catalogue.namespaces());
+        assert_eq!(similar("bevy_transfrom"), ["bevy_transform"]);
         // substrings count as similar
-        assert_eq!(
-            catalogue.similar_namespaces("transform"),
-            vec!["bevy_transform"]
-        );
-        assert!(catalogue.similar_namespaces("zzzzzzzzzzzz").is_empty());
+        assert_eq!(similar("transform"), ["bevy_transform"]);
+        assert!(similar("zzzzzzzzzzzz").is_empty());
     }
 
     #[test]
@@ -2270,60 +1786,6 @@ mod test {
             .and_then(|r| r.data::<ScriptNamespace>())
             .unwrap();
         assert_eq!(namespace.0, "first");
-    }
-
-    #[test]
-    fn type_catalogue_is_shared_and_refreshes_on_new_types() {
-        use crate::AppScriptTypeCatalogue;
-
-        #[derive(Reflect)]
-        struct LateType;
-
-        let mut world = setup_world(|_, _| {});
-        let registry = world
-            .resource::<bevy_ecs::reflect::AppTypeRegistry>()
-            .clone();
-        let catalogue = AppScriptTypeCatalogue::default();
-        let guard = make_guard(&mut world);
-
-        let first = catalogue.get(guard.clone()).unwrap();
-        let again = catalogue.get(guard.clone()).unwrap();
-        assert!(
-            Arc::ptr_eq(&first, &again),
-            "unchanged world must reuse the catalogue"
-        );
-        assert!(first.get_by_short_name("LateType").is_none());
-
-        registry.write().register::<LateType>();
-        let refreshed = catalogue.get(guard).unwrap();
-        assert!(!Arc::ptr_eq(&first, &refreshed));
-        assert!(refreshed.get_by_short_name("LateType").is_some());
-    }
-
-    #[test]
-    fn script_registrations_enter_catalogue_and_bump_generation_once() {
-        use crate::AppScriptTypeCatalogue;
-
-        let mut world = setup_world(|_, _| {});
-        let catalogue = AppScriptTypeCatalogue::default();
-        let guard = make_guard(&mut world);
-        let generation = || guard.component_registry().read().generation();
-
-        let start = generation();
-        guard
-            .register_script_component("script.test", "CatalogueComp", false)
-            .unwrap();
-        assert_eq!(generation(), start + 1);
-
-        // returning an existing registration must not look like a change
-        guard
-            .register_script_component("script.test", "CatalogueComp", true)
-            .unwrap();
-        assert_eq!(generation(), start + 1);
-
-        let built = catalogue.get(guard.clone()).unwrap();
-        let comp = built.get_by_short_name("CatalogueComp").unwrap();
-        assert_eq!(comp.namespace.as_ref(), "script.test");
     }
 
     #[test]
@@ -2432,7 +1894,7 @@ mod test {
             .register_script_component("script.two", "Same", false)
             .unwrap();
         assert_ne!(
-            a.component_id, b.component_id,
+            a.component_id(), b.component_id(),
             "different namespaces, different components"
         );
         assert!(
@@ -2442,19 +1904,17 @@ mod test {
         );
 
         // lookups work by full path only
-        let by_path = guard
-            .get_type_registration_by_name("script.two.Same".to_owned())
-            .unwrap();
-        assert!(by_path.is_some());
-        let by_name = guard
-            .get_type_registration_by_name("Same".to_owned())
-            .unwrap();
-        assert!(by_name.is_none());
+        let by_path = guard.get_type_by_name("script.two.Same").unwrap().unwrap();
+        assert_eq!(
+            by_path.into_left().unwrap_err().component_id(),
+            b.component_id()
+        );
+        assert!(guard.get_type_by_name("Same").unwrap().is_none());
         let registry = guard.component_registry();
         let registry = registry.read();
-        assert!(registry.find("Same").is_none());
+        assert!(registry.get("Same").is_none());
         assert_eq!(
-            registry.find("script.two.Same").unwrap().namespace,
+            registry.get("script.two.Same").unwrap().namespace,
             "script.two"
         );
     }
@@ -2651,13 +2111,13 @@ mod test {
         let second = guard
             .register_script_component("script.test", "MyDynComp", true)
             .unwrap();
-        assert_eq!(first.component_id, second.component_id);
+        assert_eq!(first.component_id(), second.component_id());
 
         // a fresh name is still registered normally with the flag set
         let other = guard
             .register_script_component("script.test", "OtherDynComp", true)
             .unwrap();
-        assert_ne!(first.component_id, other.component_id);
+        assert_ne!(first.component_id(), other.component_id());
     }
 
     #[test]
@@ -2682,7 +2142,7 @@ mod test {
 
         let data = guard
             .with_world_mut(|world| {
-                let ptr = world.get_by_id(entity, registration.component_id).unwrap();
+                let ptr = world.get_by_id(entity, registration.component_id()).unwrap();
                 // Safety: script components are always backed by `DynamicComponent`
                 let component = unsafe { ptr.deref::<DynamicComponent>() };
                 component
@@ -2698,15 +2158,13 @@ mod test {
 
     // ── bundles ───────────────────────────────────────────────────────────────
 
-    fn native_bundle_reg(guard: &WorldAccessGuard<'_>) -> ScriptBundleRegistration {
-        guard
-            .get_bundle_type(
-                guard
-                    .get_type_by_name("test_utils::test_data::TestBundle")
-                    .unwrap(),
-            )
-            .unwrap()
-            .unwrap()
+    fn native_bundle_reg(guard: &WorldAccessGuard<'_>) -> BundleType {
+        BundleType::of(
+            &guard.script_schema().unwrap().schema,
+            &guard.type_registry().read(),
+            type_index::<TestBundle>(guard),
+        )
+        .unwrap()
     }
 
     fn boxed<T: Reflect>(value: T) -> Box<dyn PartialReflect> {
@@ -2719,32 +2177,11 @@ mod test {
     }
 
     #[test]
-    fn native_bundle_is_classified_as_bundle() {
-        let mut world = setup_world(|_, _| {});
-        let guard = make_guard(&mut world);
-        let registration = guard
-            .get_type_registration(
-                guard
-                    .get_type_by_name("test_utils::test_data::TestBundle")
-                    .unwrap(),
-            )
-            .unwrap();
-        assert!(
-            registration
-                .into_right()
-                .unwrap()
-                .into_right()
-                .unwrap()
-                .is_right()
-        );
-    }
-
-    #[test]
     fn native_bundle_insert_and_spawn() {
         let mut world = setup_world(|_, _| {});
         let guard = make_guard(&mut world);
         let registration = native_bundle_reg(&guard);
-        let simple = comp_reg::<SimpleStruct>(&guard).component_id;
+        let simple = comp_reg::<SimpleStruct>(&guard);
 
         let entity = guard.spawn().unwrap();
         let value = boxed(TestBundle {
@@ -2752,7 +2189,7 @@ mod test {
             nested: TestNestedBundle::default(),
         });
         guard
-            .insert_bundle(entity, registration.clone(), value)
+            .insert_bundle(entity, registration, value)
             .unwrap();
         let comp = guard
             .with_component::<CompWithDefaultAndComponentData, _, _>(entity, |c| {
@@ -2761,7 +2198,7 @@ mod test {
             .unwrap();
         assert_eq!(comp, "bundled");
         // nested bundles are inserted too
-        assert!(guard.has_component(entity, simple).unwrap());
+        assert!(guard.has_component(entity, simple.clone()).unwrap());
 
         let value = boxed(TestBundle::default());
         let spawned = guard.spawn_bundle(registration, value).unwrap();
@@ -2783,14 +2220,14 @@ mod test {
     #[test]
     fn query_returns_only_matching_entities() {
         let mut world = setup_world(|_, _| {});
-        let script_schema = frozen(&mut world);
+        ScriptSchema::freeze(&mut world);
         let guard = make_guard(&mut world);
         let _without = guard.spawn().unwrap();
         let reg = comp_reg::<CompWithDefaultAndComponentData>(&guard);
         let mut builder = ScriptQueryBuilder::new();
         builder.with_components(vec![reg]);
 
-        let results = guard.query(&script_schema.schema, builder).unwrap();
+        let results = guard.query(builder).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(
             results[0].entity,
@@ -2805,10 +2242,7 @@ mod test {
         let mut world = setup_world(|_, _| {});
         let cache = WorldAccessGuard::setup_cache_raw(
             CurrentScriptAttachment::empty(),
-            world
-                .get_resource::<AppScriptFunctionRegistry>()
-                .cloned()
-                .unwrap_or_default(),
+            None,
             world
                 .get_resource::<AppScheduleRegistry>()
                 .cloned()
@@ -2818,7 +2252,6 @@ mod test {
                 .cloned()
                 .unwrap_or_default(),
             AppScriptCallbackRunners::default(),
-            AppScriptTypeCatalogue::default(),
         );
         let guard = WorldAccessGuard::new_exclusive(&mut world, cache);
         assert!(guard.spawn().is_ok());
@@ -2900,15 +2333,11 @@ mod test {
         fn observe<T: 'static>(
             guard: &WorldGuard,
             label: &str,
-            comp: &ScriptComponentRegistration,
+            comp: &ComponentType,
         ) {
-            let registry = guard.type_registry();
-            let registration = ScriptTypeRegistration::new(Arc::new(
-                registry.read().get(TypeId::of::<T>()).unwrap().clone(),
-            ));
             guard
                 .add_script_observer(
-                    registration,
+                    TypeId::of::<T>(),
                     vec![comp.clone()],
                     vec![],
                     label.to_owned(),
@@ -2954,17 +2383,10 @@ mod test {
         fn trigger_event_flushes_script_observer_callbacks() {
             let mut f = fixture();
             let guard = make_guard(&mut f.world);
-            let registry = guard.type_registry();
-            let registration = ScriptTypeRegistration::new(Arc::new(
-                registry
-                    .read()
-                    .get(TypeId::of::<ObsEvent>())
-                    .unwrap()
-                    .clone(),
-            ));
+            let registration = TypeId::of::<ObsEvent>();
             guard
                 .add_script_observer(
-                    registration.clone(),
+                    registration,
                     vec![],
                     vec![],
                     "event".to_owned(),
@@ -3026,10 +2448,8 @@ mod test {
             world
         }
 
-        fn registration<T: 'static>(guard: &WorldGuard) -> ScriptTypeRegistration {
-            let registry = guard.type_registry();
-            let registry = registry.read();
-            ScriptTypeRegistration::new(Arc::new(registry.get(TypeId::of::<T>()).unwrap().clone()))
+        fn registration<T: 'static>(_: &WorldGuard) -> TypeId {
+            TypeId::of::<T>()
         }
 
         #[test]
@@ -3079,7 +2499,7 @@ mod test {
             let registration = registration::<Plain>(&guard);
 
             let error = guard
-                .trigger_event(registration.clone(), copy(reference.as_ref()))
+                .trigger_event(registration, copy(reference.as_ref()))
                 .unwrap_err();
             assert!(error.to_string().contains("ReflectEvent"), "{error}");
             let error = guard
@@ -3112,7 +2532,7 @@ mod test {
 
             let nested = guard
                 .with_read_access(bevy_mod_scripting_world::WorldAccessRange::Global, || {
-                    guard.trigger_event(registration.clone(), copy(reference.as_ref()))
+                    guard.trigger_event(registration, copy(reference.as_ref()))
                 });
             assert!(matches!(nested, Ok(Err(_))));
             // the failed attempt must not leak any claim

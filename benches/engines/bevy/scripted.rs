@@ -105,7 +105,7 @@ impl<P: IntoScriptPluginParams> BenchPath for ScriptedPath<P> {
     fn setup(&mut self, app: &mut App, scenario: &Scenario) {
         app.add_plugins(BMSPlugin);
         // `import_namespace("bench").report_hit(entity, wall)`, the script -> engine call of S1
-        NamespaceBuilder::<NamespaceMembers>::in_namespace(app.world_mut(), "bench").register(
+        NamespaceBuilder::<()>::in_namespace(app.world_mut(), "bench").register(
             "report_hit",
             |ctxt: FunctionCallContext, entity: V<Entity>, wall: u8| -> Result<(), CallError> {
                 ctxt.world()?

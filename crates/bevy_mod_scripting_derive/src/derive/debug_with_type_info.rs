@@ -49,32 +49,6 @@ pub fn debug_with_type_info(input: proc_macro::TokenStream) -> proc_macro::Token
 
     let bms_display_path = &args.shared_args.bms_display_path;
 
-    // use DebugStruct, DebugTuple, DebugMap, DebugList etc from bevy_mod_scripting_display
-    // from the trait DebugWithTypeInfoBuilder trait on the formatter in implementing Debug i.e.:
-    // Extension methods for `std::fmt::Formatter` which create builders that
-    // / format values using `DebugWithTypeInfo`. These helpers mirror the
-    // / standard formatter builders (`debug_struct`, `debug_tuple`, etc.) but
-    // / ensure that fields, entries and keys/values are displayed through the
-    // / `DebugWithTypeInfo` adapter.
-    // pub trait DebugWithTypeInfoBuilder<'a, 'b: 'a> {
-    //     /// Start formatting a struct with the given name using type-aware
-    //     /// field formatting.
-    //     fn debug_struct_with_type_info(&'a mut self, name: &str) -> DebugStruct<'a, 'b>;
-
-    //     /// Start formatting a tuple-like value with the given name using
-    //     /// type-aware element formatting.
-    //     fn debug_tuple_with_type_info(&'a mut self, name: &str) -> DebugTuple<'a, 'b>;
-
-    //     /// Start formatting a list using type-aware entry formatting.
-    //     fn debug_list_with_type_info(&'a mut self) -> DebugList<'a, 'b>;
-
-    //     /// Start formatting a set using type-aware entry formatting.
-    //     fn debug_set_with_type_info(&'a mut self) -> DebugSet<'a, 'b>;
-
-    //     /// Start formatting a map using type-aware key/value formatting.
-    //     fn debug_map_with_type_info(&'a mut self) -> DebugMap<'a, 'b>;
-    // }
-
     let name = derive_input.ident;
     let name_str = name.to_string();
     let placeholder_ident = syn::Ident::new("_", Span::call_site());

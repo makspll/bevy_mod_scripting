@@ -9,8 +9,8 @@ use bevy_system_reflection::ReflectSystemSet;
 
 use crate::{
     AppScriptNamespaceMembers, CallError, FunctionCallContext, FunctionScope, IntoCallable, Rest,
-    Schema, ScriptNamedSet, ScriptSchema, ScriptTypeCatalogue, ScriptValue, V, WorldExtensions,
-    WorldGuard, script_path,
+    Schema, ScriptNamedSet, ScriptValue, V, WorldExtensions, WorldGuard, script_path,
+    similar_namespaces,
 };
 use bevy_mod_scripting_call::RegisteredFunction;
 
@@ -65,53 +65,51 @@ Arguments:
 pub fn import_namespace(ctxt: FunctionCallContext, path: &str) -> Result<ScriptValue, CallError> {
     profiling::function_scope!("import_namespace");
     let world = ctxt.world()?;
-    let functions = world.with_resource(|schema: &ScriptSchema| schema.functions.clone())?;
-    let namespace_functions = functions
-        .in_scope(&FunctionScope::Namespace(path.to_owned().into()))
-        .filter_map(|(name, id)| Some((name.to_string(), functions.get(id)?.callable.clone())))
-        .collect::<Vec<_>>();
-    let catalogue = world.type_catalogue().clone().get(world.clone())?;
-    let types = catalogue.namespace_view(path);
-    let (exports, events, system_sets) = {
-        let registry = world.component_registry();
-        let registry = registry.read();
-        let exports = registry
-            .iter_exports_in(path)
-            .map(|e| e.name.clone())
-            .collect::<Vec<_>>();
-        let events = registry
-            .iter_events_in(path)
-            .map(|(name, event)| (name.to_owned(), event.clone()))
-            .collect::<Vec<_>>();
-        let system_sets = registry
-            .iter_system_sets_in(path)
-            .map(|(set_path, name)| (name.to_owned(), set_path.to_owned()))
-            .collect::<Vec<_>>();
-        (exports, events, system_sets)
-    };
+    let mut table = HashMap::<String, ScriptValue>::default();
+    {
+        let script_schema = world.script_schema()?;
+        let functions = &script_schema.functions;
+        for (name, id) in functions.in_scope(&FunctionScope::Namespace(path.to_owned().into())) {
+            if let Some(function) = functions.get(id) {
+                table.insert(name.to_string(), ScriptValue::Function(function.callable.clone()));
+            }
+        }
+        for (name, type_index) in script_schema.types.types_in(path) {
+            table.insert(name.to_owned(), ScriptValue::Type(type_index));
+        }
+    }
     let members = world
         .with_resource(|members: &AppScriptNamespaceMembers| members.read().get(path).cloned())
         .ok()
         .flatten();
-    if types.is_none()
-        && exports.is_empty()
-        && events.is_empty()
-        && system_sets.is_empty()
-        && members.is_none()
-        && namespace_functions.is_empty()
-    {
-        return Err(namespace_not_found(&catalogue, &world, path));
-    }
-
-    let mut table = HashMap::<String, ScriptValue>::default();
-    for (name, function) in namespace_functions {
-        table.insert(name, ScriptValue::Function(function));
-    }
     for (name, value) in members.iter().flat_map(|m| &m.values) {
         table.insert(name.to_string(), (value.maker)(ctxt)?);
     }
-    for (name, registration) in types.into_iter().flatten() {
-        table.insert(name, ctxt.to_script_value(registration)?);
+    // what scripts registered, which changes while the app runs
+    let (components, events, system_sets, exports) = {
+        let registry = world.component_registry();
+        let registry = registry.read();
+        (
+            registry
+                .iter_components_in(path)
+                .map(|info| (info.name.clone(), info.component.clone()))
+                .collect::<Vec<_>>(),
+            registry
+                .iter_events_in(path)
+                .map(|(name, event)| (name.to_owned(), event.clone()))
+                .collect::<Vec<_>>(),
+            registry
+                .iter_system_sets_in(path)
+                .map(|(set_path, name)| (name.to_owned(), set_path.to_owned()))
+                .collect::<Vec<_>>(),
+            registry
+                .iter_exports_in(path)
+                .map(|e| e.name.clone())
+                .collect::<Vec<_>>(),
+        )
+    };
+    for (name, component) in components {
+        table.insert(name, ctxt.to_script_value(V(component))?);
     }
     for (name, event) in events {
         table.insert(name, ctxt.to_script_value(V(event))?);
@@ -123,6 +121,9 @@ pub fn import_namespace(ctxt: FunctionCallContext, path: &str) -> Result<ScriptV
     for name in exports {
         let function = exported_function(script_path(path, &name), ctxt.schema()?)?;
         table.insert(name, ScriptValue::Function(function));
+    }
+    if table.is_empty() {
+        return Err(namespace_not_found(&world, path));
     }
     Ok(ScriptValue::Map(
         table
@@ -199,11 +200,7 @@ fn exported_function(
 }
 
 /// Builds the error for importing a namespace which does not exist.
-fn namespace_not_found(
-    catalogue: &ScriptTypeCatalogue,
-    world: &WorldGuard,
-    path: &str,
-) -> CallError {
+fn namespace_not_found(world: &WorldGuard, path: &str) -> CallError {
     let mut message = format!("namespace \"{path}\" does not exist.");
     if path.starts_with("script.") {
         message.push_str(
@@ -219,7 +216,7 @@ fn namespace_not_found(
     let mut namespaces = world
         .component_registry()
         .read()
-        .export_and_event_namespaces()
+        .namespaces()
         .map(str::to_owned)
         .collect::<Vec<_>>();
     if let Ok(members) = world.with_resource(|members: &AppScriptNamespaceMembers| {
@@ -231,7 +228,16 @@ fn namespace_not_found(
     }) {
         namespaces.extend(members);
     }
-    let similar = catalogue.similar_namespaces_with(path, &namespaces);
+    if let Ok(script_schema) = world.script_schema() {
+        namespaces.extend(script_schema.types.namespaces().map(str::to_owned));
+        namespaces.extend(script_schema.functions.iter().filter_map(|(_, function)| {
+            match &function.scope {
+                FunctionScope::Namespace(namespace) => Some(namespace.to_string()),
+                _ => None,
+            }
+        }));
+    }
+    let similar = similar_namespaces(path, namespaces.iter().map(String::as_str));
     if !similar.is_empty() {
         message.push_str(&format!(" Did you mean: {}?", similar.join(", ")));
     }

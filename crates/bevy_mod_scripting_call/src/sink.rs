@@ -27,6 +27,8 @@ pub trait Sink {
     fn reference(&mut self, reference: Reference);
     /// A type itself.
     fn type_index(&mut self, type_index: TypeIndex);
+    /// A variant of an enum: the enum and the variant's index.
+    fn variant(&mut self, type_index: TypeIndex, variant_index: u32);
     /// A function.
     fn function(&mut self, function: Arc<dyn Callable>);
     /// A list, filled by `fill`. `size_hint` is the expected length, `fill` may push more or fewer.

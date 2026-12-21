@@ -8,11 +8,12 @@ use ::{
 };
 use bevy_log::{error, info};
 use bevy_mod_scripting_bindings::{
-    AppScriptNamespaceMembers, FunctionScope, Functions, ReflectNoTypeFunctions,
-    ScriptNamespaceMembers, StaticTypeRef,
+    AppScriptNamespaceMembers, EnumVariant, FunctionId, FunctionScope, Functions, LookupOn,
+    Receiver, RegisteredFunction, ScriptMember, ScriptNamespaceMembers, Symbol,
     function::{generics::AppGenericTypes, registry::ScriptSchema},
+    lookup,
 };
-use bevy_reflect::{TypeInfo, TypeRegistry};
+use bevy_reflect::TypeInfo;
 use ladfile::{LadFile, LadFilePlugin, LadTypeKind, default_importance};
 
 use crate::LadFileBuilder;
@@ -112,11 +113,11 @@ impl ScriptingFilesGenerationPlugin {
     }
 }
 
-/// The function used to generate a ladfile from the type registry, the frozen functions (see [`ScriptSchema`]), the
-/// namespace members and the declared generic types
+/// The function used to generate a ladfile from the type registry, the frozen functions and tables (see [`ScriptSchema`]),
+/// the namespace members and the declared generic types
 pub fn generate_lad_file(
     type_registry: &AppTypeRegistry,
-    functions: &Functions,
+    script_schema: &ScriptSchema,
     namespace_members: &AppScriptNamespaceMembers,
     generic_types: &AppGenericTypes,
     settings: &LadFileSettings,
@@ -141,19 +142,21 @@ pub fn generate_lad_file(
         }
     }
 
+    let functions = &script_schema.functions;
     add_world(&mut builder, functions);
     for registration in type_registry.iter() {
-        add_registered_type(
-            &mut builder,
-            functions,
-            &type_registry,
-            registration.type_info(),
-        );
+        add_registered_type(&mut builder, script_schema, registration.type_info());
     }
-    // builtins and the functions of namespaces
+    // builtins, the functions of namespaces and of groups
     for (_, function) in functions.iter() {
-        if !matches!(function.scope, FunctionScope::OnType(_)) {
-            builder.add_function_info(function);
+        match functions.group_of(function) {
+            Some(group) => {
+                builder.add_group_function_info(function, group.receiver);
+            }
+            None if !matches!(function.scope, FunctionScope::OnType(_)) => {
+                builder.add_function_info(function);
+            }
+            None => {}
         }
     }
     add_namespace_members(&mut builder, &namespace_members.read());
@@ -182,10 +185,10 @@ fn add_world(builder: &mut LadFileBuilder, functions: &Functions) {
 /// A reflected type, with its functions, the functions shared by all types bound to it, and the functions of its variants
 fn add_registered_type(
     builder: &mut LadFileBuilder,
-    functions: &Functions,
-    type_registry: &TypeRegistry,
+    script_schema: &ScriptSchema,
     type_info: &'static TypeInfo,
 ) {
+    let functions = &script_schema.functions;
     // ignore things without an identifier
     if type_info.type_path_table().ident().is_none() {
         return;
@@ -198,45 +201,58 @@ fn add_registered_type(
         builder.add_function_info(function);
     }
 
-    // functions on the static type reference are available on every type's own static reference,
-    // bound to the type, unless the type has a function of its own with the same name.
-    // Functions generic over the type are only documented on types they can be instantiated with, see `add_function_info_bound_to`.
-    // types opting out with `ReflectNoTypeFunctions` don't get them, as at runtime
-    if type_id != TypeId::of::<StaticTypeRef>()
-        && type_registry
-            .get_type_data::<ReflectNoTypeFunctions>(type_id)
-            .is_none()
-    {
-        let own_scope = FunctionScope::OnType(type_id);
-        for function in functions_on(functions, TypeId::of::<StaticTypeRef>()) {
-            if functions.id_of(&own_scope, &function.name).is_some() {
-                continue;
+    // the functions of type and variant groups, bound to the type or each of its variants, as scripts reach them: what
+    // the frozen tables give the name (the type's own functions win). Functions generic over the type are only
+    // documented on types they can be instantiated with, see `add_function_info_bound_to`.
+    // The functions of value groups stay documented on the reference type, copying them to every type would bloat the file
+    let Some(type_index) = script_schema.schema.type_index_of(type_id) else {
+        return;
+    };
+    let reaches = |on: LookupOn, function_id: FunctionId, name: Symbol| {
+        matches!(lookup(script_schema, on, name), Some(ScriptMember::Shared { function, .. }) if function == function_id)
+    };
+    for (function_id, function) in functions.iter() {
+        let Some(group) = functions.group_of(function) else {
+            continue;
+        };
+        let Some(name) = script_schema.symbol(&function.name) else {
+            continue;
+        };
+        match (group.receiver, type_info) {
+            (Receiver::Type, _) => {
+                if reaches(LookupOn::Type(type_index), function_id, name) {
+                    builder.add_function_info_bound_to(function, type_info);
+                }
             }
-            builder.add_function_info_bound_to(function, type_info);
+            (Receiver::Variant, TypeInfo::Enum(enum_info)) => {
+                for (variant_index, variant) in (0u32..).zip(enum_info.iter()) {
+                    let on = LookupOn::Variant(EnumVariant {
+                        type_index,
+                        variant_index,
+                    });
+                    if !reaches(on, function_id, name) {
+                        continue;
+                    }
+                    // the documentation is the same for every variant, and stays on the group's function.
+                    // Copying it would multiply it by the number of variants of all enums, a large part of the file
+                    let mut bound = RegisteredFunction {
+                        docs: None,
+                        signature: function
+                            .signature
+                            .clone()
+                            .bind_self(type_info, Some(variant.name())),
+                        ..function.clone()
+                    };
+                    // the variant is the receiver, bound rather than passed
+                    if !bound.signature.params.is_empty() {
+                        bound.signature.params.remove(0);
+                    }
+                    builder.add_variant_function_info(&bound, type_id, variant.name());
+                }
+            }
+            _ => {}
         }
     }
-
-    // TODO: needs signatures with placeholders (`BoundFields` / `BoundValue`) to be ported
-    // // functions on enum variants whose signatures depend on the variant, i.e. its constructor, are bound to each variant
-    // if let TypeInfo::Enum(enum_info) = type_info {
-    //     for (_, function) in functions.iter_type(TypeId::of::<EnumVariantRef>()) {
-    //         if !function.info.has_placeholders() {
-    //             continue;
-    //         }
-    //         // the documentation is the same for every variant, and stays on the function on `EnumVariantRef`.
-    //         // Copying it would multiply it by the number of variants of all enums, a large part of the file
-    //         let undocumented = FunctionInfo {
-    //             docs: None,
-    //             ..(*function.info).clone()
-    //         };
-    //         for variant in enum_info.iter() {
-    //             let bound = undocumented
-    //                 .clone()
-    //                 .bind_placeholders(type_info, Some(variant.name()));
-    //             builder.add_variant_function_info(&bound, type_id, variant.name());
-    //         }
-    //     }
-    // }
 }
 
 /// The functions registered on the type `type_id`.
@@ -306,7 +322,7 @@ fn generate_lad_file_system(
     };
     generate_lad_file(
         &type_registry,
-        &schema.functions,
+        &schema,
         &namespace_members.map(|m| m.clone()).unwrap_or_default(),
         &generic_types.map(|g| g.clone()).unwrap_or_default(),
         &settings.0,
@@ -327,10 +343,10 @@ mod test {
     use super::*;
     use bevy_app::App;
     use bevy_mod_scripting_bindings::{
-        NamespaceMembers, Reference, ScriptValue, function::namespace::NamespaceBuilder,
+        FunctionGroup, SelfFields, SelfValue, TypeIndex, function::namespace::NamespaceBuilder,
     };
     use bevy_reflect::{Reflect, std_traits::ReflectDefault};
-    use ladfile::{LadFile, LadFunctionNamespace, ReflectionPrimitiveKind};
+    use ladfile::{LadFile, LadFunctionNamespace, LadTypeId, ReflectionPrimitiveKind};
     use std::{error::Error, path::Path, sync::Mutex};
 
     #[derive(Reflect)]
@@ -368,24 +384,39 @@ mod test {
         }
     }
 
+    /// A group on every type
+    enum TypeGroup {}
+
+    /// A group on every variant
+    enum VariantGroup {}
+
+    fn group(receiver: Receiver) -> FunctionGroup {
+        FunctionGroup {
+            name: "test".into(),
+            receiver,
+            applies_to: None,
+            docs: None,
+        }
+    }
+
     /// Registers a constructor like the one from `ConstructorsPlugin`, which lives in a crate we don't depend on
     fn generate(constructor_name: &'static str) -> LadFile {
         let mut app = App::new();
-        NamespaceBuilder::<StaticTypeRef>::new(app.world_mut()).register_documented(
-            constructor_name,
-            |_: StaticTypeRef, _: ScriptValue| -> Reference { unreachable!() },
-            "",
-            &["type", "payload"],
-        );
-        // TODO: the variant constructor, once `BoundFields` / `BoundValue` are ported
-        // NamespaceBuilder::<EnumVariantRef>::new(app.world_mut()).register_documented(
-        //     constructor_name,
-        //     |_: V<EnumVariantRef>, _: BoundFields| -> BoundValue { unreachable!() },
-        //     "",
-        //     &["variant", "payload"],
-        // );
-        NamespaceBuilder::<StaticTypeRef>::new(app.world_mut())
-            .register("describe", |_: StaticTypeRef| String::new());
+        NamespaceBuilder::<TypeGroup>::group(app.world_mut(), group(Receiver::Type))
+            .register_documented(
+                constructor_name,
+                |_: TypeIndex, _: SelfFields| -> SelfValue { unreachable!() },
+                "",
+                &["type", "payload"],
+            )
+            .register("describe", |_: TypeIndex| String::new());
+        NamespaceBuilder::<VariantGroup>::group(app.world_mut(), group(Receiver::Variant))
+            .register_documented(
+                constructor_name,
+                |_: EnumVariant, _: SelfFields| -> SelfValue { unreachable!() },
+                "",
+                &["variant", "payload"],
+            );
         NamespaceBuilder::<TestStruct>::new(app.world_mut()).register("describe", || 1usize);
         app.register_type::<TestEnum>()
             .register_type::<TestStruct>()
@@ -408,7 +439,7 @@ mod test {
         let script_schema = world.resource::<ScriptSchema>().clone();
         generate_lad_file(
             &world.get_resource_or_init::<AppTypeRegistry>().clone(),
-            &script_schema.functions,
+            &script_schema,
             &world
                 .get_resource_or_init::<AppScriptNamespaceMembers>()
                 .clone(),
@@ -450,7 +481,7 @@ mod test {
     fn namespace_members_are_documented_in_their_namespace() {
         let mut app = App::new();
         app.register_type::<TestStruct>();
-        NamespaceBuilder::<NamespaceMembers>::in_namespace(app.world_mut(), "game")
+        NamespaceBuilder::<TestStruct>::in_namespace(app.world_mut(), "game")
             .register_documented("spawn_enemy", |hp: usize| hp, "Spawns an enemy", &["hp"]);
         let file = generate_from(app);
 
@@ -493,84 +524,85 @@ mod test {
             assert_eq!(new.arguments[0].name.as_deref(), Some("payload"));
             assert_eq!(
                 new.arguments[0].kind,
-                LadTypeKind::Primitive(ReflectionPrimitiveKind::ScriptValue)
+                LadTypeKind::Fields {
+                    of: type_id.clone().into(),
+                    variant: None
+                }
             );
-            // TODO: the placeholders are filled in, once `BoundFields` / `BoundValue` are ported
-            // assert_eq!(
-            //     new.arguments[0].kind,
-            //     LadTypeKind::Fields {
-            //         of: type_id.clone().into(),
-            //         variant: None
-            //     }
-            // );
-            // assert_eq!(new.return_type.kind, LadTypeKind::Val(type_id.into()));
-            let _ = type_id;
+            assert_eq!(new.return_type.kind, LadTypeKind::Val(type_id.into()));
         }
 
         // the original keeps its receiver
-        let new = function(&file, "StaticTypeRef", "new").expect("`new` missing on StaticTypeRef");
+        let on_primitive = |primitive: ReflectionPrimitiveKind| {
+            let receiver = LadTypeId::new_string_id(primitive.to_string().into());
+            file.functions
+                .values()
+                .find(|f| {
+                    f.identifier == "new"
+                        && matches!(&f.namespace, LadFunctionNamespace::Type(named) if named.type_id() == Some(&receiver))
+                })
+                .unwrap_or_else(|| panic!("`new` missing on {primitive}"))
+        };
+        let new = on_primitive(ReflectionPrimitiveKind::Type);
         assert_eq!(new.arguments[0].name.as_deref(), Some("type"));
         assert_eq!(
             new.return_type.kind,
             LadTypeKind::Primitive(ReflectionPrimitiveKind::ReflectReference)
         );
-        // TODO: documented as it is at runtime, once `BoundFields` / `BoundValue` are ported
-        // let generic_fields = LadTypeKind::HashMap(
-        //     Box::new(LadTypeKind::Primitive(ReflectionPrimitiveKind::String)),
-        //     Box::new(LadTypeKind::Primitive(ReflectionPrimitiveKind::ScriptValue)),
-        // );
-        // let generic_value = LadTypeKind::Primitive(ReflectionPrimitiveKind::ReflectReference);
-        // assert_eq!(new.arguments[1].kind, generic_fields);
-        // let new =
-        //     function(&file, "EnumVariantRef", "new").expect("`new` missing on EnumVariantRef");
-        // assert_eq!(new.arguments[0].name.as_deref(), Some("variant"));
-        // assert_eq!(new.return_type.kind, generic_value);
+        let generic_fields = LadTypeKind::HashMap(
+            Box::new(LadTypeKind::Primitive(ReflectionPrimitiveKind::String)),
+            Box::new(LadTypeKind::Primitive(ReflectionPrimitiveKind::ScriptValue)),
+        );
+        let generic_value = LadTypeKind::Primitive(ReflectionPrimitiveKind::ReflectReference);
+        assert_eq!(new.arguments[1].kind, generic_fields);
+        let new = on_primitive(ReflectionPrimitiveKind::Variant);
+        assert_eq!(new.arguments[0].name.as_deref(), Some("variant"));
+        assert_eq!(new.return_type.kind, generic_value);
     }
 
-    // TODO: restore once variant constructors (`BoundFields` / `BoundValue`) are ported
-    // #[test]
-    // fn variant_functions_are_bound_to_every_variant() {
-    //     let file = generate("new");
-    //     let enum_id = type_id(&file, "DefaultEnum");
-    //
-    //     for variant in ["A", "B"] {
-    //         let new = file
-    //             .functions
-    //             .values()
-    //             .find(|f| {
-    //                 f.identifier == "new"
-    //                     && f.namespace
-    //                         == LadFunctionNamespace::Variant {
-    //                             type_id: enum_id.clone().into(),
-    //                             variant: variant.into(),
-    //                         }
-    //             })
-    //             .unwrap_or_else(|| panic!("`new` missing on variant {variant}"));
-    //
-    //         // the receiver is the variant, which is not bound
-    //         assert_eq!(new.arguments[0].name.as_deref(), Some("variant"));
-    //         assert_eq!(
-    //             new.arguments[1].kind,
-    //             LadTypeKind::Fields {
-    //                 of: enum_id.clone().into(),
-    //                 variant: Some(variant.into())
-    //             }
-    //         );
-    //         assert_eq!(
-    //             new.return_type.kind,
-    //             LadTypeKind::Val(enum_id.clone().into())
-    //         );
-    //     }
-    //
-    //     // variants are not types, so their functions are not associated with the enum
-    //     let enum_definition = file.get_reference_type(&enum_id).expect("the enum");
-    //     assert!(enum_definition.associated_functions.iter().all(|id| {
-    //         !matches!(
-    //             file.functions[id].namespace,
-    //             LadFunctionNamespace::Variant { .. }
-    //         )
-    //     }));
-    // }
+    #[test]
+    fn variant_functions_are_bound_to_every_variant() {
+        let file = generate("new");
+        let enum_id = type_id(&file, "DefaultEnum");
+
+        for variant in ["A", "B"] {
+            let new = file
+                .functions
+                .values()
+                .find(|f| {
+                    f.identifier == "new"
+                        && f.namespace
+                            == LadFunctionNamespace::Variant {
+                                type_id: enum_id.clone().into(),
+                                variant: variant.into(),
+                            }
+                })
+                .unwrap_or_else(|| panic!("`new` missing on variant {variant}"));
+
+            // the variant is bound, so it is not an argument
+            assert_eq!(new.arguments.len(), 1, "{:?}", new.arguments);
+            assert_eq!(
+                new.arguments[0].kind,
+                LadTypeKind::Fields {
+                    of: enum_id.clone().into(),
+                    variant: Some(variant.into())
+                }
+            );
+            assert_eq!(
+                new.return_type.kind,
+                LadTypeKind::Val(enum_id.clone().into())
+            );
+        }
+
+        // variants are not types, so their functions are not associated with the enum
+        let enum_definition = file.get_reference_type(&enum_id).expect("the enum");
+        assert!(enum_definition.associated_functions.iter().all(|id| {
+            !matches!(
+                file.functions[id].namespace,
+                LadFunctionNamespace::Variant { .. }
+            )
+        }));
+    }
 
     #[test]
     fn functions_on_the_type_take_priority() {
@@ -660,8 +692,8 @@ mod test {
             .register_type_data::<TestAsset, bevy_asset::ReflectAsset>()
             .register_generic_type::<bevy_asset::Handle<A>>("asset", &["A"], "A handle");
         // a function shared by all types, which is bound to the instantiation too
-        NamespaceBuilder::<StaticTypeRef>::new(app.world_mut())
-            .register("describe", |_: StaticTypeRef| 1usize);
+        NamespaceBuilder::<TypeGroup>::group(app.world_mut(), group(Receiver::Type))
+            .register("describe", |_: TypeIndex| 1usize);
         // a generic function, over the markers of its signature, which also uses one as an argument of a generic type
         use bevy_mod_scripting_bindings::{
             V,

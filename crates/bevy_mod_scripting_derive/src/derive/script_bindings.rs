@@ -15,6 +15,26 @@ pub fn script_bindings(
     syn::parse_macro_input!(args_stream with parser);
     let impl_block = syn::parse_macro_input!(input as ItemImpl);
     let impl_span = impl_block.span();
+    // a group's docs are the impl's doc comment
+    let impl_docs = {
+        let lines: Vec<String> = impl_block
+            .attrs
+            .iter()
+            .filter(|attribute| attribute.path().is_ident("doc"))
+            .filter_map(|attribute| match &attribute.meta {
+                syn::Meta::NameValue(syn::MetaNameValue {
+                    value:
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(line),
+                            ..
+                        }),
+                    ..
+                }) => Some(line.value().trim().to_owned()),
+                _ => None,
+            })
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    };
     // let (impl_generics, ty_generics, where_clause) = impl_block.generics.split_for_impl();
 
     let type_ident_with_generics = &impl_block.self_ty;
@@ -103,24 +123,56 @@ pub fn script_bindings(
         None => Default::default(),
     };
 
-    // functions of `impl NamespaceMembers` are members of the namespace given, not functions on a type
-    let is_namespace_members = matches!(
-        &*impl_block_self_ty,
-        syn::Type::Path(path) if path.path.segments.last().is_some_and(|s| s.ident == "NamespaceMembers")
-    );
+    if args.in_namespace.is_some() && args.group.is_some() {
+        return syn::Error::new(
+            impl_span,
+            "functions are members of a namespace (`in_namespace`) or a group (`on_types`, ...), not both",
+        )
+        .to_compile_error()
+        .into();
+    }
 
-    let out = if is_namespace_members {
-        let Some(namespace) = &args.namespace else {
-            return syn::Error::new(
-                impl_span,
-                "`impl NamespaceMembers` registers functions into a script namespace, which needs `namespace = \"...\"`",
-            )
-            .to_compile_error()
-            .into();
-        };
+    let out = if let Some(namespace) = &args.in_namespace {
+        // the impl's type names the functions, it isn't a script type
         quote_spanned! {impl_span=>
             #visibility fn #function_name(world: &mut World) {
                 #bms_bindings_path::function::namespace::NamespaceBuilder::<#type_ident_with_generics>::in_namespace(world, #namespace)
+                    #(#function_registrations)*;
+            }
+
+            #impl_block
+        }
+    } else if let Some(group) = &args.group {
+        let receiver = format_ident!("{}", group.receiver);
+        let group_name = quote::ToTokens::to_token_stream(&impl_block_self_ty)
+            .to_string()
+            .replace(' ', "");
+        let applies_to = match (&group.applies_to, &group.applies_if) {
+            (Some(type_data), _) => quote_spanned! {impl_span=>
+                Some::<fn(&#bms_bindings_path::__derive::TypeRegistration) -> bool>(
+                    |registration| registration.contains::<#type_data>(),
+                )
+            },
+            (None, Some(predicate)) => quote_spanned! {impl_span=>
+                Some(#predicate as fn(&#bms_bindings_path::__derive::TypeRegistration) -> bool)
+            },
+            (None, None) => quote_spanned! {impl_span=> None },
+        };
+        let docs = impl_docs.as_ref().map_or_else(
+            || quote_spanned! {impl_span=> None },
+            |docs| quote_spanned! {impl_span=> Some(::std::borrow::Cow::Borrowed(#docs)) },
+        );
+        quote_spanned! {impl_span=>
+            #visibility fn #function_name(world: &mut World) {
+                #bms_bindings_path::function::namespace::NamespaceBuilder::<#type_ident_with_generics>::group(
+                    world,
+                    #bms_bindings_path::FunctionGroup {
+                        name: ::std::borrow::Cow::Borrowed(#group_name),
+                        receiver: #bms_bindings_path::Receiver::#receiver,
+                        applies_to: #applies_to,
+                        docs: #docs,
+                    },
+                )
                     #(#function_registrations)*;
             }
 
@@ -160,8 +212,50 @@ struct Args {
     pub significant: bool,
     /// If set, puts the type in the given script namespace (if it is not in one already), instead of the one named after its crate
     pub namespace: Option<syn::LitStr>,
+    /// If set, the functions are members of this script namespace, the impl's type only naming them
+    pub in_namespace: Option<syn::LitStr>,
+    /// If set, the functions are a group, on every type it applies to, the impl's type only naming it
+    pub group: Option<GroupArgs>,
 
     pub shared_args: SharedArgs,
+}
+
+/// `on_types(..)`, `on_values(..)` or `on_variants(..)`.
+pub struct GroupArgs {
+    /// `Type`, `Value` or `Variant`: the variant of `Receiver`
+    receiver: &'static str,
+    /// `applies_to = TypeData`: the types with this type data
+    applies_to: Option<syn::Path>,
+    /// `applies_if = path::to::fn`: the types this `fn(&TypeRegistration) -> bool` accepts
+    applies_if: Option<syn::Path>,
+}
+
+impl GroupArgs {
+    fn parse(receiver: &'static str, meta: &syn::meta::ParseNestedMeta) -> syn::Result<Self> {
+        let mut group = GroupArgs {
+            receiver,
+            applies_to: None,
+            applies_if: None,
+        };
+        // `on_types` alone applies to every type
+        if meta.input.peek(syn::token::Paren) {
+            meta.parse_nested_meta(|nested| {
+                if nested.path.is_ident("applies_to") {
+                    group.applies_to = Some(nested.value()?.parse()?);
+                    Ok(())
+                } else if nested.path.is_ident("applies_if") {
+                    group.applies_if = Some(nested.value()?.parse()?);
+                    Ok(())
+                } else {
+                    Err(nested.error("expected `applies_to = TypeData` or `applies_if = path::to::fn`"))
+                }
+            })?;
+        }
+        if group.applies_to.is_some() && group.applies_if.is_some() {
+            return Err(meta.error("give `applies_to` or `applies_if`, not both"));
+        }
+        Ok(group)
+    }
 }
 
 impl Default for Args {
@@ -174,6 +268,8 @@ impl Default for Args {
             core: Default::default(),
             significant: Default::default(),
             namespace: Default::default(),
+            in_namespace: Default::default(),
+            group: Default::default(),
             shared_args: Default::default(),
         }
     }
@@ -216,6 +312,25 @@ impl Args {
         if meta.path.is_ident("namespace") {
             self.namespace = Some(meta.value()?.parse()?);
             return Ok(());
+        }
+
+        if meta.path.is_ident("in_namespace") {
+            self.in_namespace = Some(meta.value()?.parse()?);
+            return Ok(());
+        }
+
+        for (attribute, receiver) in [
+            ("on_types", "Type"),
+            ("on_values", "Value"),
+            ("on_variants", "Variant"),
+        ] {
+            if meta.path.is_ident(attribute) {
+                if self.group.is_some() {
+                    return Err(meta.error("a group has one of `on_types`, `on_values` or `on_variants`"));
+                }
+                self.group = Some(GroupArgs::parse(receiver, meta)?);
+                return Ok(());
+            }
         }
 
         if self.shared_args.apply_nested_meta(meta)? {

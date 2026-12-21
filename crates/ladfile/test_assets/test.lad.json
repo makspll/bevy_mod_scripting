@@ -399,20 +399,6 @@
         "mapped_to_primitive_kind": "scriptValue"
       }
     },
-    "StaticTypeRef": {
-      "identifier": "StaticTypeRef",
-      "path": "StaticTypeRef",
-      "documentation": "A type itself, used to reach its static members, i.e. `Vec3` in `Vec3.new{}`. Functions on it are shared by all types",
-      "layout": null,
-      "generated": false,
-      "insignificance": 1000,
-      "metadata": {
-        "is_component": false,
-        "is_resource": false,
-        "is_reflect": false,
-        "mapped_to_primitive_kind": "staticTypeRef"
-      }
-    },
     "Str": {
       "identifier": "Str",
       "path": "Str",
@@ -439,6 +425,20 @@
         "is_resource": false,
         "is_reflect": false,
         "mapped_to_primitive_kind": "string"
+      }
+    },
+    "Type": {
+      "identifier": "Type",
+      "path": "Type",
+      "documentation": "A type itself, used to reach its static members, i.e. `Vec3` in `Vec3.new{}`. Functions on it are shared by all types",
+      "layout": null,
+      "generated": false,
+      "insignificance": 1000,
+      "metadata": {
+        "is_component": false,
+        "is_resource": false,
+        "is_reflect": false,
+        "mapped_to_primitive_kind": "type"
       }
     },
     "U128": {
@@ -525,6 +525,38 @@
         "mapped_to_primitive_kind": "usize"
       }
     },
+    "Variant": {
+      "identifier": "Variant",
+      "path": "Variant",
+      "documentation": "A variant of an enum itself, i.e. `Shape.Rect`. Functions on it are shared by all variants",
+      "layout": null,
+      "generated": false,
+      "insignificance": 1000,
+      "metadata": {
+        "is_component": false,
+        "is_resource": false,
+        "is_reflect": false,
+        "mapped_to_primitive_kind": "variant"
+      }
+    },
+    "ladfile_builder::test::AmountEnum": {
+      "identifier": "AmountEnum",
+      "crate": "ladfile_builder",
+      "path": "ladfile_builder::test::AmountEnum",
+      "namespace": "ladfile_builder",
+      "documentation": "How much, by name or exactly",
+      "union": [
+        {
+          "literal": "First"
+        },
+        {
+          "literal": "SecondVariant"
+        },
+        {
+          "primitive": "usize"
+        }
+      ]
+    },
     "ladfile_builder::test::EnumType": {
       "identifier": "EnumType",
       "crate": "ladfile_builder",
@@ -575,6 +607,48 @@
         "is_reflect": true,
         "mapped_to_primitive_kind": null
       }
+    },
+    "ladfile_builder::test::OptionsStruct": {
+      "identifier": "OptionsStruct",
+      "crate": "ladfile_builder",
+      "path": "ladfile_builder::test::OptionsStruct",
+      "namespace": "ladfile_builder",
+      "documentation": "The options of a function, passed by value",
+      "fields": [
+        {
+          "name": "name",
+          "type": {
+            "primitive": "string"
+          }
+        },
+        {
+          "name": "callback",
+          "type": {
+            "option": {
+              "function": {
+                "params": [
+                  {
+                    "primitive": "usize"
+                  }
+                ],
+                "returns": {
+                  "primitive": "bool"
+                }
+              }
+            }
+          },
+          "has_default": true
+        },
+        {
+          "name": "amount",
+          "type": {
+            "option": {
+              "val": "ladfile_builder::test::AmountEnum"
+            }
+          },
+          "has_default": true
+        }
+      ]
     },
     "ladfile_builder::test::TupleStructType": {
       "identifier": "TupleStructType",
@@ -699,6 +773,27 @@
       "identifier": "typed_arguments",
       "overload_index": null,
       "arguments": [
+        {
+          "kind": {
+            "fields": {
+              "type": "ladfile_builder::test::OptionsStruct"
+            }
+          },
+          "name": "options"
+        },
+        {
+          "kind": {
+            "union": [
+              {
+                "literal": "First"
+              },
+              {
+                "literal": "SecondVariant"
+              }
+            ]
+          },
+          "name": "name"
+        },
         {
           "kind": {
             "val": {

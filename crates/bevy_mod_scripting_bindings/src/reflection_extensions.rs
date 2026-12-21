@@ -1,9 +1,6 @@
 //! Various utility functions for working with reflection types.
 
-use std::{
-    any::{Any, TypeId},
-    cmp::max,
-};
+use std::any::TypeId;
 
 use bevy_mod_scripting_world::WorldGuard;
 use bevy_reflect::{PartialReflect, Reflect, ReflectFromReflect, ReflectMut, ReflectRef, TypeInfo};
@@ -33,33 +30,8 @@ pub trait PartialReflectExt {
         world: WorldGuard,
     ) -> Result<Box<dyn PartialReflect>, CallError>;
 
-    /// Check if the represented type is from the given crate and has the given type identifier,
-    /// returns false if not representing any type or if the type is not from the given crate or does not have the given type identifier.
-    fn is_type(&self, crate_name: Option<&str>, type_ident: &str) -> bool;
-
-    /// Equivalent to [`PartialReflectExt::is_type`] but returns an appropriate error if the type is not the expected one.  
-    fn expect_type(&self, crate_name: Option<&str>, type_ident: &str) -> Result<(), CallError>;
-
-    /// If the type is an option, returns either the inner value or None if the option is None.
-    /// Errors if the type is not an option.
-    fn as_option(&self) -> Result<Option<&dyn PartialReflect>, CallError>;
-
-    /// Similar to [`PartialReflectExt::as_option`] but for mutable references.
-    fn as_option_mut(&mut self) -> Result<Option<&mut dyn PartialReflect>, CallError>;
-
-    /// If the type is an iterable list-like type, returns an iterator over the elements.
-    fn as_list(&self) -> Result<impl Iterator<Item = &dyn PartialReflect>, CallError>;
-
     /// If the type is a usize, returns the value as a usize otherwise throws a convenient error
     fn as_usize(&self) -> Result<usize, CallError>;
-
-    /// If the type is an iterable list-like type, sets the elements of the list to the elements of the other list-like type.
-    /// This acts as a set operation, so the left list will have the same length as the right list after this operation.
-    fn set_as_list<F: Fn(&mut dyn PartialReflect, &dyn PartialReflect) -> Result<(), CallError>>(
-        &mut self,
-        other: Box<dyn PartialReflect>,
-        apply: F,
-    ) -> Result<(), CallError>;
 
     /// Inserts into the type at the given key, if the type supports inserting with the given key
     fn try_insert_boxed(
@@ -98,118 +70,6 @@ pub trait PartialReflectExt {
 }
 
 impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
-    fn is_type(&self, crate_name: Option<&str>, type_ident: &str) -> bool {
-        self.get_represented_type_info().is_some_and(|v| {
-            let table = v.type_path_table();
-            table.crate_name() == crate_name && table.ident() == Some(type_ident)
-        })
-    }
-
-    fn expect_type(&self, crate_name: Option<&str>, type_ident: &str) -> Result<(), CallError> {
-        if !self.is_type(crate_name, type_ident) {
-            return Err(CallError::string_type_mismatch(
-                type_ident.to_owned(),
-                self.get_represented_type_info().map(|ti| ti.type_id()),
-            ));
-        }
-        Ok(())
-    }
-
-    fn as_option(&self) -> Result<Option<&dyn PartialReflect>, CallError> {
-        if let ReflectRef::Enum(e) = self.reflect_ref()
-            && e.is_type(Some("core"), "Option")
-        {
-            if let Some(field) = e.field_at(0) {
-                return Ok(Some(field));
-            } else {
-                return Ok(None);
-            }
-        }
-
-        Err(CallError::string_type_mismatch(
-            "Option<T>".to_owned(),
-            self.get_represented_type_info().map(|ti| ti.type_id()),
-        ))
-    }
-
-    fn as_option_mut(&mut self) -> Result<Option<&mut dyn PartialReflect>, CallError> {
-        let type_info = self.get_represented_type_info().map(|ti| ti.type_path());
-        match self.reflect_mut() {
-            ReflectMut::Enum(e) => {
-                if let Some(field) = e.field_at_mut(0) {
-                    Ok(Some(field))
-                } else {
-                    Ok(None)
-                }
-            }
-            _ => Err(CallError::string_type_mismatch(
-                "Option<T>".to_owned(),
-                type_info.map(|t| t.type_id()),
-            )),
-        }
-    }
-
-    fn as_list(&self) -> Result<impl Iterator<Item = &dyn PartialReflect>, CallError> {
-        if let ReflectRef::List(l) = self.reflect_ref() {
-            Ok(l.iter())
-        } else {
-            Err(CallError::string_type_mismatch(
-                "List<T>".to_owned(),
-                self.get_represented_type_info().map(|ti| ti.type_id()),
-            ))
-        }
-    }
-
-    fn set_as_list<F: Fn(&mut dyn PartialReflect, &dyn PartialReflect) -> Result<(), CallError>>(
-        &mut self,
-        mut other: Box<dyn PartialReflect>,
-        apply: F,
-    ) -> Result<(), CallError> {
-        match (self.reflect_mut(), other.reflect_mut()) {
-            (ReflectMut::List(l), ReflectMut::List(r)) => {
-                let to_be_inserted_elems = max(r.len() as isize - l.len() as isize, 0) as usize;
-                let apply_range = 0..(r.len() - to_be_inserted_elems);
-
-                // remove in reverse order
-                (r.len()..l.len()).rev().for_each(|i| {
-                    l.remove(i);
-                });
-
-                // pop then insert in reverse order of popping (last elem -> first elem to insert)
-                let to_insert = (0..to_be_inserted_elems)
-                    .rev()
-                    .map_while(|_| r.pop())
-                    .collect::<Vec<_>>();
-
-                to_insert.into_iter().rev().for_each(|e| {
-                    l.push(e);
-                });
-
-                // at this point l is at least as long as r
-
-                // apply to existing elements in the list
-                for i in apply_range {
-                    let left = l.get_mut(i);
-                    let right = r.get(i);
-                    match (left, right) {
-                        (Some(left), Some(right)) => apply(left, right)?,
-                        _ => return Err(CallError::invariant("set_as_list failed")),
-                    };
-                }
-
-                Ok(())
-            }
-            (ReflectMut::List(_), _) => Err(CallError::string_type_mismatch(
-                "List<T>".to_owned(),
-                other.get_represented_type_info().map(|ti| ti.type_id()),
-            )),
-            (_, _) => Err(CallError::string_type_mismatch(
-                "List<T>".to_owned(),
-                self.get_represented_type_info().map(|ti| ti.type_id()),
-            )),
-        }
-    }
-
     fn as_usize(&self) -> Result<usize, CallError> {
         self.as_partial_reflect()
             .try_downcast_ref::<usize>()
@@ -415,20 +275,10 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
 
 /// Extension trait for TypeInfos providing additional functionality for working with type information.
 pub trait TypeInfoExtensions {
-    /// Returns the inner type of the set if the type is a set, otherwise None
-    fn set_inner_type(&self) -> Option<TypeId>;
     /// Returns true if the type is a result.
     fn is_result(&self) -> bool;
-    /// Returns the inner type of the map if the type is a map, otherwise None.
-    fn map_inner_types(&self) -> Option<(TypeId, TypeId)>;
-    /// Returns the inner type of the list if the type is a list, otherwise None.
-    fn list_inner_type(&self) -> Option<TypeId>;
-    /// Returns true if the type is a list.
-    fn is_list(&self) -> bool;
     /// Returns true if the type is an option.
     fn is_option(&self) -> bool;
-    /// Returns the inner type of the option if the type is an option, otherwise None.
-    fn option_inner_type(&self) -> Option<TypeId>;
     /// Returns true if the type is the given type from the given crate.
     fn is_type(&self, crate_name: Option<&str>, type_ident: &str) -> bool;
 }
@@ -440,34 +290,6 @@ impl TypeInfoExtensions for TypeInfo {
 
     fn is_result(&self) -> bool {
         self.is_type(Some("core"), "Result")
-    }
-
-    fn is_list(&self) -> bool {
-        matches!(self, TypeInfo::List(_))
-    }
-
-    fn option_inner_type(&self) -> Option<TypeId> {
-        if self.is_option() {
-            self.generics().first().map(|g| g.type_id())
-        } else {
-            None
-        }
-    }
-
-    fn list_inner_type(&self) -> Option<TypeId> {
-        Some(self.as_list().ok()?.item_ty().id())
-    }
-
-    fn map_inner_types(&self) -> Option<(TypeId, TypeId)> {
-        let map = self.as_map().ok()?;
-        Some((map.key_ty().id(), map.value_ty().id()))
-    }
-
-    fn set_inner_type(&self) -> Option<TypeId> {
-        match self {
-            TypeInfo::Set(info) => Some(info.value_ty().id()),
-            _ => None,
-        }
     }
 
     fn is_type(&self, crate_name: Option<&str>, type_ident: &str) -> bool {
@@ -493,124 +315,6 @@ mod test {
     fn test_type_info_is_type() {
         let type_info = Some("hello").get_represented_type_info().unwrap();
         assert!(type_info.is_type(Some("core"), "Option"));
-    }
-
-    #[test]
-    fn test_type_no_crate() {
-        assert!(42.is_type(None, "i32"));
-        assert!(42.expect_type(None, "i32").is_ok());
-    }
-
-    #[test]
-    fn test_is_type_with_crate() {
-        assert!(Some(42).is_type(Some("core"), "Option"));
-        assert!(Some(42).expect_type(Some("core"), "Option").is_ok());
-    }
-
-    #[test]
-    fn test_is_type_negative() {
-        assert!(!Some(42).is_type(Some("std"), "Option"));
-    }
-
-    #[test]
-    fn test_as_option_some() {
-        assert_eq!(
-            &42,
-            Some(42)
-                .as_option()
-                .unwrap()
-                .unwrap()
-                .try_downcast_ref::<i32>()
-                .unwrap()
-        );
-    }
-
-    #[test]
-    fn test_as_option_none() {
-        #[derive(Reflect)]
-        enum Test {
-            Unit,
-        }
-
-        assert!(None::<i32>.as_option().unwrap().is_none());
-        assert!(Test::Unit.as_option().is_err())
-    }
-
-    #[test]
-    fn test_as_list() {
-        let list = vec![1, 2, 3];
-        let list_ref: &dyn PartialReflect = &list;
-        let iter = list_ref
-            .as_list()
-            .unwrap()
-            .map(|r| *r.try_downcast_ref::<i32>().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(list, iter);
-    }
-
-    #[test]
-    fn test_set_as_list_equal_length() {
-        let mut list = vec![1, 2, 3];
-        let other = vec![4, 5, 6];
-        let other_ref: Box<dyn PartialReflect> = Box::new(other.clone());
-        list.set_as_list(other_ref, |l, r| {
-            *l.try_downcast_mut::<i32>().unwrap() = *r.try_downcast_ref::<i32>().unwrap();
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(other, list);
-    }
-
-    #[test]
-    fn test_set_as_list_shortening() {
-        let mut list = vec![1, 2, 3];
-        let other = vec![4, 5];
-        let other_ref: Box<dyn PartialReflect> = Box::new(other.clone());
-        list.set_as_list(other_ref, |l, r| {
-            *l.try_downcast_mut::<i32>().unwrap() = *r.try_downcast_ref::<i32>().unwrap();
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(other, list);
-    }
-
-    #[test]
-    fn test_set_as_list_lengthening() {
-        let mut list = vec![1, 2];
-        let other = vec![4, 5, 6];
-        let other_ref: Box<dyn PartialReflect> = Box::new(other.clone());
-        list.set_as_list(other_ref, |l, r| {
-            *l.try_downcast_mut::<i32>().unwrap() = *r.try_downcast_ref::<i32>().unwrap();
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(other, list);
-    }
-
-    #[test]
-    fn test_set_as_list_empty() {
-        let mut list = vec![1, 2];
-        let other = Vec::<i32>::default();
-        let other_ref: Box<dyn PartialReflect> = Box::new(other.clone());
-        list.set_as_list(other_ref, |l, r| {
-            *l.try_downcast_mut::<i32>().unwrap() = *r.try_downcast_ref::<i32>().unwrap();
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(other, list);
-    }
-
-    #[test]
-    fn test_set_as_list_targe_empty() {
-        let mut list = Vec::<i32>::default();
-        let other = vec![1];
-        let other_ref: Box<dyn PartialReflect> = Box::new(other.clone());
-        list.set_as_list(other_ref, |l, r| {
-            *l.try_downcast_mut::<i32>().unwrap() = *r.try_downcast_ref::<i32>().unwrap();
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(other, list);
     }
 
     #[test]

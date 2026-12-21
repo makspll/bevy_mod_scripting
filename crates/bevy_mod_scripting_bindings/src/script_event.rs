@@ -9,9 +9,9 @@ use std::sync::Arc;
 use bevy_ecs::event::Event;
 use bevy_reflect::Reflect;
 
-use crate::{ScriptValue, static_type::ReflectNoTypeFunctions};
+use crate::{ScriptValue, static_type::ReflectNoConstructor};
 
-/// The event triggered for every script event, see [`ScriptEventRegistration`].
+/// The event triggered for every script event, see [`ScriptEventType`].
 #[derive(Event, Clone)]
 pub struct ScriptEvent {
     /// The name the event was registered under
@@ -21,14 +21,15 @@ pub struct ScriptEvent {
 }
 
 /// A handle to a script registered event type.
-#[derive(Clone, Reflect, Debug)]
-#[reflect(opaque, NoTypeFunctions)]
-pub struct ScriptEventRegistration {
+#[derive(Clone, Reflect, Debug, bevy_mod_scripting_derive::ScriptType)]
+#[reflect(opaque, NoConstructor)]
+#[script_type(bms_bindings_path = "crate")]
+pub struct ScriptEventType {
     /// The name the event was registered under
     pub name: Arc<str>,
 }
 
-impl ScriptEventRegistration {
+impl ScriptEventType {
     /// The script namespace the event was registered in, i.e. `script.game` for `script.game.Hit`.
     pub fn namespace(&self) -> &str {
         // names cannot contain dots, so the namespace is everything before the last one

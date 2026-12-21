@@ -93,7 +93,7 @@ impl GlobalTransform {
     /// Composes two transforms when given a global transform, or applies a local transform to this one.
     fn mul(
         _self: R<GlobalTransform>,
-        rhs: Union<V<GlobalTransform>, V<Transform>>,
+        rhs: Union<R<GlobalTransform>, R<Transform>>,
     ) -> V<GlobalTransform> {
         V(match rhs.into_left() {
             Ok(g) => *_self * *g,

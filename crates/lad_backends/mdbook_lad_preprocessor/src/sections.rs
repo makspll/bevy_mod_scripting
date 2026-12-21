@@ -4,7 +4,7 @@ use std::{
 };
 
 use ladfile::{
-    LadDataShape, LadFile, LadFunction, LadFunctionNamespace, LadGenericType, LadInstance,
+    LadDataStructure, LadFile, LadFunction, LadFunctionNamespace, LadGenericType, LadInstance,
     LadInstantiation, LadNamedType, LadType, LadTypeDefinition, LadTypeId, LadTypeKind,
     LadTypeLayout, LadVariant, LadVisitable,
 };
@@ -655,8 +655,8 @@ impl<'a> Section<'a> {
             LadType::Reference(lad_type) => lad_type,
             // only ever a map of its fields, or one of its union's values
             LadType::Data(data_type) => {
-                let shape = match &data_type.shape {
-                    LadDataShape::Fields(fields) => SectionItem::Layout {
+                let shape = match &data_type.structure {
+                    LadDataStructure::Fields(fields) => SectionItem::Layout {
                         layout: Cow::Owned(LadTypeLayout::MonoVariant(LadVariant::Struct {
                             name: data_type.identifier.clone().into(),
                             fields: fields.clone(),
@@ -664,7 +664,7 @@ impl<'a> Section<'a> {
                         ladfile: self.ladfile,
                         types_directory: PathBuf::from("./"),
                     },
-                    LadDataShape::Union(kinds) => {
+                    LadDataStructure::Union(kinds) => {
                         let kinds = kinds
                             .iter()
                             .map(|kind| print_linked_type(self.ladfile, kind, "."))

@@ -11,10 +11,7 @@ use bevy_mod_scripting_reference::{Reference, ReferenceError, ReflectAllocationI
 use bevy_mod_scripting_schema::{Place, Schema, TypeIndex};
 use bevy_mod_scripting_world::CallScope;
 use bevy_reflect::{FromReflect, Typed};
-use std::{
-    any::TypeId,
-    ops::{Deref, DerefMut},
-};
+use std::ops::{Deref, DerefMut};
 
 /// A value read in place, borrowed for the call: the access is claimed in the call's [`CallScope`], and released when
 /// the call returns.
@@ -74,9 +71,7 @@ impl<T> DerefMut for V<T> {
 
 /// The type index of `T`, or [`CallError::NoTypeTable`].
 fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, CallError> {
-    schema
-        .type_index_of(TypeId::of::<T>())
-        .ok_or(CallError::NoTypeTable(std::any::type_name::<T>()))
+    Ok(bevy_mod_scripting_reference::type_index_of::<T>(schema)?)
 }
 
 /// The root and place of a reference argument reaching a value of `type_index`. The place starts at the root's type,
@@ -100,8 +95,9 @@ fn reference_arg<'a, T>(
 }
 
 /// Reads the reference argument at `position` as a pointer to the value of `type_index` it reaches, its root claimed
-/// in `scope`, for writing if `write`.
-fn reach<T>(
+/// in `scope`, for writing if `write`. A unit variant of the enum reaches its constant value in the schema, for reading
+/// only.
+fn reach<T: 'static>(
     args: &dyn Args,
     position: &mut usize,
     expected: usize,
@@ -120,6 +116,24 @@ fn reach<T>(
     let schema = frame.schema()?;
     let mut reached = None;
     args.with_arg(index, &mut |arg| {
+        // a unit variant of the enum (`Shape.Empty`) is read in place from the schema: constant, so unclaimed
+        if let Arg::Variant(enum_index, variant_index) = arg
+            && enum_index == type_index
+        {
+            if write {
+                return Err(CallError::Message(
+                    "a unit variant is a constant, it can't be taken mutably: take `R<T>` or `V<T>`"
+                        .into(),
+                ));
+            }
+            let unit = schema
+                .type_table(type_index)
+                .and_then(|table| table.unit_value(variant_index))
+                .and_then(|unit| unit.as_any().downcast_ref::<T>())
+                .ok_or(CallError::mismatch::<T>(arg.kind()))?;
+            reached = Some(std::ptr::from_ref(unit).cast_mut());
+            return Ok(());
+        }
         let (base, place) = reference_arg::<T>(arg, type_index)?;
         let claimed = match write {
             true => scope.claim_write_access(base),
@@ -132,23 +146,32 @@ fn reach<T>(
         // SAFETY: the root is claimed until the scope ends, the place starts at the root's type
         let pointer = unsafe {
             match write {
-                true => place
-                    .walk_mut(schema, base.ptr_mut(&world)?)
-                    .map_err(ReferenceError::from)?
-                    .as_ptr(),
-                false => place
-                    .walk(schema, base.ptr(&world)?)
-                    .map_err(ReferenceError::from)?
-                    .as_ptr()
-                    .cast_mut(),
+                true => base.ptr_mut(&world).and_then(|root| {
+                    Ok(place
+                        .walk_mut(schema, root)
+                        .map_err(ReferenceError::from)?
+                        .as_ptr())
+                }),
+                false => base.ptr(&world).and_then(|root| {
+                    Ok(place
+                        .walk(schema, root)
+                        .map_err(ReferenceError::from)?
+                        .as_ptr()
+                        .cast_mut())
+                }),
             }
         };
-        reached = Some(pointer.cast::<T>());
-        Ok(())
-    })
-    .map_err(|error| CallError::Argument {
-        position: index,
-        error: Box::new(error),
+        match pointer {
+            Ok(pointer) => {
+                reached = Some(pointer.cast::<T>());
+                Ok(())
+            }
+            Err(error) => {
+                // SAFETY: the claim just made, nothing was borrowed under it
+                unsafe { scope.release_latest_claim() };
+                Err(error.into())
+            }
+        }
     })?;
     reached.ok_or(CallError::ArgumentCount { expected, received })
 }
@@ -171,7 +194,8 @@ impl<T: Typed> CallParam for R<'_, T> {
         scope: Option<&'s CallScope<'_>>,
     ) -> Result<R<'s, T>, CallError> {
         let pointer = reach::<T>(args, position, expected, type_index, frame, scope, false)?;
-        // SAFETY: a value of `T` (the place ends at its type index), read-claimed for as long as the scope
+        // SAFETY: a value of `T` (the place ends at its type index), read-claimed for as long as the scope, or a
+        // constant unit variant, never written
         Ok(R(unsafe { &*pointer }))
     }
 
@@ -207,6 +231,68 @@ impl<T: Typed> CallParam for M<'_, T> {
     }
 }
 
+/// Whether the argument at `index` is `nil` or missing, read as `None` by optional references and unions.
+pub(crate) fn is_nil(args: &dyn Args, index: usize) -> Result<bool, CallError> {
+    if index >= args.len() {
+        return Ok(true);
+    }
+    let mut nil = false;
+    args.with_arg(index, &mut |arg| {
+        nil = matches!(arg, Arg::Unit);
+        Ok(())
+    })?;
+    Ok(nil)
+}
+
+/// An optional reference: `nil` or a missing argument is `None`, anything else reads as the reference. Only references
+/// at the top of a parameter borrow (their access is declared per parameter), an `Option` around one still is.
+macro_rules! impl_optional_reference {
+    ($reference:ident, $descriptor:ident) => {
+        impl<T: Typed> CallParam for Option<$reference<'_, T>> {
+            type Item<'s> = Option<$reference<'s, T>>;
+            type Resolved = TypeIndex;
+
+            unsafe fn resolve(
+                schema: &Schema,
+                access: &mut CallAccess,
+            ) -> Result<TypeIndex, CallError> {
+                // SAFETY: the caller's guarantee
+                unsafe { <$reference<'_, T> as CallParam>::resolve(schema, access) }
+            }
+
+            unsafe fn from_args<'s>(
+                args: &dyn Args,
+                position: &mut usize,
+                expected: usize,
+                type_index: TypeIndex,
+                frame: &'s Frame<'s>,
+                scope: Option<&'s CallScope<'_>>,
+            ) -> Result<Self::Item<'s>, CallError> {
+                if is_nil(args, *position)? {
+                    *position += 1;
+                    return Ok(None);
+                }
+                // SAFETY: the caller's guarantee
+                unsafe {
+                    <$reference<'_, T> as CallParam>::from_args(
+                        args, position, expected, type_index, frame, scope,
+                    )
+                }
+                .map(Some)
+            }
+
+            fn script_type() -> Option<ScriptTypeDescriptor> {
+                Some(ScriptTypeDescriptor::Option(Box::new(
+                    ScriptTypeDescriptor::$descriptor(T::type_info()),
+                )))
+            }
+        }
+    };
+}
+
+impl_optional_reference!(R, Ref);
+impl_optional_reference!(M, Mut);
+
 /// Copies the value out, under a read claim held only while copying.
 impl<T: FromReflect + Typed> FromArg for V<T> {
     type Resolved = TypeIndex;
@@ -220,6 +306,18 @@ impl<T: FromReflect + Typed> FromArg for V<T> {
         type_index: TypeIndex,
         frame: &Frame<'_>,
     ) -> Result<Self, CallError> {
+        // a unit variant of the enum is its value, i.e. `Shape.Empty`, copied from the schema's constant
+        if let Arg::Variant(enum_index, variant_index) = arg
+            && enum_index == type_index
+        {
+            return frame
+                .schema()?
+                .type_table(type_index)
+                .and_then(|table| table.unit_value(variant_index))
+                .and_then(|unit| T::from_reflect(unit.as_partial_reflect()))
+                .map(V)
+                .ok_or(CallError::mismatch::<T>(arg.kind()));
+        }
         let (base, place) = reference_arg::<T>(arg, type_index)?;
         let world = frame.world()?;
         let schema = frame.schema()?;
@@ -274,11 +372,7 @@ impl<'a> Arg<'a> {
 
 /// Any reference, its root and place cloned.
 impl FromArg for Reference {
-    type Resolved = ();
-
-    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
-        Ok(())
-    }
+    crate::nothing_to_resolve!();
 
     unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
         let Arg::Reference(reference) = arg else {
@@ -294,11 +388,7 @@ impl FromArg for Reference {
 }
 
 impl IntoSink for Reference {
-    type Resolved = ();
-
-    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
-        Ok(())
-    }
+    crate::nothing_to_resolve!();
 
     unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
         sink.reference(self);
@@ -326,6 +416,7 @@ mod test {
     };
     use bevy_mod_scripting_world::{WorldAccessGuard, WorldGuard};
     use bevy_reflect::Reflect;
+    use std::any::TypeId;
     use std::{any::Any, cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
     #[derive(Asset, Reflect)]
@@ -388,6 +479,7 @@ mod test {
             self.reference = Some(reference);
         }
         fn type_index(&mut self, _: TypeIndex) {}
+        fn variant(&mut self, _: TypeIndex, _: u32) {}
         fn function(&mut self, _: Arc<dyn Callable>) {}
         fn list(
             &mut self,
@@ -440,10 +532,16 @@ mod test {
                 },
             ))
             .id();
+        let without_health = world.spawn_empty().id();
         let reprs = ReprRegistry::default().build(&schema, &registry.read());
 
         let heal = (|mut health: M<Health>, amount: f32| health.current += amount).into_callable();
-        let current = (|current: R<f32>| *current).into_callable();
+        // optional: `nil` or no argument is `None`
+        let current = (|current: Option<R<f32>>| current.map(|current| *current)).into_callable();
+        let current_or = (|current: Option<crate::Union<R<f32>, f32>>| {
+            current.map(|current| current.into_left().map_or_else(|value| value, |current| *current))
+        })
+        .into_callable();
         let doubled = (|health: V<Health>| {
             V(Health {
                 current: health.current * 2.0,
@@ -452,6 +550,9 @@ mod test {
         })
         .into_callable();
         let both = (|_: M<Health>, _: R<Health>| ()).into_callable();
+        let or_default = (|option: V<Option<f32>>| option.unwrap_or(-1.0)).into_callable();
+        let is_none = (|option: R<Option<f32>>| *option).into_callable();
+        let take = (|mut option: M<Option<f32>>| option.take()).into_callable();
         // injected anywhere, resources declared and claimed once per call
         let scaled = (|amount: f32, difficulty: Injected<R<Difficulty>>| amount * difficulty.scale)
             .into_callable();
@@ -465,11 +566,25 @@ mod test {
         })
         .into_callable();
         let write_twice = (|_: M<f32>, _: Injected<M<Difficulty>>| ()).into_callable();
+        // the left kind claims `Health`, then fails: its claim is released for the write after it
+        let fallback = (|either: crate::Union<R<Health>, Reference>,
+                         mut health: M<Health>| {
+            assert!(either.into_left().is_err());
+            health.max += 1.0;
+        })
+        .into_callable();
+        let neither = (|_: crate::Union<R<Health>, f32>| ()).into_callable();
         for function in [
+            &fallback,
+            &neither,
             &heal,
             &current,
+            &current_or,
             &doubled,
             &both,
+            &or_default,
+            &is_none,
+            &take,
             &scaled,
             &harden,
             &write_twice,
@@ -509,6 +624,36 @@ mod test {
             call(&heal, &frame, &[Arg::reference(&whole), Arg::Float(2.0)]).unwrap();
             let read = call(&current, &frame, &[Arg::reference(&current_field)]).unwrap();
             assert_eq!(read.float, Some(3.0));
+            assert!(call(&current, &frame, &[Arg::Unit]).unwrap().nil);
+            assert!(call(&current, &frame, &[]).unwrap().nil);
+            // an optional union: either kind, or `nil`/missing
+            let read = call(&current_or, &frame, &[Arg::reference(&current_field)]).unwrap();
+            assert_eq!(read.float, Some(3.0));
+            let read = call(&current_or, &frame, &[Arg::Float(4.0)]).unwrap();
+            assert_eq!(read.float, Some(4.0));
+            assert!(call(&current_or, &frame, &[Arg::Unit]).unwrap().nil);
+            assert!(call(&current_or, &frame, &[]).unwrap().nil);
+            let missing = Reference::component::<Health>(without_health, &schema).unwrap();
+            call(
+                &fallback,
+                &frame,
+                &[Arg::reference(&missing), Arg::reference(&whole)],
+            )
+            .unwrap();
+            // a missing argument is missing for both kinds
+            assert!(matches!(
+                call(&neither, &frame, &[]),
+                Err(CallError::ArgumentCount {
+                    expected: 1,
+                    received: 0
+                })
+            ));
+            // neither kind converts: both errors
+            let neither = call(&neither, &frame, &[Arg::Bool(true)])
+                .err()
+                .map(|error| error.to_string())
+                .unwrap_or_default();
+            assert!(neither.contains("neither kind"), "{neither}");
 
             // resources are components too: their ids are in their tables
             let mut scale = Reference::resource::<Difficulty>(&schema).unwrap();
@@ -544,7 +689,11 @@ mod test {
             ));
 
             // assets too, by the id of their `Assets<T>` kept on their table
-            let mut gravity = Reference::asset(level.clone(), &schema).unwrap();
+            let level_handle = level.clone().untyped();
+            let asset_type = level_handle.type_id();
+            // SAFETY: the handle is to assets of `asset_type`
+            let mut gravity =
+                unsafe { Reference::asset_by_id(level_handle, asset_type, &schema) }.unwrap();
             let gravity_symbol = schema.symbols().symbol_of("gravity").unwrap();
             gravity
                 .field(&schema, MemberKey::Name(gravity_symbol))
@@ -564,6 +713,15 @@ mod test {
                 .unwrap();
             let read = call(&current, &frame, &[Arg::reference(&allocated_current)]).unwrap();
             assert_eq!(read.float, Some(6.0));
+            // a unit variant is the value of its enum, `Option.None`; others need their fields
+            let option = schema.type_index_of(TypeId::of::<Option<f32>>()).unwrap();
+            let read = call(&or_default, &frame, &[Arg::Variant(option, 0)]).unwrap();
+            assert_eq!(read.float, Some(-1.0));
+            assert!(call(&or_default, &frame, &[Arg::Variant(option, 1)]).is_err());
+            // borrowed in place from the schema's constant, never mutably
+            assert!(call(&is_none, &frame, &[Arg::Variant(option, 0)]).unwrap().nil);
+            assert!(call(&is_none, &frame, &[Arg::Variant(option, 1)]).is_err());
+            assert!(call(&take, &frame, &[Arg::Variant(option, 0)]).is_err());
             let mut boxed = Reference::allocated_boxed(
                 Box::new(Health {
                     current: 7.0,

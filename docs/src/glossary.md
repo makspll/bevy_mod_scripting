@@ -130,7 +130,7 @@ Built with `bms.system_builder` and added with `world.add_system`. See [Script S
 
 The language neutral value passed between Rust and scripts: integers, strings, lists, functions, references and so on. Each language converts it to and from its own values.
 
-In Rust it is `ScriptValue`, converted with `FromScript` and `IntoScript`. See [Controlling Script Bindings](./Summary/controlling-script-bindings.md#dynamic-functions).
+In Rust it is `ScriptValue`; function arguments are read with `FromArg` and results written with `IntoSink`. See [Controlling Script Bindings](./Summary/controlling-script-bindings.md#dynamic-functions).
 
 ## Static script
 <!-- aliases: static scripts, static script -->

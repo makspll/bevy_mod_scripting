@@ -13,7 +13,7 @@ use ::bevy_ecs::{
     world::{World, unsafe_world_cell::UnsafeWorldCell},
 };
 use bevy_ecs::{
-    component::Component, reflect::AppTypeRegistry, resource::Resource, system::Command,
+    reflect::AppTypeRegistry, system::Command,
     world::WorldId,
 };
 use bevy_reflect::TypeRegistryArc;
@@ -84,7 +84,7 @@ pub trait CachedRegistry: Any {
 }
 
 /// Aliases the type used as the registry cache for the world guard.
-pub type RegistryCache = [Rc<RefCell<dyn Any>>; 6];
+pub type RegistryCache = [Rc<RefCell<dyn Any>>; 5];
 
 /// A scope in which values converted from scripts may borrow from the world, see [`WorldAccessGuard::with_call_scope`].
 ///
@@ -168,6 +168,17 @@ impl<'w> CallScope<'w> {
     #[track_caller]
     pub fn claim_write_access(&self, key: impl Into<WorldAccessRange>) -> bool {
         self.claim(key.into(), true)
+    }
+
+    /// Releases the latest claim, made for a borrow which failed before it was handed out.
+    ///
+    /// # Safety
+    /// Nothing borrows under that claim.
+    pub unsafe fn release_latest_claim(&self) {
+        if let Some(key) = self.claims.borrow_mut().pop() {
+            // Safety: the caller's guarantee
+            unsafe { self.guard.release_access(key) }
+        }
     }
 
     #[track_caller]
@@ -311,22 +322,6 @@ impl<'w> WorldAccessGuard<'w> {
         self.with_access(key.into(), false, f)
     }
 
-    /// Procures and releases the given access key allowing safe read access to world resources
-    /// requiring that key within the given closure.
-    ///
-    /// This is a version of [`WorldAccessGuard::with_read_access`] which flattens errors using into implementations
-    #[track_caller]
-    pub fn with_read_access_and_then<E, F: FnOnce() -> Result<O, E>, O>(
-        &self,
-        key: impl Into<WorldAccessRange>,
-        f: F,
-    ) -> Result<O, E>
-    where
-        DynWorldAccessError: Into<E>,
-    {
-        self.with_access(key.into(), false, f).map_err(Into::into)?
-    }
-
     /// Procures and releases the given access key allowing safe write access to world resources
     /// requiring that key within the given closure
     #[track_caller]
@@ -336,22 +331,6 @@ impl<'w> WorldAccessGuard<'w> {
         f: F,
     ) -> Result<O, DynWorldAccessError> {
         self.with_access(key.into(), true, f)
-    }
-
-    /// Procures and releases the given access key allowing safe write access to world resources
-    /// requiring that key within the given closure
-    ///
-    /// This is a version of [`WorldAccessGuard::with_write_access`] which flattens errors using into implementations.
-    #[track_caller]
-    pub fn with_write_access_and_then<E, F: FnOnce() -> Result<O, E>, O>(
-        &self,
-        key: impl Into<WorldAccessRange>,
-        f: F,
-    ) -> Result<O, E>
-    where
-        DynWorldAccessError: Into<E>,
-    {
-        self.with_access(key.into(), true, f).map_err(Into::into)?
     }
 
     /// Procures and releases the given access key allowing safe read access to world resources
@@ -380,25 +359,6 @@ impl<'w> WorldAccessGuard<'w> {
             // Safety: we have exclusive access
             Ok(f(unsafe { cell.world_mut() }))
         })?
-    }
-
-    /// Procures and releases the given access key allowing safe write access to world resources
-    /// requiring that key within the given closure
-    ///
-    /// This is a version of [`WorldAccessGuard::with_world_mut_access`] which flattens errors using into implementations.
-    #[track_caller]
-    pub fn with_world_mut_access_and_then<E, F: FnOnce(&mut World) -> Result<O, E>, O>(
-        &self,
-        f: F,
-    ) -> Result<O, E>
-    where
-        DynWorldAccessError: Into<E>,
-    {
-        self.with_write_access_and_then(WorldAccessRange::Global, || {
-            let cell = self.as_unsafe_world_cell().map_err(Into::into)?;
-            // Safety: we have exclusive access
-            f(unsafe { cell.world_mut() })
-        })
     }
 
     /// Returns true if the guard is valid, false if it is invalid
@@ -578,20 +538,6 @@ impl<'w> WorldAccessGuard<'w> {
             }))
     }
 
-    fn resource_component_id<R: Resource>(&self) -> Result<ComponentId, DynWorldAccessError> {
-        self.as_unsafe_world_cell()?
-            .components()
-            .get_id(TypeId::of::<R>())
-            .ok_or_else(|| DynWorldAccessError::UnregisteredResource(TypeId::of::<R>()))
-    }
-
-    fn component_component_id<R: Component>(&self) -> Result<ComponentId, DynWorldAccessError> {
-        self.as_unsafe_world_cell()?
-            .components()
-            .component_id::<R>()
-            .ok_or_else(|| DynWorldAccessError::UnregisteredComponent(TypeId::of::<R>()))
-    }
-
     /// creates a new guard derived from this one, which if invalidated, will not invalidate the original
     fn scope(&self) -> Self {
         let mut new_guard = self.clone();
@@ -607,16 +553,6 @@ impl<'w> WorldAccessGuard<'w> {
         }
 
         Ok(self.inner.cell)
-    }
-
-    /// Purely debugging utility to list all accesses currently held.
-    pub fn list_accesses(&self) -> Vec<(WorldAccessRange, bool)> {
-        self.inner.accesses.list_accesses()
-    }
-
-    /// Returns the number of accesses currently held.
-    pub fn access_len(&self) -> usize {
-        self.inner.accesses.count_accesses()
     }
 }
 
@@ -812,10 +748,10 @@ mod test {
                 assert!(outer.claim_read_access(key()));
                 assert!(inner.claim_read_access(key()));
             });
-            assert_eq!(guard.access_len(), 2);
+            assert_eq!(guard.inner.accesses.count_accesses(), 2);
         });
         // claims are released when their scope ends
-        assert_eq!(guard.access_len(), 0);
+        assert_eq!(guard.inner.accesses.count_accesses(), 0);
 
         // also when it panics
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -825,19 +761,19 @@ mod test {
             })
         }));
         assert!(panicked.is_err());
-        assert_eq!(guard.access_len(), 0);
+        assert_eq!(guard.inner.accesses.count_accesses(), 0);
 
         // failing closures release their claim too
         let fail = || Err::<(), _>(DynWorldAccessError::missing_world());
-        assert!(guard.with_read_access_and_then(key(), fail).is_err());
-        assert!(guard.with_write_access_and_then(key(), fail).is_err());
-        assert_eq!(guard.access_len(), 0);
+        assert!(guard.with_read_access(key(), fail).unwrap().is_err());
+        assert!(guard.with_write_access(key(), fail).unwrap().is_err());
+        assert_eq!(guard.inner.accesses.count_accesses(), 0);
 
         // and so do panicking ones, outside of a call scope
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             guard.with_write_access(key(), || panic!("in closure"))
         }));
         assert!(panicked.is_err());
-        assert_eq!(guard.access_len(), 0);
+        assert_eq!(guard.inner.accesses.count_accesses(), 0);
     }
 }

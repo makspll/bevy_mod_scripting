@@ -15,6 +15,11 @@ use std::{
 };
 
 /// A Rust function scripts can call. `Marker` is its signature (`fn(A, B) -> R`), to tell the impls apart.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be called by scripts",
+    label = "every parameter must be a `CallParam` and the result an `IntoSink`",
+    note = "`R<T>`/`M<T>` borrow only as a whole parameter, `Option<R<T>>`, a `Union` arm or `Option<Union>`; nested (in `Vec`, `UnionV`, fields...) take `V<T>` (a copy) or `Reference`"
+)]
 pub trait IntoCallable<Marker>: Send + Sync + 'static {
     /// The function as a [`Callable`].
     fn into_callable(self) -> Arc<dyn Callable>;
@@ -76,7 +81,9 @@ macro_rules! impl_typed_function {
                     let mut position = 0usize;
                     // SAFETY: resolved against the frame's schema (checked above), the declared access is claimed in
                     // `scope` before `run`
-                    $(let $param = unsafe { <$param as CallParam>::from_args(args, &mut position, expected, $param, frame, scope) }?;)*
+                    $(let start = position;
+                    let $param = unsafe { <$param as CallParam>::from_args(args, &mut position, expected, $param, frame, scope) }
+                        .map_err(|error| error.at_argument(start))?;)*
                     // SAFETY: as above
                     unsafe { (self.function)($($param),*).into_sink(returns, sink, frame) }
                 };

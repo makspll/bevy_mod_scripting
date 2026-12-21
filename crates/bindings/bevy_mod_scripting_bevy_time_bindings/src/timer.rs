@@ -11,7 +11,7 @@ use bevy_mod_scripting_derive::script_bindings;
 use bevy_time::{Stopwatch, Timer, TimerMode};
 
 /// The duration to advance a clock by, from seconds or a duration.
-fn tick_delta(delta: Union<f32, V<Duration>>) -> Result<Duration, CallError> {
+fn tick_delta(delta: Union<f32, R<Duration>>) -> Result<Duration, CallError> {
     match delta.into_left() {
         Ok(secs) => Duration::try_from_secs_f32(secs).map_err(|_| {
             CallError::str("the time must be a finite, non-negative number of seconds")
@@ -62,7 +62,7 @@ impl Timer {
     }
 
     /// Advances the timer by `delta`, given in seconds or as a duration. Errors if the time is negative.
-    fn tick(mut _self: M<Timer>, delta: Union<f32, V<Duration>>) -> Result<(), CallError> {
+    fn tick(mut _self: M<Timer>, delta: Union<f32, R<Duration>>) -> Result<(), CallError> {
         _self.tick(tick_delta(delta)?);
         Ok(())
     }
@@ -177,7 +177,7 @@ impl Stopwatch {
     }
 
     /// Advances the stopwatch by `delta`, given in seconds or as a duration. Errors if the time is negative.
-    fn tick(mut _self: M<Stopwatch>, delta: Union<f32, V<Duration>>) -> Result<(), CallError> {
+    fn tick(mut _self: M<Stopwatch>, delta: Union<f32, R<Duration>>) -> Result<(), CallError> {
         _self.tick(tick_delta(delta)?);
         Ok(())
     }

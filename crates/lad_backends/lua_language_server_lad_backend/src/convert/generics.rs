@@ -157,14 +157,9 @@ fn instantiation_modules(
             });
             let functions = functions
                 .into_iter()
+                // the variant is bound, so it isn't a parameter
                 .filter_map(|function| match lad_function_to_lua_function(ladfile, function) {
-                    Ok(mut lua_function) => {
-                        // the receiver is the variant itself
-                        if let Some(receiver) = lua_function.params.first_mut() {
-                            receiver.ty = LuaType::Alias(variant_class.clone());
-                        }
-                        Some(lua_function)
-                    }
+                    Ok(lua_function) => Some(lua_function),
                     Err(err) => {
                         log::warn!(
                             "Error converting function {} for variant {variant_class}: {err}. Ignoring function.",

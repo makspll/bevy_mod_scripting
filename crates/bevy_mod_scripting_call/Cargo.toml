@@ -13,6 +13,7 @@ readme.workspace = true
 
 [dependencies]
 bevy_ecs = { workspace = true }
+bevy_mod_scripting_asset = { workspace = true }
 bevy_mod_scripting_reference = { workspace = true }
 bevy_mod_scripting_schema = { workspace = true }
 bevy_mod_scripting_world = { workspace = true }

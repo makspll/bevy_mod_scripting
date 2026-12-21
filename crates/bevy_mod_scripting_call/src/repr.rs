@@ -474,6 +474,18 @@ impl Reprs {
             (ScriptRepr::Reference, Arg::Table(table)) => {
                 self.built_from_table(frame, type_index, table)
             }
+            // a unit variant of the enum is its value, i.e. `Shape.Empty`, copied from the schema's constant
+            (ScriptRepr::Reference, Arg::Variant(enum_index, variant_index))
+                if enum_index == type_index =>
+            {
+                frame
+                    .schema()?
+                    .type_table(type_index)
+                    .and_then(|table| table.unit_value(variant_index))
+                    .and_then(|unit| unit.reflect_clone().ok())
+                    .map(|unit| unit.into_partial_reflect())
+                    .ok_or_else(|| self.mismatch(type_index, arg))
+            }
             (ScriptRepr::Reference | ScriptRepr::Container(_), arg) => {
                 Err(self.mismatch(type_index, arg))
             }

@@ -9,5 +9,5 @@ mod root;
 
 pub use allocator::ReflectAllocationId;
 pub use error::ReferenceError;
-pub use reference::Reference;
+pub use reference::{Reference, type_index_of};
 pub use root::ReflectBase;

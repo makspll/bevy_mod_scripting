@@ -10,8 +10,8 @@ use bevy_asset::{AssetServer, Handle, LoadState, ReflectAsset, ReflectHandle, Un
 // `script_bindings` expects these in scope
 use bevy_ecs::world::World;
 use bevy_mod_scripting_bindings::{
-    CallError, FunctionCallContext, Reference, ScriptTypeRegistration, StaticTypeRef, V,
-    WorldExtensions, WorldGuard, copied_value,
+    CallError, FunctionCallContext, Reference, TypeIndex,
+    WorldExtensions, WorldGuard, copied_value, rust_type_id,
     function::generics::{A, TypeOf, ValueOf},
 };
 use bevy_mod_scripting_derive::script_bindings;
@@ -99,17 +99,15 @@ fn asset_type_of(value: &dyn bevy_reflect::PartialReflect) -> Option<TypeId> {
     value.get_represented_type_info().map(|info| info.type_id())
 }
 
-/// Adds a reflected value as a new asset of its type, which must be `expected` if given, returning a reference to its
+/// Adds a reflected value as a new asset of the type `asset_type_id`, which it must be of, returning a reference to its
 /// `Handle<T>`.
 fn add(
     ctxt: FunctionCallContext,
     value: &Reference,
-    expected: Option<TypeId>,
+    asset_type_id: TypeId,
 ) -> Result<Reference, CallError> {
     let owned = copied_value(ctxt.frame(), value)?;
-    let asset_type_id = asset_type_of(owned.as_ref())
-        .ok_or_else(|| CallError::str("cannot determine the type of the asset value"))?;
-    if expected.is_some_and(|expected| expected != asset_type_id) {
+    if asset_type_of(owned.as_ref()) != Some(asset_type_id) {
         return Err(CallError::str(
             "the value is not of the asset type it is added as",
         ));
@@ -141,12 +139,17 @@ fn get(
     }))
 }
 
+/// Functions on every asset type: `Image.load(path)`
+pub enum AssetTypeFunctions {}
+
+/// Functions on every asset type: `Image.load(path)`
 #[script_bindings(
     remote,
     name = "asset_type_functions",
-    bms_bindings_path = "bevy_mod_scripting_bindings"
+    bms_bindings_path = "bevy_mod_scripting_bindings",
+    on_types(applies_to = ReflectAsset)
 )]
-impl StaticTypeRef {
+impl AssetTypeFunctions {
     /// Starts loading an asset of this type from a path, returning a handle to it right away.
     ///
     /// Arguments:
@@ -157,10 +160,10 @@ impl StaticTypeRef {
     /// * `handle`: A handle to the asset, which is loaded in the background.
     fn load(
         ctxt: FunctionCallContext,
-        asset_type: TypeOf<StaticTypeRef, A>,
+        asset_type: TypeOf<TypeIndex, A>,
         path: String,
     ) -> Result<ValueOf<Handle<A>>, CallError> {
-        let asset_type_id = asset_type.type_info(&ctxt.world()?)?.type_id();
+        let asset_type_id = rust_type_id(ctxt.schema()?, *asset_type)?;
         load(ctxt, asset_type_id, path).map(ValueOf::new)
     }
 
@@ -174,11 +177,11 @@ impl StaticTypeRef {
     /// * `handle`: A handle to the new asset.
     fn add_asset(
         ctxt: FunctionCallContext,
-        asset_type: TypeOf<StaticTypeRef, A>,
+        asset_type: TypeOf<TypeIndex, A>,
         value: ValueOf<A>,
     ) -> Result<ValueOf<Handle<A>>, CallError> {
-        let asset_type_id = asset_type.type_info(&ctxt.world()?)?.type_id();
-        add(ctxt, &value.into_inner(), Some(asset_type_id)).map(ValueOf::new)
+        let asset_type_id = rust_type_id(ctxt.schema()?, *asset_type)?;
+        add(ctxt, &value.into_inner(), asset_type_id).map(ValueOf::new)
     }
 
     /// The asset a handle points to, or nil if it isn't loaded or added yet.
@@ -193,11 +196,28 @@ impl StaticTypeRef {
     /// * `asset`: The asset, or nil.
     fn get_asset(
         ctxt: FunctionCallContext,
-        asset_type: TypeOf<StaticTypeRef, A>,
+        asset_type: TypeOf<TypeIndex, A>,
         handle: ValueOf<Handle<A>>,
     ) -> Result<Option<ValueOf<A>>, CallError> {
-        let asset_type_id = asset_type.type_info(&ctxt.world()?)?.type_id();
+        let asset_type_id = rust_type_id(ctxt.schema()?, *asset_type)?;
         Ok(get(ctxt, asset_type_id, &handle.into_inner())?.map(ValueOf::new))
+    }
+
+    /// Whether the asset a handle points to is loaded or added.
+    ///
+    /// Arguments:
+    /// * `ctxt`: The function call context.
+    /// * `asset_type`: The asset type, filled in automatically.
+    /// * `handle`: The handle to the asset.
+    /// Returns:
+    /// * `has_asset`: Whether the asset exists.
+    fn has_asset(
+        ctxt: FunctionCallContext,
+        asset_type: TypeOf<TypeIndex, A>,
+        handle: ValueOf<Handle<A>>,
+    ) -> Result<bool, CallError> {
+        let asset_type_id = rust_type_id(ctxt.schema()?, *asset_type)?;
+        Ok(get(ctxt, asset_type_id, &handle.into_inner())?.is_some())
     }
 }
 
@@ -237,22 +257,6 @@ fn typed_handle_reference(
     unregistered
 )]
 impl World {
-    /// Starts loading an asset of the given type from a path, returning a handle to it right away.
-    ///
-    /// Arguments:
-    /// * `ctxt`: The function call context.
-    /// * `path`: The asset path, relative to the assets folder.
-    /// * `asset_type`: The type of the asset, i.e. `bevy_mod_scripting_asset::script_asset::ScriptAsset`.
-    /// Returns:
-    /// * `handle`: A handle to the asset, which is loaded in the background.
-    fn load_asset(
-        ctxt: FunctionCallContext,
-        path: String,
-        asset_type: TypeOf<V<ScriptTypeRegistration>, A>,
-    ) -> Result<ValueOf<Handle<A>>, CallError> {
-        load(ctxt, asset_type.type_id(), path).map(ValueOf::new)
-    }
-
     /// Whether the asset and all of its dependencies are loaded.
     ///
     /// Arguments:
@@ -308,19 +312,5 @@ impl World {
             })
             .ok()
             .flatten()
-    }
-
-    /// Adds a value as a new asset of its type, returning a strong handle to it.
-    ///
-    /// Arguments:
-    /// * `ctxt`: The function call context.
-    /// * `value`: The asset value, of a type registered for asset reflection.
-    /// Returns:
-    /// * `handle`: A handle to the new asset.
-    fn add_asset(
-        ctxt: FunctionCallContext,
-        value: ValueOf<A>,
-    ) -> Result<ValueOf<Handle<A>>, CallError> {
-        add(ctxt, &value.into_inner(), None).map(ValueOf::new)
     }
 }

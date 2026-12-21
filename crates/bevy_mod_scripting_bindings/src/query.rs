@@ -4,247 +4,181 @@ use bevy_ecs::{ptr::OwningPtr, query::QueryBuilder};
 use bevy_mod_scripting_world::WorldGuard;
 
 use super::DynamicComponent;
-use crate::{PartialReflectExt, ReflectNoTypeFunctions, WorldExtensions, error::CallError};
+use crate::{PartialReflectExt, ReflectNoConstructor, WorldExtensions, error::CallError};
 use ::{
     bevy_ecs::{
         change_detection::Tick,
-        component::ComponentId,
+        component::{Component, ComponentId},
         entity::Entity,
         query::{QueryData, QueryState},
-        reflect::{ReflectBundle, ReflectComponent, ReflectFromWorld},
+        reflect::{ReflectBundle, ReflectComponent, ReflectFromWorld, ReflectResource},
         world::{World, unsafe_world_cell::UnsafeEntityCell},
     },
     bevy_reflect::{
-        PartialReflect, Reflect, ReflectFromReflect, TypeRegistration, std_traits::ReflectDefault,
+        PartialReflect, Reflect, ReflectFromReflect, TypeRegistration, TypeRegistry,
+        std_traits::ReflectDefault,
     },
 };
-use bevy_mod_scripting_call::{Frame, IntoSink, ScriptTypeDescriptor, Sink, Union, V};
+use bevy_mod_scripting_call::{Arg, Frame, FromArg, IntoSink, ScriptTypeDescriptor, Sink, V};
 use bevy_mod_scripting_reference::Reference;
-use bevy_mod_scripting_schema::Schema;
+use bevy_mod_scripting_schema::{Schema, TypeIndex};
 use std::{any::TypeId, sync::Arc};
 
-/// A reference to a type which is not a `Resource` or `Component`.
-///
-/// In general think of this as a handle to a type.
-#[derive(Clone, Reflect)]
-#[reflect(opaque, NoTypeFunctions)]
-pub struct ScriptTypeRegistration {
-    pub(crate) registration: Arc<TypeRegistration>,
-}
-
-#[derive(Clone, Reflect, Debug)]
-#[reflect(opaque, NoTypeFunctions)]
-/// A reference to a component type's reflection registration.
-///
-/// In general think of this as a handle to a type.
-///
-/// Not to be confused with script registered dynamic components, although this can point to a script registered component.
-///
-/// Opaque with private fields: world accessors trust that `component_id` belongs to `registration`'s type.
-pub struct ScriptComponentRegistration {
-    /// The type registration of the component
-    pub(crate) registration: ScriptTypeRegistration,
-    /// the component id of the component
-    pub(crate) component_id: ComponentId,
-    /// whether this is a component registered BY a script
-    pub(crate) is_dynamic_script_component: bool,
-    /// the script namespace the component was registered in, if registered by a script
-    pub(crate) script_namespace: Option<String>,
-}
-
-#[derive(Clone, Reflect, Debug)]
-#[reflect(opaque, NoTypeFunctions)]
-/// A reference to a resource type's reflection registration.
-///
-/// In general think of this as a handle to a type.
-///
-/// Opaque with private fields: world accessors trust that `resource_id` belongs to `registration`'s type.
-pub struct ScriptResourceRegistration {
-    /// the type registration of the resource
-    pub(crate) registration: ScriptTypeRegistration,
-    /// the component id of the resource
-    pub(crate) resource_id: ComponentId,
-}
-
-#[derive(Clone, Reflect, Debug)]
-#[reflect(opaque, NoTypeFunctions)]
-/// A reference to a bundle type's reflection registration, i.e. a type with `ReflectBundle` type data.
-///
-/// In general think of this as a handle to a type.
-pub struct ScriptBundleRegistration {
-    /// The type registration of the bundle
-    pub registration: ScriptTypeRegistration,
-}
-
-/// Any of the kinds of type registration, as returned by type lookups.
-///
-/// The kind decides what can be done with the type, i.e. only components can be added to entities.
-pub type AnyTypeRegistration = Union<
-    ScriptTypeRegistration,
-    Union<ScriptComponentRegistration, Union<ScriptResourceRegistration, ScriptBundleRegistration>>,
->;
-
-/// [`AnyTypeRegistration`] as it appears in script function signatures, i.e. as scripts receive and pass types around.
-pub type AnyTypeRegistrationV = Union<
-    V<ScriptTypeRegistration>,
-    Union<
-        V<ScriptComponentRegistration>,
-        Union<V<ScriptResourceRegistration>, V<ScriptBundleRegistration>>,
-    >,
->;
-
-/// Conversions of [`AnyTypeRegistration`].
-pub trait AnyTypeRegistrationExt {
-    /// Convert to the form used in script function signatures.
-    fn into_script(self) -> AnyTypeRegistrationV;
-}
-
-impl AnyTypeRegistrationExt for AnyTypeRegistration {
-    fn into_script(self) -> AnyTypeRegistrationV {
-        self.map_both(V, |other| other.map_both(V, |other| other.map_both(V, V)))
+/// The script namespace of a type: the one set with [`ScriptNamespace`](crate::ScriptNamespace) type data if any,
+/// otherwise the name of the crate defining the type, or the empty string (the root namespace) for types without one,
+/// such as primitives.
+pub fn type_namespace(registration: &TypeRegistration) -> &str {
+    match registration.data::<crate::ScriptNamespace>() {
+        Some(namespace) => namespace.0.as_ref(),
+        None => registration
+            .type_info()
+            .type_path_table()
+            .crate_name()
+            .unwrap_or(""),
     }
 }
 
-/// Conversions of [`AnyTypeRegistrationV`].
-pub trait AnyTypeRegistrationVExt {
-    /// Convert to a generic [`ScriptTypeRegistration`] ditching any component, resource or bundle information.
-    fn into_type_registration(self) -> ScriptTypeRegistration;
+/// The Rust type of the table `type_index` and its component id, if it's a component (resources are components).
+fn component_of(schema: &Schema, type_index: TypeIndex) -> Result<(TypeId, ComponentId), CallError> {
+    let table = schema
+        .type_table(type_index)
+        .ok_or(CallError::str("the type is not in the schema"))?;
+    let type_id = table
+        .type_id()
+        .ok_or(CallError::str("the type is not a Rust type"))?;
+    let component_id = table
+        .component_id
+        .ok_or_else(|| CallError::missing_type_data(type_id, "ReflectComponent".to_owned()))?;
+    Ok((type_id, component_id))
 }
 
-impl AnyTypeRegistrationVExt for AnyTypeRegistrationV {
-    fn into_type_registration(self) -> ScriptTypeRegistration {
-        match self.into_left() {
-            Ok(registration) => registration.into_inner(),
-            Err(other) => match other.into_left() {
-                Ok(component) => component.into_inner().into_type_registration(),
-                Err(other) => match other.into_left() {
-                    Ok(resource) => resource.into_inner().into_type_registration(),
-                    Err(bundle) => bundle.into_inner().into_type_registration(),
-                },
-            },
-        }
-    }
+/// A type that's a component, as functions working with components take it, i.e. `transform.Transform` in
+/// `world.get_component(entity, transform.Transform)`.
+///
+/// Scripts pass Rust components as the type itself, a `ScriptValue::Type`. Components registered by scripts all share
+/// the Rust type [`DynamicComponent`], so they're passed as a reference to the `ComponentType` registering them returned.
+///
+/// Opaque with private fields: world accessors trust that `component_id` is the component of `type_id`.
+#[derive(Clone, Reflect, Debug)]
+#[reflect(opaque, NoConstructor)]
+pub struct ComponentType {
+    type_index: TypeIndex,
+    type_id: TypeId,
+    component_id: ComponentId,
+    /// The full path of a component registered by a script, i.e. `script.game.Enemy`
+    script_path: Option<Arc<str>>,
+}
+
+/// A type that's a resource, as functions working with resources take it, i.e. `time.Time` in
+/// `world.get_resource(time.Time)`. Scripts pass the type itself, a `ScriptValue::Type`.
+///
+/// Opaque with private fields: world accessors trust that `resource_id` is the resource of `type_id`.
+#[derive(Clone, Copy, Reflect, Debug)]
+#[reflect(opaque, NoConstructor)]
+pub struct ResourceType {
+    type_index: TypeIndex,
+    type_id: TypeId,
+    resource_id: ComponentId,
+}
+
+/// A type that's a bundle, i.e. a type with `ReflectBundle` type data. Scripts pass the type itself, a
+/// `ScriptValue::Type`.
+#[derive(Clone, Copy, Reflect, Debug)]
+#[reflect(opaque, NoConstructor)]
+pub struct BundleType {
+    type_index: TypeIndex,
+    type_id: TypeId,
 }
 
 #[profiling::all_functions]
-impl ScriptTypeRegistration {
-    /// Creates a new [`ScriptTypeRegistration`] from a [`TypeRegistration`].
-    pub fn new(registration: Arc<TypeRegistration>) -> Self {
-        Self { registration }
-    }
-
-    #[inline(always)]
-    /// Returns the short name of the type.
-    pub fn short_name(&self) -> &'static str {
-        self.registration.type_info().type_path_table().short_path()
-    }
-
-    #[inline(always)]
-    /// Returns the full name of the type.
-    pub fn type_name(&self) -> &'static str {
-        self.registration.type_info().type_path_table().path()
-    }
-
-    #[inline(always)]
-    /// Returns the [`TypeId`] of the type.
-    pub fn type_id(&self) -> TypeId {
-        self.registration.type_info().type_id()
-    }
-
-    /// Returns the script namespace of the type.
-    ///
-    /// This is the namespace set with [`ScriptNamespace`](crate::ScriptNamespace) type data if any,
-    /// otherwise the name of the crate defining the type, or the empty string (the root namespace) for types without one, such as primitives.
-    pub fn namespace(&self) -> &str {
-        match self.registration.data::<crate::ScriptNamespace>() {
-            Some(namespace) => namespace.0.as_ref(),
-            None => self
-                .registration
-                .type_info()
-                .type_path_table()
-                .crate_name()
-                .unwrap_or(""),
+impl ResourceType {
+    /// The resource `type_index` is, if its type has `ReflectResource` type data.
+    pub fn of(
+        schema: &Schema,
+        type_registry: &TypeRegistry,
+        type_index: TypeIndex,
+    ) -> Result<Self, CallError> {
+        let (type_id, resource_id) = component_of(schema, type_index)?;
+        if type_registry.get_type_data::<ReflectResource>(type_id).is_none() {
+            return Err(CallError::missing_type_data(
+                type_id,
+                "ReflectResource".to_owned(),
+            ));
         }
-    }
-
-    /// Returns the [`TypeRegistration`] for this type.
-    pub fn type_registration(&self) -> &TypeRegistration {
-        &self.registration
-    }
-}
-
-#[profiling::all_functions]
-impl ScriptResourceRegistration {
-    /// Creates a new [`ScriptResourceRegistration`] from a [`ScriptTypeRegistration`] and a [`ComponentId`].
-    ///
-    /// # Safety
-    /// In every world this is used with, `resource_id` must either be unused or be the id of the resource of `registration`'s type.
-    pub unsafe fn new(registration: ScriptTypeRegistration, resource_id: ComponentId) -> Self {
-        Self {
-            registration,
+        Ok(Self {
+            type_index,
+            type_id,
             resource_id,
-        }
+        })
     }
 
-    /// Returns the [`ComponentId`] for this type, if it is a resource.
+    /// Returns the [`ComponentId`] of the resource.
     #[inline(always)]
     pub fn resource_id(&self) -> ComponentId {
         self.resource_id
     }
 
-    /// Returns the [`ScriptTypeRegistration`] for this type.
-    pub fn type_registration(&self) -> &ScriptTypeRegistration {
-        &self.registration
-    }
-
-    /// Convert to a generic [`ScriptTypeRegistration`] ditching the resource information.
-    pub fn into_type_registration(self) -> ScriptTypeRegistration {
-        self.registration
+    /// The Rust type of the resource
+    pub fn type_id(&self) -> TypeId {
+        self.type_id
     }
 }
 
 #[profiling::all_functions]
-impl ScriptComponentRegistration {
-    /// Creates a new [`ScriptComponentRegistration`] from a [`ScriptTypeRegistration`] and a [`ComponentId`].
+impl ComponentType {
+    /// The Rust component `type_index` is, from its table.
+    pub fn of(schema: &Schema, type_index: TypeIndex) -> Result<Self, CallError> {
+        let (type_id, component_id) = component_of(schema, type_index)?;
+        Ok(Self {
+            type_index,
+            type_id,
+            component_id,
+            script_path: None,
+        })
+    }
+
+    /// The component `C`.
+    pub fn of_type<C: Component>(schema: &Schema) -> Result<Self, CallError> {
+        Self::of(schema, type_index_of::<C>(schema)?)
+    }
+
+    /// A component registered by a script, backed by [`DynamicComponent`].
     ///
     /// # Safety
-    /// In every world this is used with, `component_id` must either be unused or be the id of the component of `registration`'s type
-    /// (for [`DynamicComponent`] registrations: a component backed by [`DynamicComponent`]).
-    pub unsafe fn new(registration: ScriptTypeRegistration, component_id: ComponentId) -> Self {
-        Self {
-            is_dynamic_script_component: registration.type_id()
-                == std::any::TypeId::of::<DynamicComponent>(),
-            registration,
+    /// In every world this is used with, `component_id` must either be unused or be a component backed by
+    /// [`DynamicComponent`].
+    pub(crate) unsafe fn script_component(
+        schema: &Schema,
+        component_id: ComponentId,
+        path: &str,
+    ) -> Result<Self, CallError> {
+        Ok(Self {
+            type_index: type_index_of::<DynamicComponent>(schema)?,
+            type_id: TypeId::of::<DynamicComponent>(),
             component_id,
-            script_namespace: None,
-        }
+            script_path: Some(path.into()),
+        })
     }
 
-    /// Returns the script namespace of the component, see [`ScriptTypeRegistration::namespace`].
-    ///
-    /// Components registered by scripts are in the namespace they were registered in, not in the namespace of the type backing them.
-    pub fn namespace(&self) -> &str {
-        match (&self.script_namespace, self.is_dynamic_script_component) {
-            (Some(namespace), _) => namespace,
-            (None, true) => "",
-            (None, false) => self.registration.namespace(),
-        }
+    /// The full path of a component registered by a script, i.e. `script.game.Enemy`, `None` for Rust components.
+    pub fn script_path(&self) -> Option<&str> {
+        self.script_path.as_deref()
     }
 
-    /// Returns the [`ComponentId`] for this type, if it is a component.
+    /// Whether the component was registered by a script
+    pub fn is_script_component(&self) -> bool {
+        self.script_path.is_some()
+    }
+
+    /// Returns the [`ComponentId`] of the component.
     #[inline(always)]
     pub fn component_id(&self) -> ComponentId {
         self.component_id
     }
 
-    /// Returns the [`ScriptTypeRegistration`] for this type.
-    pub fn type_registration(&self) -> &ScriptTypeRegistration {
-        &self.registration
-    }
-
-    /// Convert to a generic [`ScriptTypeRegistration`] ditching the component information.
-    pub fn into_type_registration(self) -> ScriptTypeRegistration {
-        self.registration
+    /// The Rust type of the component, [`DynamicComponent`] for components registered by scripts
+    pub fn type_id(&self) -> TypeId {
+        self.type_id
     }
 
     /// Removes an instance of this component from the given entity
@@ -267,7 +201,7 @@ impl ScriptComponentRegistration {
         entity: Entity,
         instance: Box<dyn Reflect>,
     ) -> Result<(), CallError> {
-        if self.is_dynamic_script_component {
+        if self.is_script_component() {
             // if dynamic we already know the type i.e. `ScriptComponent`
             // so we can just insert it
 
@@ -289,19 +223,15 @@ impl ScriptComponentRegistration {
                 Ok(())
             })?
         } else {
-            let component_data = self
-                .type_registration()
-                .type_registration()
-                .data::<ReflectComponent>()
-                .ok_or_else(|| {
-                    CallError::missing_type_data(
-                        self.registration.type_id(),
-                        "ReflectComponent".to_owned(),
-                    )
-                })?;
-
             //  TODO: this shouldn't need entire world access it feels
             let type_registry = world.type_registry();
+            let component_data = type_registry
+                .read()
+                .get_type_data::<ReflectComponent>(self.type_id)
+                .cloned()
+                .ok_or_else(|| {
+                    CallError::missing_type_data(self.type_id, "ReflectComponent".to_owned())
+                })?;
             world.with_world_mut(|world| {
                 let mut entity = world
                     .get_entity_mut(entity)
@@ -317,37 +247,29 @@ impl ScriptComponentRegistration {
 }
 
 #[profiling::all_functions]
-impl ScriptBundleRegistration {
-    /// Returns the script namespace of the bundle, see [`ScriptTypeRegistration::namespace`].
-    pub fn namespace(&self) -> &str {
-        self.registration.namespace()
+impl BundleType {
+    /// The bundle `type_index` is, if its type has `ReflectBundle` type data.
+    pub fn of(
+        schema: &Schema,
+        type_registry: &TypeRegistry,
+        type_index: TypeIndex,
+    ) -> Result<Self, CallError> {
+        let type_id = crate::rust_type_id(schema, type_index)?;
+        if type_registry.get_type_data::<ReflectBundle>(type_id).is_none() {
+            return Err(CallError::missing_type_data(
+                type_id,
+                "ReflectBundle".to_owned(),
+            ));
+        }
+        Ok(Self {
+            type_index,
+            type_id,
+        })
     }
 
-    /// Creates a new [`ScriptBundleRegistration`] from a [`ScriptTypeRegistration`].
-    pub fn new(registration: ScriptTypeRegistration) -> Self {
-        Self { registration }
-    }
-
-    /// Returns the [`ScriptTypeRegistration`] for this type.
-    pub fn type_registration(&self) -> &ScriptTypeRegistration {
-        &self.registration
-    }
-
-    /// Convert to a generic [`ScriptTypeRegistration`] ditching the bundle information.
-    pub fn into_type_registration(self) -> ScriptTypeRegistration {
-        self.registration
-    }
-
-    fn reflect_bundle(&self) -> Result<&ReflectBundle, CallError> {
-        self.registration
-            .type_registration()
-            .data::<ReflectBundle>()
-            .ok_or_else(|| {
-                CallError::missing_type_data(
-                    self.registration.type_id(),
-                    "ReflectBundle".to_owned(),
-                )
-            })
+    /// The Rust type of the bundle
+    pub fn type_id(&self) -> TypeId {
+        self.type_id
     }
 
     /// Converts a value (possibly dynamic) into a value which can be inserted as this bundle.
@@ -356,9 +278,8 @@ impl ScriptBundleRegistration {
         world: WorldGuard,
         instance: Box<dyn PartialReflect>,
     ) -> Result<Box<dyn Reflect>, CallError> {
-        let type_id = self.registration.type_id();
         let instance = match instance.try_into_reflect() {
-            Ok(instance) if instance.as_any().type_id() == type_id => instance,
+            Ok(instance) if instance.as_any().type_id() == self.type_id => instance,
             Ok(instance) => {
                 <dyn PartialReflect>::from_reflect(instance.as_partial_reflect(), world)?
             }
@@ -376,26 +297,32 @@ impl ScriptBundleRegistration {
         entity: Entity,
         instance: Box<dyn Reflect>,
     ) -> Result<(), CallError> {
-        let reflect_bundle = self.reflect_bundle()?;
-        // `ReflectBundle::insert` panics if it cannot construct the bundle from the value
-        let type_registration = self.registration.type_registration();
-        if instance.as_any().type_id() != self.registration.type_id() {
+        if instance.as_any().type_id() != self.type_id {
             return Err(CallError::type_mismatch(
-                self.registration.type_id(),
+                self.type_id,
                 Some(instance.as_any().type_id()),
             ));
         }
-        if type_registration.data::<ReflectFromReflect>().is_none()
-            && type_registration.data::<ReflectDefault>().is_none()
-            && type_registration.data::<ReflectFromWorld>().is_none()
-        {
-            return Err(CallError::missing_type_data(
-                self.registration.type_id(),
-                "ReflectFromReflect, ReflectDefault or ReflectFromWorld".to_owned(),
-            ));
-        }
-
         let type_registry = world.type_registry();
+        let reflect_bundle = {
+            let registry = type_registry.read();
+            let registration = registry.get(self.type_id).ok_or_else(|| {
+                CallError::missing_type_data(self.type_id, "ReflectBundle".to_owned())
+            })?;
+            // `ReflectBundle::insert` panics if it cannot construct the bundle from the value
+            if registration.data::<ReflectFromReflect>().is_none()
+                && registration.data::<ReflectDefault>().is_none()
+                && registration.data::<ReflectFromWorld>().is_none()
+            {
+                return Err(CallError::missing_type_data(
+                    self.type_id,
+                    "ReflectFromReflect, ReflectDefault or ReflectFromWorld".to_owned(),
+                ));
+            }
+            registration.data::<ReflectBundle>().cloned().ok_or_else(|| {
+                CallError::missing_type_data(self.type_id, "ReflectBundle".to_owned())
+            })?
+        };
         world.with_world_mut(|world| {
             let mut entity = world
                 .get_entity_mut(entity)
@@ -407,17 +334,122 @@ impl ScriptBundleRegistration {
     }
 }
 
-impl std::fmt::Debug for ScriptTypeRegistration {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("ScriptTypeRegistration")
-            .field(&self.registration.type_info().type_path())
-            .finish()
+/// The type index of `T`, or an error naming it.
+fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, CallError> {
+    schema
+        .type_index_of(TypeId::of::<T>())
+        .ok_or(CallError::NoTypeTable(std::any::type_name::<T>()))
+}
+
+/// Resources and bundles are passed as the type: `Arg::Type`, written as one.
+macro_rules! impl_type_arg {
+    ($ty:ty, $of:expr) => {
+        impl FromArg for $ty {
+            type Resolved = ();
+
+            unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+                Ok(())
+            }
+
+            unsafe fn from_arg(arg: Arg<'_>, _: (), frame: &Frame<'_>) -> Result<Self, CallError> {
+                let Arg::Type(type_index) = arg else {
+                    return Err(CallError::mismatch::<Self>(arg.kind()));
+                };
+                let of: fn(&Frame<'_>, TypeIndex) -> Result<Self, CallError> = $of;
+                of(frame, type_index)
+            }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                ScriptTypeDescriptor::Type
+            }
+        }
+
+        impl IntoSink for $ty {
+            type Resolved = ();
+
+            unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+                Ok(())
+            }
+
+            unsafe fn into_sink(
+                self,
+                _: (),
+                sink: &mut dyn Sink,
+                _: &Frame<'_>,
+            ) -> Result<(), CallError> {
+                sink.type_index(self.type_index);
+                Ok(())
+            }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                ScriptTypeDescriptor::Type
+            }
+        }
+    };
+}
+
+impl_type_arg!(ResourceType, |frame, type_index| ResourceType::of(
+    frame.schema()?,
+    &frame.world()?.type_registry().read(),
+    type_index
+));
+impl_type_arg!(BundleType, |frame, type_index| BundleType::of(
+    frame.schema()?,
+    &frame.world()?.type_registry().read(),
+    type_index
+));
+
+/// Rust components are passed as the type, components registered by scripts as a reference to their `ComponentType`.
+impl FromArg for ComponentType {
+    type Resolved = <V<ComponentType> as FromArg>::Resolved;
+
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { <V<ComponentType> as FromArg>::resolve(schema) }
+    }
+
+    unsafe fn from_arg(
+        arg: Arg<'_>,
+        resolved: Self::Resolved,
+        frame: &Frame<'_>,
+    ) -> Result<Self, CallError> {
+        match arg {
+            Arg::Type(type_index) => Self::of(frame.schema()?, type_index),
+            // SAFETY: the caller's guarantee
+            arg => unsafe { <V<ComponentType> as FromArg>::from_arg(arg, resolved, frame) }
+                .map(V::into_inner),
+        }
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Type
     }
 }
 
-impl std::fmt::Display for ScriptTypeRegistration {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.registration.type_info().type_path())
+impl IntoSink for ComponentType {
+    type Resolved = <V<ComponentType> as IntoSink>::Resolved;
+
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { <V<ComponentType> as IntoSink>::resolve(schema) }
+    }
+
+    unsafe fn into_sink(
+        self,
+        resolved: Self::Resolved,
+        sink: &mut dyn Sink,
+        frame: &Frame<'_>,
+    ) -> Result<(), CallError> {
+        if !self.is_script_component() {
+            sink.type_index(self.type_index);
+            return Ok(());
+        }
+        // SAFETY: the caller's guarantee
+        unsafe { V(self).into_sink(resolved, sink, frame) }
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Type
     }
 }
 
@@ -460,19 +492,19 @@ pub enum QueryAccess {
 /// - componentB
 pub struct ScriptQueryBuilder {
     /// The components to query for.
-    pub components: Vec<ScriptComponentRegistration>,
+    pub components: Vec<ComponentType>,
     /// Whether each of the components is written, components without an entry are written.
     writes: Vec<bool>,
     /// Whether each of the components is optional, components without an entry are required.
     optionals: Vec<bool>,
     /// Components that must be present.
-    pub with: Vec<ScriptComponentRegistration>,
+    pub with: Vec<ComponentType>,
     /// Components that must not be present.
-    pub without: Vec<ScriptComponentRegistration>,
+    pub without: Vec<ComponentType>,
     /// Components that must have been added since the last run (of the system, or of the app's update outside systems).
-    pub added: Vec<ScriptComponentRegistration>,
+    pub added: Vec<ComponentType>,
     /// Components that must have been changed since the last run (of the system, or of the app's update outside systems).
-    pub changed: Vec<ScriptComponentRegistration>,
+    pub changed: Vec<ComponentType>,
 }
 
 #[profiling::all_functions]
@@ -483,37 +515,37 @@ impl ScriptQueryBuilder {
     }
 
     /// Adds components to the query, which can be read and written.
-    pub fn components(&mut self, components: Vec<ScriptComponentRegistration>) -> &mut Self {
+    pub fn components(&mut self, components: Vec<ComponentType>) -> &mut Self {
         for component in components {
             self.component(component);
         }
         self
     }
     /// Adds a component to the query, which can be read and written.
-    pub fn component(&mut self, component: ScriptComponentRegistration) -> &mut Self {
+    pub fn component(&mut self, component: ComponentType) -> &mut Self {
         self.push_component(component, true, false)
     }
 
     /// Adds a component to the query, which can only be read.
     ///
     /// Systems reading a component can run in parallel with each other.
-    pub fn component_read(&mut self, component: ScriptComponentRegistration) -> &mut Self {
+    pub fn component_read(&mut self, component: ComponentType) -> &mut Self {
         self.push_component(component, false, false)
     }
 
     /// Adds a component to the query which entities don't need to have, which can be read and written.
-    pub fn optional(&mut self, component: ScriptComponentRegistration) -> &mut Self {
+    pub fn optional(&mut self, component: ComponentType) -> &mut Self {
         self.push_component(component, true, true)
     }
 
     /// Adds a component to the query which entities don't need to have, which can only be read.
-    pub fn optional_read(&mut self, component: ScriptComponentRegistration) -> &mut Self {
+    pub fn optional_read(&mut self, component: ComponentType) -> &mut Self {
         self.push_component(component, false, true)
     }
 
     fn push_component(
         &mut self,
-        component: ScriptComponentRegistration,
+        component: ComponentType,
         write: bool,
         optional: bool,
     ) -> &mut Self {
@@ -537,13 +569,13 @@ impl ScriptQueryBuilder {
     }
 
     /// Only matches entities whose component was added since the last run, see [`Self::added`]
-    pub fn added_component(&mut self, component: ScriptComponentRegistration) -> &mut Self {
+    pub fn added_component(&mut self, component: ComponentType) -> &mut Self {
         self.added.push(component);
         self
     }
 
     /// Only matches entities whose component was changed since the last run, see [`Self::changed`]
-    pub fn changed_component(&mut self, component: ScriptComponentRegistration) -> &mut Self {
+    pub fn changed_component(&mut self, component: ComponentType) -> &mut Self {
         self.changed.push(component);
         self
     }
@@ -578,7 +610,7 @@ impl ScriptQueryBuilder {
         this_run: Tick,
     ) -> Option<ScriptQueryResult> {
         // Safety: the caller can read the ticks
-        let ticks = |c: &ScriptComponentRegistration| unsafe {
+        let ticks = |c: &ComponentType| unsafe {
             entity.get_change_ticks_by_id(c.component_id())
         };
         let passes = self
@@ -600,12 +632,12 @@ impl ScriptQueryBuilder {
             .map(|(index, c)| {
                 (!self.is_optional(index) || entity.contains_id(c.component_id()))
                     .then(|| {
-                        // Safety: the registration and component id come from the same `ScriptComponentRegistration`
+                        // Safety: the type and component id come from the same `ComponentType`
                         unsafe {
                             Reference::component_by_id(
                                 entity.id(),
                                 c.component_id(),
-                                c.type_registration().type_id(),
+                                c.type_id(),
                                 schema,
                             )
                         }
@@ -621,25 +653,25 @@ impl ScriptQueryBuilder {
     }
 
     /// Adds components to the query that must be present.
-    pub fn with_components(&mut self, with: Vec<ScriptComponentRegistration>) -> &mut Self {
+    pub fn with_components(&mut self, with: Vec<ComponentType>) -> &mut Self {
         self.with.extend(with);
         self
     }
 
     /// Adds a component to the query that must be present.
-    pub fn with_component(&mut self, with: ScriptComponentRegistration) -> &mut Self {
+    pub fn with_component(&mut self, with: ComponentType) -> &mut Self {
         self.with.push(with);
         self
     }
 
     /// Adds components to the query that must not be present.
-    pub fn without_components(&mut self, without: Vec<ScriptComponentRegistration>) -> &mut Self {
+    pub fn without_components(&mut self, without: Vec<ComponentType>) -> &mut Self {
         self.without.extend(without);
         self
     }
 
     /// Adds a component to the query that must not be present.
-    pub fn without_component(&mut self, without: ScriptComponentRegistration) -> &mut Self {
+    pub fn without_component(&mut self, without: ComponentType) -> &mut Self {
         self.without.push(without);
         self
     }
@@ -698,7 +730,7 @@ impl ScriptQueryBuilder {
 }
 
 #[derive(Clone, Reflect)]
-#[reflect(opaque, NoTypeFunctions)]
+#[reflect(opaque, NoConstructor)]
 /// A result from a query.
 ///
 /// Scripts receive it as a plain list, the entity followed by the components in the order they were added to the query,

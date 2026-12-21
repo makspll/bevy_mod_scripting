@@ -171,7 +171,7 @@ impl Default for Settings {
 pub fn register_script_functions(app: &mut App) -> &mut App {
     let world = app.world_mut();
     // `import_namespace("game_of_life").rand()` in the scripts
-    NamespaceBuilder::<NamespaceMembers>::in_namespace(world, "game_of_life")
+    NamespaceBuilder::<()>::in_namespace(world, "game_of_life")
         .register("rand", rand::random::<f32>);
     app
 }

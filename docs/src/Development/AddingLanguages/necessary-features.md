@@ -50,13 +50,12 @@ All lookup rules live in `bevy_mod_scripting_bindings::dispatch`; a language map
 
 ### Static members
 
-`Type.name` resolves, in order, to:
-1. functions registered on the type itself
-2. functions shared by all types (registered on `StaticTypeRef`, i.e. the `new` constructor), with the type bound as their first argument by `DynamicScriptFunction::bind_to_type`
-3. the type's enum variants
+Every member lookup is one call, `lookup(schema, on, name)`, over tables flattened when the functions are frozen:
 
-Types reach scripts in two forms, which resolve static members the same way:
-- `ScriptValue::Type`, i.e. `world` (`import_namespace("bms").world`), indexed with `dispatch::static_index`
-- type registrations, i.e. the entries of `import_namespace`, which are references and are indexed with `dispatch::index` like any other value
+| `on` | finds, in order |
+|------|-----------------|
+| `LookupOn::Value(t)` | the type's own methods, then those of value groups |
+| `LookupOn::Type(t)` (`ScriptValue::Type`) | the type's own functions, its variants, then the functions of type groups |
+| `LookupOn::Variant(v)` (`ScriptValue::Variant`) | the functions of variant groups |
 
-Binding the type is done by BMS, so languages never handle `StaticTypeRef` arguments themselves.
+A group function comes back as `ScriptMember::Shared { function, bound }`: call it with `call_bound(function, frame, bound, args, sink)`, which passes the type or variant as its first argument, so `Image.load(path)` and `Shape.Rect.new{}` are plain calls in the script.

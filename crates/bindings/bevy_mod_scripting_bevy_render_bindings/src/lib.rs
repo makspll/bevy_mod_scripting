@@ -10,8 +10,8 @@ use bevy_reflect::{PartialReflect, TypeRegistry, Typed};
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    Arg, CallError, Frame, FromArg, FunctionCallContext, R, Reference, Schema,
-    ScriptTypeDescriptor, V, with_reflect,
+    CallError, DescribeArg, Documented, FunctionCallContext, R, Reference, ScriptTypeDescriptor, V,
+    with_reflect,
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_shape::{
@@ -89,22 +89,13 @@ fn mesh_from_shape(value: &dyn PartialReflect) -> Option<Mesh> {
 
 /// One of the shapes that have a mesh, passed as a reference: only its documentation differs from [`Reference`],
 /// which is the union of the shapes, i.e. `math.Cuboid | math.Sphere | ...` in Lua.
-struct MeshShape(Reference);
+type MeshShape = Documented<Reference, MeshShapes>;
 
-impl FromArg for MeshShape {
-    type Resolved = ();
+/// Documents [`MeshShape`].
+enum MeshShapes {}
 
-    unsafe fn resolve(schema: &Schema) -> Result<(), CallError> {
-        // SAFETY: the caller's guarantee
-        unsafe { <Reference as FromArg>::resolve(schema) }
-    }
-
-    unsafe fn from_arg(arg: Arg<'_>, resolved: (), frame: &Frame<'_>) -> Result<Self, CallError> {
-        // SAFETY: the caller's guarantee
-        unsafe { Reference::from_arg(arg, resolved, frame) }.map(MeshShape)
-    }
-
-    fn script_type() -> ScriptTypeDescriptor {
+impl DescribeArg for MeshShapes {
+    fn script_type(_: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
         macro_rules! union {
             ($($shape:ty),* $(,)?) => {
                 ScriptTypeDescriptor::Union(vec![$(ScriptTypeDescriptor::Ref(<$shape as Typed>::type_info())),*])

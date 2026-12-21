@@ -232,7 +232,7 @@ impl Place {
             .and_then(|position| u32::try_from(position).ok())
             .ok_or_else(no_such_field)?;
         match member_position.and_then(|position| type_table.members.get(position)) {
-            Some((_, Member::Variant { variant_index })) => {
+            Some((_, Member::Variant { variant_index, .. })) => {
                 let by_tag = type_table
                     .layout
                     .as_ref()
@@ -285,7 +285,7 @@ impl Place {
                 type_after,
             } if *type_after == type_table.type_index => {
                 match type_table.members.get(*member_position as usize)? {
-                    (_, Member::Variant { variant_index }) => Some(*variant_index),
+                    (_, Member::Variant { variant_index, .. }) => Some(*variant_index),
                     _ => None,
                 }
             }
@@ -796,7 +796,7 @@ fn variant_member(
     let type_table = type_table(schema, type_index)?;
     let (key, member) = match type_table.members.get(member_position as usize) {
         Some((key, Member::VariantFields(accesses))) => (key, VariantMember::Fields(accesses)),
-        Some((key, Member::Variant { variant_index })) => {
+        Some((key, Member::Variant { variant_index, .. })) => {
             (key, VariantMember::Check(*variant_index))
         }
         // a place built on another schema

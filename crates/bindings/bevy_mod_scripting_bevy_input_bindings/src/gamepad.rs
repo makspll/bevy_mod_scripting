@@ -71,7 +71,7 @@ impl World {
         let mut query = ScriptQueryBuilder::new();
         query.with_component(gamepad);
         let mut gamepads = Vec::new();
-        for result in world.query(ctxt.schema()?, query)? {
+        for result in world.query(query)? {
             gamepads.push(V(result.entity));
         }
         Ok(gamepads)

@@ -8,13 +8,9 @@ use bevy_ecs::{
 };
 use bevy_log::warn;
 use bevy_mod_scripting_bindings::{
-    Callable, FunctionCallContext, FunctionScope, IntoSink, MarkAsCore, MarkAsGenerated,
-    MarkAsSignificant, Reference, RegisteredFunction, ScriptNamespace, ScriptTypeDescriptor,
-    ScriptValue, StaticTypeRef, TypeInfoExtensions,
-    query::{
-        ScriptBundleRegistration, ScriptComponentRegistration, ScriptResourceRegistration,
-        ScriptTypeRegistration,
-    },
+    Callable, DataInfo, DataStructure, EnumVariant, FunctionCallContext, FunctionScope, IntoSink,
+    MarkAsCore, MarkAsGenerated, MarkAsSignificant, Receiver, Reference, RegisteredFunction,
+    ScriptNamespace, ScriptTypeDescriptor, ScriptValue, TypeIndex, TypeInfoExtensions,
 };
 pub use bevy_mod_scripting_bindings_domain::*; // re-export the thing we use
 use bevy_platform::collections::{HashMap, HashSet};
@@ -69,7 +65,8 @@ fn primitive_type_ids() -> Vec<(TypeId, ReflectionPrimitiveKind)> {
         (TypeId::of::<Arc<dyn Callable>>(), P::DynamicFunction),
         (TypeId::of::<ScriptValue>(), P::ScriptValue),
         (TypeId::of::<Reference>(), P::ReflectReference),
-        (TypeId::of::<StaticTypeRef>(), P::StaticTypeRef),
+        (TypeId::of::<TypeIndex>(), P::Type),
+        (TypeId::of::<EnumVariant>(), P::Variant),
     ]
 }
 
@@ -149,7 +146,8 @@ impl<'t> LadFileBuilder<'t> {
             .add_bms_primitive(DynamicFunctionMut, "A stateful and callable dynamic function")
             .add_bms_primitive(ScriptValue, "A value representing the union of all representable values")
             .add_bms_primitive(ReflectReference, "A reference to a reflectable type")
-            .add_bms_primitive(StaticTypeRef, "A type itself, used to reach its static members, i.e. `Vec3` in `Vec3.new{}`. Functions on it are shared by all types");
+            .add_bms_primitive(Type, "A type itself, used to reach its static members, i.e. `Vec3` in `Vec3.new{}`. Functions on it are shared by all types")
+            .add_bms_primitive(Variant, "A variant of an enum itself, i.e. `Shape.Rect`. Functions on it are shared by all variants");
 
         builder
     }
@@ -199,7 +197,6 @@ impl<'t> LadFileBuilder<'t> {
                     is_asset: false,
                     is_reflect: false,
                     mapped_to_primitive_kind: Some(primitive),
-                    registration: None,
                     default: None,
                     misc: Default::default(),
                 },
@@ -275,7 +272,6 @@ impl<'t> LadFileBuilder<'t> {
                     is_asset: false,
                     is_reflect: false,
                     mapped_to_primitive_kind: primitive_kind_of(std::any::TypeId::of::<T>()),
-                    registration: None,
                     default: None,
                     misc: Default::default(),
                 },
@@ -284,58 +280,57 @@ impl<'t> LadFileBuilder<'t> {
         self
     }
 
-    // TODO: disabled until `ScriptData` is ported and `ScriptTypeDescriptor` can describe data types
-    // /// The id of a data type (see `#[derive(ScriptData)]`), adding it and the types it is made of to the file as a
-    // /// [`LadType::Data`]. It isn't reflected, its parts are described by how they are passed.
-    // fn add_script_data(&mut self, info: &'static ScriptDataInfo) -> LadTypeId {
-    //     let type_id = (info.type_id)();
-    //     let lad_type_id = LadTypeId::new_string_id(info.path.into());
-    //     self.type_id_mapping.insert(type_id, lad_type_id.clone());
-    //     if self.file.types.contains_key(&lad_type_id) {
-    //         return lad_type_id;
-    //     }
-    //     let crate_ = info.path.split("::").next().map(str::to_owned);
-    //     let mut data_type = LadDataType {
-    //         identifier: info.identifier.to_owned(),
-    //         namespace: info
-    //             .namespace
-    //             .map(str::to_owned)
-    //             .or_else(|| crate_.clone())
-    //             .unwrap_or_default(),
-    //         crate_,
-    //         path: info.path.to_owned(),
-    //         documentation: info.docs.map(|docs| docs.trim().to_owned()),
-    //         shape: LadDataShape::Fields(vec![]),
-    //     };
-    //     // added before its parts, which may refer to the type itself
-    //     self.insert_type(lad_type_id.clone(), data_type.clone());
-    //     data_type.shape = match &info.shape {
-    //         ScriptDataShape::Fields(fields) => LadDataShape::Fields(
-    //             fields
-    //                 .iter()
-    //                 .map(|field| LadNamedField {
-    //                     name: field.name.to_owned(),
-    //                     type_: self.lad_kind(&(field.type_info)(), true),
-    //                     // fields with a default can be left out
-    //                     has_default: (field.default)().is_some(),
-    //                 })
-    //                 .collect(),
-    //         ),
-    //         // one union, the variants which are unions themselves (i.e. names) included
-    //         ScriptDataShape::Union(variants) => {
-    //             let mut kinds = Vec::with_capacity(variants.len());
-    //             for variant in variants.iter() {
-    //                 match self.lad_kind(&variant(), true) {
-    //                     LadTypeKind::Union(inner) => kinds.extend(inner),
-    //                     kind => kinds.push(kind),
-    //                 }
-    //             }
-    //             LadDataShape::Union(kinds)
-    //         }
-    //     };
-    //     self.insert_type(lad_type_id.clone(), data_type);
-    //     lad_type_id
-    // }
+    /// The id of a data type (see `#[derive(ScriptData)]`), adding it and the types it is made of to the file as a
+    /// [`LadType::Data`]. It isn't reflected, its parts are described by how they are passed.
+    fn add_script_data(&mut self, info: &'static DataInfo) -> LadTypeId {
+        let type_id = (info.type_id)();
+        let lad_type_id = LadTypeId::new_string_id(info.path.into());
+        self.type_id_mapping.insert(type_id, lad_type_id.clone());
+        if self.file.types.contains_key(&lad_type_id) {
+            return lad_type_id;
+        }
+        let crate_ = info.path.split("::").next().map(str::to_owned);
+        let mut data_type = LadDataType {
+            identifier: info.identifier.to_owned(),
+            namespace: info
+                .namespace
+                .map(str::to_owned)
+                .or_else(|| crate_.clone())
+                .unwrap_or_default(),
+            crate_,
+            path: info.path.to_owned(),
+            documentation: info.docs.map(|docs| docs.trim().to_owned()),
+            structure: LadDataStructure::Fields(vec![]),
+        };
+        // added before its parts, which may refer to the type itself
+        self.insert_type(lad_type_id.clone(), data_type.clone());
+        data_type.structure = match &info.structure {
+            DataStructure::Fields(fields) => LadDataStructure::Fields(
+                fields
+                    .iter()
+                    .map(|field| LadNamedField {
+                        name: field.name.to_owned(),
+                        type_: self.lad_kind(&(field.script_type)(), true),
+                        // fields with a default can be left out
+                        has_default: (field.has_default)(),
+                    })
+                    .collect(),
+            ),
+            // one union, the variants which are unions themselves (i.e. names) included
+            DataStructure::Union(variants) => {
+                let mut kinds = Vec::with_capacity(variants.len());
+                for variant in variants.iter() {
+                    match self.lad_kind(&variant(), true) {
+                        LadTypeKind::Union(inner) => kinds.extend(inner),
+                        kind => kinds.push(kind),
+                    }
+                }
+                LadDataStructure::Union(kinds)
+            }
+        };
+        self.insert_type(lad_type_id.clone(), data_type);
+        lad_type_id
+    }
 
     /// Adds a type which is only known by its path, i.e. the asset type of `Handle<Font>`, which isn't reflected.
     /// It goes in the namespace of the reflected types of its crate, if there are any, so `text.Font` sits next to `text.TextFont`.
@@ -394,7 +389,6 @@ impl<'t> LadFileBuilder<'t> {
                     is_asset: false,
                     is_reflect: false,
                     mapped_to_primitive_kind: None,
-                    registration: None,
                     default: None,
                     misc: Default::default(),
                 },
@@ -477,16 +471,6 @@ impl<'t> LadFileBuilder<'t> {
             is_asset,
             is_reflect,
             mapped_to_primitive_kind: primitive_kind_of(type_info.type_id()),
-            // resources are components too, so they are checked first
-            registration: Some(self.lad_id_from_type_id(if is_resource {
-                TypeId::of::<ScriptResourceRegistration>()
-            } else if is_component {
-                TypeId::of::<ScriptComponentRegistration>()
-            } else if is_bundle {
-                TypeId::of::<ScriptBundleRegistration>()
-            } else {
-                TypeId::of::<ScriptTypeRegistration>()
-            })),
             default: self.lad_default(type_info.type_id()),
             misc: Default::default(),
         };
@@ -555,6 +539,7 @@ impl<'t> LadFileBuilder<'t> {
     /// And then removes them from the original block, instead putting it in each argument / return docstring
     ///
     /// Functions which are members of a namespace are added with [`Self::add_namespace_function`], as their info doesn't say which namespace.
+    /// Functions of groups are added with [`Self::add_group_function_info`], as their info doesn't say their receiver.
     pub fn add_function_info(&mut self, function: &RegisteredFunction) -> &mut Self {
         let namespace = match &function.scope {
             FunctionScope::Builtin => LadFunctionNamespace::Global,
@@ -564,14 +549,39 @@ impl<'t> LadFileBuilder<'t> {
             FunctionScope::OnType(type_id) => {
                 LadFunctionNamespace::Type(self.lad_named_type_of(*type_id))
             }
+            FunctionScope::Group(_) => return self,
         };
         let function_id = self.lad_function_id_from_info(function);
         self.insert_function(function_id, namespace, function, None)
     }
 
-    /// Adds a function shared between all types (one on [`StaticTypeRef`]) as seen on the given type.
+    /// Adds a function of a group as it is registered, on what it applies to: every value (the reference primitive),
+    /// every type (the type primitive) or every variant (the variant primitive).
+    /// It is also bound to each type or variant it reaches, see [`Self::add_function_info_bound_to`].
+    pub fn add_group_function_info(
+        &mut self,
+        function: &RegisteredFunction,
+        receiver: Receiver,
+    ) -> &mut Self {
+        let primitive = match receiver {
+            Receiver::Value => ReflectionPrimitiveKind::ReflectReference,
+            Receiver::Type => ReflectionPrimitiveKind::Type,
+            Receiver::Variant => ReflectionPrimitiveKind::Variant,
+        };
+        let receiver_id = LadTypeId::new_string_id(primitive.to_string().into());
+        let function_id =
+            LadFunctionId::new_string_id(format!("{receiver_id}::{}", function.name));
+        self.insert_function(
+            function_id,
+            LadFunctionNamespace::Type(receiver_id.into()),
+            function,
+            None,
+        )
+    }
+
+    /// Adds a function of a group on types (see [`Self::add_group_function_info`]) as seen on the given type.
     ///
-    /// If the function is generic over the type it is called on, i.e. `load(asset_type: TypeOf<StaticTypeRef, A>) -> Handle<A>`,
+    /// If the function is generic over the type it is called on, i.e. `load(asset_type: TypeOf<TypeIndex, A>) -> Handle<A>`,
     /// the parameter is the given type: `Handle<Image>` on `Image`. Such a function is only added if every type its signature
     /// applies the parameter to is registered with the given type, i.e. not on `Vec3`, as `Handle<Vec3>` isn't a type.
     pub fn add_function_info_bound_to(
@@ -608,8 +618,9 @@ impl<'t> LadFileBuilder<'t> {
             function.name
         ));
         let namespace = LadFunctionNamespace::Type(self.lad_named_type_of(type_info.type_id()));
-        // the type is the receiver, bound rather than passed
+        // the type is the receiver, bound rather than passed, and what `Self` is: `new` returns the type
         let mut bound = function.clone();
+        bound.signature = bound.signature.bind_self(type_info, None);
         if !bound.signature.params.is_empty() {
             bound.signature.params.remove(0);
         }
@@ -680,7 +691,7 @@ impl<'t> LadFileBuilder<'t> {
         self
     }
 
-    /// Adds a function on a variant of an enum, i.e. a function on `EnumVariantRef` as seen on the variant.
+    /// Adds a function on a variant of an enum, i.e. a function of a group on variants as seen on the variant.
     pub fn add_variant_function_info(
         &mut self,
         function: &RegisteredFunction,
@@ -879,28 +890,6 @@ impl<'t> LadFileBuilder<'t> {
         }
 
         self.add_named_generic_types(&mut file);
-
-        // registration types left out of the file can't be referred to
-        let type_ids: HashSet<_> = file.types.keys().cloned().collect();
-        let instantiations = file
-            .generic_types
-            .values_mut()
-            .flat_map(|generic| generic.instantiations.iter_mut().map(|i| &mut i.metadata));
-        for metadata in file
-            .types
-            .values_mut()
-            .filter_map(LadType::as_reference_mut)
-            .map(|t| &mut t.metadata)
-            .chain(instantiations)
-        {
-            if metadata
-                .registration
-                .as_ref()
-                .is_some_and(|registration| !type_ids.contains(registration))
-            {
-                metadata.registration = None;
-            }
-        }
 
         // associate functions on type namespaces with their types
         for (function_id, function) in file.functions.iter() {
@@ -1305,7 +1294,9 @@ impl<'t> LadFileBuilder<'t> {
         let namespace_string = match &function.scope {
             FunctionScope::Builtin => "".to_string(),
             FunctionScope::Namespace(namespace) => namespace.to_string(),
-            FunctionScope::OnType(type_id) => self.lad_id_from_type_id(*type_id).to_string(),
+            FunctionScope::OnType(type_id) | FunctionScope::Group(type_id) => {
+                self.lad_id_from_type_id(*type_id).to_string()
+            }
         };
 
         LadFunctionId::new_string_id(format!("{}::{}", namespace_string, function.name))
@@ -1456,34 +1447,37 @@ impl<'t> LadFileBuilder<'t> {
                 of: self.lad_named_type(of, register),
                 erased: nested(self, erased),
             },
-            // TODO: the kinds only `TypedThrough` described, until `ScriptTypeDescriptor` has them
-            // ThroughTypeInfo::Fields { type_info, variant } => LadTypeKind::Fields {
-            //     of: self.lad_named_type(type_info, register),
-            //     variant: variant.map(Cow::Borrowed),
-            // },
-            // ThroughTypeInfo::Function { params, returns } => LadTypeKind::Function {
-            //     params: params.iter().map(|p| *nested(self, p)).collect(),
-            //     returns: nested(self, returns),
-            // },
-            // ThroughTypeInfo::Literal(value) => LadTypeKind::Literal(Cow::Owned(value.clone())),
-            // // always added, as unlike reflected types it isn't in the type registry the types of the file usually
-            // // come from. A struct is passed as a map of its fields, like the payload of a constructor, an enum as a
-            // // value of the union it names
-            // ThroughTypeInfo::Data(info) => {
-            //     let of = LadNamedType::Id(self.add_script_data(info));
-            //     match info.shape {
-            //         ScriptDataShape::Fields(_) => LadTypeKind::Fields { of, variant: None },
-            //         ScriptDataShape::Union(_) => LadTypeKind::Val(of),
-            //     }
-            // }
-            // // functions are bound before they are added, any placeholders left are documented as what they are at runtime
-            // ThroughTypeInfo::Bound(BoundPlaceholder::Value) => {
-            //     LadTypeKind::Primitive(ReflectionPrimitiveKind::ReflectReference)
-            // }
-            // ThroughTypeInfo::Bound(BoundPlaceholder::Fields) => self.lad_kind(
-            //     &HashMap::<String, ScriptValue>::through_type_info(),
-            //     register,
-            // ),
+            ScriptTypeDescriptor::Fields { of, variant } => LadTypeKind::Fields {
+                of: self.lad_named_type(of, register),
+                variant: variant.map(Cow::Borrowed),
+            },
+            ScriptTypeDescriptor::FunctionOf { params, returns } => LadTypeKind::Function {
+                params: params.iter().map(|p| *nested(self, p)).collect(),
+                returns: nested(self, returns),
+            },
+            ScriptTypeDescriptor::Literal(value) => LadTypeKind::Literal(value.clone()),
+            // always added, as unlike reflected types it isn't in the type registry the types of the file usually
+            // come from. A struct is passed as a map of its fields, like the payload of a constructor, an enum as a
+            // value of the union it names
+            ScriptTypeDescriptor::Data(info) => {
+                let of = LadNamedType::Id(self.add_script_data(info));
+                match info.structure {
+                    DataStructure::Fields(_) => LadTypeKind::Fields { of, variant: None },
+                    DataStructure::Union(_) => LadTypeKind::Val(of),
+                }
+            }
+            // functions are bound before they are added, any placeholders left are documented as what they are at runtime
+            ScriptTypeDescriptor::SelfValue => {
+                LadTypeKind::Primitive(ReflectionPrimitiveKind::ReflectReference)
+            }
+            ScriptTypeDescriptor::SelfFields => LadTypeKind::HashMap(
+                Box::new(LadTypeKind::Primitive(ReflectionPrimitiveKind::String)),
+                Box::new(LadTypeKind::Primitive(ReflectionPrimitiveKind::ScriptValue)),
+            ),
+            ScriptTypeDescriptor::Type => LadTypeKind::Primitive(ReflectionPrimitiveKind::Type),
+            ScriptTypeDescriptor::Variant(_) | ScriptTypeDescriptor::SelfVariant => {
+                LadTypeKind::Primitive(ReflectionPrimitiveKind::Variant)
+            }
         }
     }
 }
@@ -1807,66 +1801,51 @@ mod test {
             },
         );
 
-        // TODO: restore the `ScriptData`, `FunctionOf` and `ByName` arguments once they are ported
-        // /// The options of a function, passed by value
-        // #[derive(bevy_mod_scripting_derive::ScriptData)]
-        // #[script_data(
-        //     bms_bindings_path = "bevy_mod_scripting_bindings",
-        //     namespace = "ladfile_builder"
-        // )]
-        // #[allow(dead_code)]
-        // struct OptionsStruct {
-        //     name: String,
-        //     callback: Option<bevy_mod_scripting_bindings::FunctionOf<fn(usize) -> bool>>,
-        //     amount: Option<AmountEnum>,
-        // }
-        //
-        // /// How much, by name or exactly
-        // #[derive(bevy_mod_scripting_derive::ScriptData)]
-        // #[script_data(
-        //     bms_bindings_path = "bevy_mod_scripting_bindings",
-        //     namespace = "ladfile_builder"
-        // )]
-        // #[allow(dead_code)]
-        // enum AmountEnum {
-        //     Named(bevy_mod_scripting_bindings::ByName<NamedEnum>),
-        //     Exact(usize),
-        // }
-        //
-        // #[derive(Reflect)]
-        // enum NamedEnum {
-        //     First,
-        //     SecondVariant,
-        // }
-        //
-        // let typed_function = |_: OptionsStruct,
-        //                       _: bevy_mod_scripting_bindings::ByName<NamedEnum>,
-        //                       _: bevy_mod_scripting_bindings::ValueOf<
-        //     A,
-        //     bevy_mod_scripting_bindings::ScriptValue,
-        // >| {
-        //     // a generic type of whatever value was passed
-        //     V::new(OpaqueGenericType::<A> {
-        //         value: A,
-        //         phantom: std::marker::PhantomData,
-        //     })
-        // };
-        // let typed_function_info = typed_function
-        //     .get_function_info("typed_arguments".into(), FunctionScope::Builtin)
-        //     .with_arg_names(&["options", "name", "value"]);
+        /// The options of a function, passed by value
+        #[derive(bevy_mod_scripting_derive::ScriptData)]
+        #[script_data(
+            bms_bindings_path = "bevy_mod_scripting_bindings",
+            namespace = "ladfile_builder"
+        )]
+        #[allow(dead_code)]
+        struct OptionsStruct {
+            name: String,
+            callback: Option<bevy_mod_scripting_bindings::FunctionOf<(usize,), bool>>,
+            amount: Option<AmountEnum>,
+        }
 
-        // a generic type of whatever value was passed
+        /// How much, by name or exactly
+        #[derive(bevy_mod_scripting_derive::ScriptData)]
+        #[script_data(
+            bms_bindings_path = "bevy_mod_scripting_bindings",
+            namespace = "ladfile_builder"
+        )]
+        #[allow(dead_code)]
+        enum AmountEnum {
+            Named(bevy_mod_scripting_bindings::ByName<NamedEnum>),
+            Exact(usize),
+        }
+
+        #[derive(Reflect)]
+        enum NamedEnum {
+            First,
+            SecondVariant,
+        }
+
         let typed_function_info = RegisteredFunction::new(
             FunctionScope::Builtin,
             "typed_arguments",
-            |_: bevy_mod_scripting_bindings::ValueOf<A, ScriptValue>| {
+            |_: OptionsStruct,
+             _: bevy_mod_scripting_bindings::ByName<NamedEnum>,
+             _: bevy_mod_scripting_bindings::ValueOf<A, ScriptValue>| {
+                // a generic type of whatever value was passed
                 V::from(OpaqueGenericType::<A> {
                     value: A,
                     phantom: std::marker::PhantomData,
                 })
             },
         )
-        .with_arg_names(&["value"]);
+        .with_arg_names(&["options", "name", "value"]);
 
         let mut lad_file = LadFileBuilder::new(&type_registry)
             .set_description("## Hello gentlemen\n I am  markdown file.\n - hello\n - world")
@@ -1895,7 +1874,7 @@ mod test {
                 "my_static_instance",
             )
             .add_namespace_value_of::<Vec<V<UnitType>>>("ladfile_builder", "my_non_static_instance")
-            .add_namespace_value_of::<HashMap<String, bevy_mod_scripting_bindings::Union<String, String>>>(
+            .add_namespace_value_of::<HashMap<String, bevy_mod_scripting_bindings::UnionV<String, String>>>(
                 "ladfile_builder",
                 "map",
             )
@@ -1975,10 +1954,7 @@ mod test {
     #[test]
     fn bound_handles_are_documented_as_the_handle_of_the_asset_type() {
         use bevy_asset::{Asset, Handle, ReflectAsset};
-        use bevy_mod_scripting_bindings::{
-            StaticTypeRef,
-            function::generics::{TypeOf, ValueOf},
-        };
+        use bevy_mod_scripting_bindings::function::generics::{TypeOf, ValueOf};
 
         #[derive(Asset, Reflect)]
         struct TestAsset;
@@ -1996,7 +1972,7 @@ mod test {
 
         // a function generic over the type it is called on, bound to the asset type
         let load =
-            |_: TypeOf<StaticTypeRef, A>, _path: String| -> ValueOf<Handle<A>> { unreachable!() };
+            |_: TypeOf<TypeIndex, A>, _path: String| -> ValueOf<Handle<A>> { unreachable!() };
         let info = RegisteredFunction::new(FunctionScope::Builtin, "load", load);
 
         let mut builder = LadFileBuilder::new_empty(&type_registry);
@@ -2304,115 +2280,121 @@ mod test {
         }
     }
 
-    // TODO: restore once `ScriptData` and `ByName` are ported
-    // /// Named by its unit variants, the variant with a field can't be named
-    // #[derive(Reflect)]
-    // enum NamedVariants {
-    //     Unit,
-    //     OtherUnit,
-    //     WithField(f32),
-    // }
-    //
-    // /// Passed by value, as a map of its fields
-    // #[derive(bevy_mod_scripting_derive::ScriptData)]
-    // #[script_data(bms_bindings_path = "bevy_mod_scripting_bindings", namespace = "test")]
-    // #[allow(dead_code)]
-    // struct PassedStruct {
-    //     required: f32,
-    //     optional: Option<String>,
-    //     amount: Option<PassedAmount>,
-    // }
-    //
-    // /// An amount, which holds itself
-    // #[derive(bevy_mod_scripting_derive::ScriptData)]
-    // #[script_data(bms_bindings_path = "bevy_mod_scripting_bindings", namespace = "test")]
-    // #[allow(dead_code)]
-    // enum PassedAmount {
-    //     Named(bevy_mod_scripting_bindings::ByName<NamedVariants>),
-    //     Exact(f32),
-    //     Many(Vec<PassedAmount>),
-    // }
-    //
-    // #[test]
-    // fn structs_passed_by_value_are_types_of_their_fields() {
-    //     let registry = field_test_registry();
-    //     let mut builder = LadFileBuilder::new_empty(&registry);
-    //     builder.add_through_type_info(&PassedStruct::through_type_info());
-    //     let file = builder.build();
-    //
-    //     // an enum is a named union of its variants' types, which can hold itself, and values of it are of that type
-    //     use bevy_mod_scripting_bindings_domain::ReflectionPrimitiveKind as Primitive;
-    //     let amount = LadTypeId::new_string_id("ladfile_builder::test::PassedAmount".into());
-    //     let Some(LadType::Data(LadDataType {
-    //         identifier,
-    //         documentation,
-    //         shape: LadDataShape::Union(kinds),
-    //         ..
-    //     })) = file.types.get(&amount)
-    //     else {
-    //         panic!("the enum is a data union of the file");
-    //     };
-    //     assert_eq!(
-    //         (identifier.as_str(), documentation.as_deref()),
-    //         ("PassedAmount", Some("An amount, which holds itself"))
-    //     );
-    //     assert_eq!(
-    //         kinds,
-    //         &[
-    //             LadTypeKind::Literal("Unit".into()),
-    //             LadTypeKind::Literal("OtherUnit".into()),
-    //             LadTypeKind::Primitive(Primitive::F32),
-    //             LadTypeKind::Vec(Box::new(LadTypeKind::Val(amount.clone().into()))),
-    //         ]
-    //     );
-    //
-    //     let Some(LadType::Data(definition)) = file.types.get(&LadTypeId::new_string_id(
-    //         "ladfile_builder::test::PassedStruct".into(),
-    //     )) else {
-    //         panic!("the struct is a data type of the file");
-    //     };
-    //     assert_eq!(
-    //         (
-    //             definition.identifier.as_str(),
-    //             definition.namespace.as_str(),
-    //             definition.documentation.as_deref(),
-    //         ),
-    //         (
-    //             "PassedStruct",
-    //             "test",
-    //             Some("Passed by value, as a map of its fields"),
-    //         )
-    //     );
-    //     let LadDataShape::Fields(fields) = &definition.shape else {
-    //         panic!("the struct is a map of its fields");
-    //     };
-    //     let fields: Vec<_> = fields
-    //         .iter()
-    //         .map(|f| (f.name.as_str(), &f.type_, f.has_default))
-    //         .collect();
-    //     assert_eq!(
-    //         fields,
-    //         [
-    //             ("required", &LadTypeKind::Primitive(Primitive::F32), false),
-    //             (
-    //                 "optional",
-    //                 &LadTypeKind::Option(Box::new(LadTypeKind::Primitive(Primitive::String))),
-    //                 true
-    //             ),
-    //             (
-    //                 "amount",
-    //                 &LadTypeKind::Option(Box::new(LadTypeKind::Val(amount.into()))),
-    //                 true
-    //             ),
-    //         ]
-    //     );
-    //     // it can't be imported, as it isn't reflected
-    //     assert!(
-    //         file.namespaces
-    //             .get("test")
-    //             .is_none_or(|n| n.types.is_empty())
-    //     );
-    // }
+    /// Named by its unit variants, the variant with a field can't be named
+    #[derive(Reflect, bevy_mod_scripting_derive::ScriptType)]
+    #[script_type(bms_bindings_path = "bevy_mod_scripting_bindings")]
+    enum NamedVariants {
+        Unit,
+        OtherUnit,
+        WithField(f32),
+    }
+
+    /// Passed by value, as a map of its fields
+    #[derive(bevy_mod_scripting_derive::ScriptData)]
+    #[script_data(bms_bindings_path = "bevy_mod_scripting_bindings", namespace = "test")]
+    #[allow(dead_code)]
+    struct PassedStruct {
+        required: f32,
+        optional: Option<String>,
+        amount: Option<PassedAmount>,
+        // a reflected type deriving `ScriptType`, passed like `V<NamedVariants>`
+        shape: NamedVariants,
+    }
+
+    /// An amount, one or many
+    #[derive(bevy_mod_scripting_derive::ScriptData)]
+    #[script_data(bms_bindings_path = "bevy_mod_scripting_bindings", namespace = "test")]
+    #[allow(dead_code)]
+    enum PassedAmount {
+        Named(bevy_mod_scripting_bindings::ByName<NamedVariants>),
+        Exact(f32),
+        Many(Vec<f32>),
+    }
+
+    #[test]
+    fn structs_passed_by_value_are_types_of_their_fields() {
+        let registry = field_test_registry();
+        let mut builder = LadFileBuilder::new_empty(&registry);
+        builder.add_script_type(
+            &<PassedStruct as bevy_mod_scripting_bindings::FromArg>::script_type(),
+        );
+        let named_variants = builder.lad_id_from_type_id(TypeId::of::<NamedVariants>());
+        let file = builder.build();
+
+        // an enum is a named union of its variants' types, and values of it are of that type
+        use bevy_mod_scripting_bindings_domain::ReflectionPrimitiveKind as Primitive;
+        let amount = LadTypeId::new_string_id("ladfile_builder::test::PassedAmount".into());
+        let Some(LadType::Data(LadDataType {
+            identifier,
+            documentation,
+            structure: LadDataStructure::Union(kinds),
+            ..
+        })) = file.types.get(&amount)
+        else {
+            panic!("the enum is a data union of the file");
+        };
+        assert_eq!(
+            (identifier.as_str(), documentation.as_deref()),
+            ("PassedAmount", Some("An amount, one or many"))
+        );
+        assert_eq!(
+            kinds,
+            &[
+                LadTypeKind::Literal("Unit".into()),
+                LadTypeKind::Literal("OtherUnit".into()),
+                LadTypeKind::Primitive(Primitive::F32),
+                LadTypeKind::Vec(Box::new(LadTypeKind::Primitive(Primitive::F32))),
+            ]
+        );
+
+        let Some(LadType::Data(definition)) = file.types.get(&LadTypeId::new_string_id(
+            "ladfile_builder::test::PassedStruct".into(),
+        )) else {
+            panic!("the struct is a data type of the file");
+        };
+        assert_eq!(
+            (
+                definition.identifier.as_str(),
+                definition.namespace.as_str(),
+                definition.documentation.as_deref(),
+            ),
+            (
+                "PassedStruct",
+                "test",
+                Some("Passed by value, as a map of its fields"),
+            )
+        );
+        let LadDataStructure::Fields(fields) = &definition.structure else {
+            panic!("the struct is a map of its fields");
+        };
+        let fields: Vec<_> = fields
+            .iter()
+            .map(|f| (f.name.as_str(), &f.type_, f.has_default))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                ("required", &LadTypeKind::Primitive(Primitive::F32), false),
+                (
+                    "optional",
+                    &LadTypeKind::Option(Box::new(LadTypeKind::Primitive(Primitive::String))),
+                    true
+                ),
+                (
+                    "amount",
+                    &LadTypeKind::Option(Box::new(LadTypeKind::Val(amount.into()))),
+                    true
+                ),
+                ("shape", &LadTypeKind::Val(named_variants.into()), false),
+            ]
+        );
+        // it can't be imported, as it isn't reflected
+        assert!(
+            file.namespaces
+                .get("test")
+                .is_none_or(|n| n.types.is_empty())
+        );
+    }
 
     /// The kinds which can only come from the signature of a function, as fields are always plain values
     fn documented_argument_kinds(
@@ -2420,7 +2402,7 @@ mod test {
     ) -> Vec<(&'static str, LadTypeKind, LadTypeKind)> {
         use LadTypeKind as Kind;
         use ScriptTypeDescriptor as Script;
-        use bevy_mod_scripting_bindings::{FromArg, Union, V, function::generics::TypeOf};
+        use bevy_mod_scripting_bindings::{FromArg, UnionV, V, function::generics::TypeOf};
         use bevy_mod_scripting_bindings_domain::ReflectionPrimitiveKind as Primitive;
 
         let mut builder = LadFileBuilder::new_empty(registry);
@@ -2444,7 +2426,7 @@ mod test {
             ),
             (
                 "union",
-                <Union<V<FieldValue>, f32> as FromArg>::script_type(),
+                <UnionV<V<FieldValue>, f32> as FromArg>::script_type(),
                 Kind::Union(vec![
                     Kind::Val(value.clone().into()),
                     Kind::Primitive(Primitive::F32),
@@ -2474,7 +2456,7 @@ mod test {
             (
                 "type info",
                 Script::Primitive(FieldValue::type_info()),
-                Kind::Unknown(value),
+                Kind::Unknown(value.clone()),
             ),
             (
                 "function",
@@ -2486,54 +2468,54 @@ mod test {
                 <Reference as FromArg>::script_type(),
                 Kind::Primitive(Primitive::ReflectReference),
             ),
-            // TODO: the cases of `BoundFields`, `FunctionOf`, `ByName` and `ScriptData`, once they are ported
-            // (
-            //     "fields",
-            //     BoundFields::through_type_info().bind_placeholders(FieldValue::type_info(), None),
-            //     Kind::Fields {
-            //         of: value.clone().into(),
-            //         variant: None,
-            //     },
-            // ),
-            // (
-            //     "fields of a variant",
-            //     BoundFields::through_type_info()
-            //         .bind_placeholders(FieldValue::type_info(), Some("Variant")),
-            //     Kind::Fields {
-            //         of: value.clone().into(),
-            //         variant: Some(Cow::Borrowed("Variant")),
-            //     },
-            // ),
-            // (
-            //     "function",
-            //     bevy_mod_scripting_bindings::FunctionOf::<fn(V<FieldValue>, f32) -> bool>::through_type_info(),
-            //     Kind::Function {
-            //         params: vec![
-            //             Kind::Val(value.into()),
-            //             Kind::Primitive(Primitive::F32),
-            //         ],
-            //         returns: Box::new(Kind::Primitive(Primitive::Bool)),
-            //     },
-            // ),
-            // (
-            //     "name",
-            //     bevy_mod_scripting_bindings::ByName::<NamedVariants>::through_type_info(),
-            //     Kind::Union(vec![
-            //         Kind::Literal("Unit".into()),
-            //         Kind::Literal("OtherUnit".into()),
-            //     ]),
-            // ),
-            // (
-            //     "struct passed by value",
-            //     PassedStruct::through_type_info(),
-            //     Kind::Fields {
-            //         of: LadTypeId::new_string_id(
-            //             "ladfile_builder::test::PassedStruct".into(),
-            //         )
-            //         .into(),
-            //         variant: None,
-            //     },
-            // ),
+            (
+                "fields",
+                <bevy_mod_scripting_bindings::SelfFields as FromArg>::script_type()
+                    .bind_self(FieldValue::type_info(), None),
+                Kind::Fields {
+                    of: value.clone().into(),
+                    variant: None,
+                },
+            ),
+            (
+                "fields of a variant",
+                <bevy_mod_scripting_bindings::SelfFields as FromArg>::script_type()
+                    .bind_self(FieldValue::type_info(), Some("Variant")),
+                Kind::Fields {
+                    of: value.clone().into(),
+                    variant: Some(Cow::Borrowed("Variant")),
+                },
+            ),
+            (
+                "function",
+                <bevy_mod_scripting_bindings::FunctionOf<(V<FieldValue>, f32), bool> as FromArg>::script_type(),
+                Kind::Function {
+                    params: vec![
+                        Kind::Val(value.into()),
+                        Kind::Primitive(Primitive::F32),
+                    ],
+                    returns: Box::new(Kind::Primitive(Primitive::Bool)),
+                },
+            ),
+            (
+                "name",
+                <bevy_mod_scripting_bindings::ByName<NamedVariants> as FromArg>::script_type(),
+                Kind::Union(vec![
+                    Kind::Literal("Unit".into()),
+                    Kind::Literal("OtherUnit".into()),
+                ]),
+            ),
+            (
+                "struct passed by value",
+                <PassedStruct as FromArg>::script_type(),
+                Kind::Fields {
+                    of: LadTypeId::new_string_id(
+                        "ladfile_builder::test::PassedStruct".into(),
+                    )
+                    .into(),
+                    variant: None,
+                },
+            ),
         ];
 
         cases
@@ -2579,11 +2561,9 @@ mod test {
             );
         }
 
-        // came from the removed `ScriptData`, `FunctionOf` and `ByName` parameters, no signature produces them now
-        let not_produced = ["Fields", "Function", "Literal"];
         let missing: Vec<_> = ALL_LAD_KINDS
             .iter()
-            .filter(|kind| !seen.contains(*kind) && !not_produced.contains(kind))
+            .filter(|kind| !seen.contains(*kind))
             .collect();
         assert!(
             missing.is_empty(),

@@ -6,48 +6,31 @@ use bevy_ecs::{
     resource::Resource,
     world::{World, WorldId},
 };
+use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_call::{
-    CallError, Frame, FunctionRegistry, Functions, RegisteredFunction, RegistryError, ReprRegistry,
-    Reprs,
+    CallError, Frame, FunctionGroup, FunctionRegistry, Functions, RegisteredFunction,
+    RegistryError, ReprRegistry, Reprs,
 };
 use bevy_mod_scripting_schema::{Schema, sources::reflection::insert_registered_types};
 use bevy_mod_scripting_value::ScriptValue;
-use bevy_mod_scripting_world::WorldGuard;
-use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::sync::Arc;
+use bevy_mod_scripting_world::{CachedRegistry, WorldGuard};
+use std::{any::TypeId, sync::Arc};
+
+use crate::{ScriptTypeCatalogue, ScriptTypeFilter};
 
 /// Functions registered by plugins, until they're frozen into the [`ScriptSchema`].
-#[derive(Resource, Clone, Default)]
-pub struct AppScriptFunctionRegistry(Arc<RwLock<FunctionRegistry>>);
-
-impl AppScriptFunctionRegistry {
-    /// The registry.
-    pub fn read(&self) -> RwLockReadGuard<'_, FunctionRegistry> {
-        self.0.read()
-    }
-
-    /// The registry, to change.
-    pub fn write(&self) -> RwLockWriteGuard<'_, FunctionRegistry> {
-        self.0.write()
-    }
-}
+#[derive(Resource, Default)]
+pub struct AppScriptFunctionRegistry(pub FunctionRegistry);
 
 /// The value types scripts copy instead of referencing, see [`ReprRegistry`]. Plugins add theirs before the freeze.
-#[derive(Resource, Clone)]
-pub struct AppReprRegistry(Arc<RwLock<ReprRegistry>>);
+#[derive(Resource)]
+pub struct AppReprRegistry(pub ReprRegistry);
 
 impl Default for AppReprRegistry {
     fn default() -> Self {
         let mut registry = ReprRegistry::default();
         registry.register_value::<ScriptValue>();
-        Self(Arc::new(RwLock::new(registry)))
-    }
-}
-
-impl AppReprRegistry {
-    /// The registry, to change.
-    pub fn write(&self) -> RwLockWriteGuard<'_, ReprRegistry> {
-        self.0.write()
+        Self(registry)
     }
 }
 
@@ -61,19 +44,27 @@ pub struct ScriptSchema {
     pub reprs: Arc<Reprs>,
     /// The functions scripts call
     pub functions: Arc<Functions>,
+    /// The Rust types scripts import, by namespace
+    pub types: Arc<ScriptTypeCatalogue>,
     /// The world the schema's component ids are from
     world_id: WorldId,
 }
 
 impl ScriptSchema {
-    /// A frame for calls into `world`, with this schema and its reprs. Fails if `world` isn't the world the schema
-    /// was frozen in.
-    pub fn frame<'w>(&'w self, world: WorldGuard<'w>) -> Result<Frame<'w>, CallError> {
+    /// A frame for calls from `language` into `world`, with this schema and its reprs. Fails if `world` isn't the
+    /// world the schema was frozen in.
+    pub fn frame<'w>(
+        &'w self,
+        world: WorldGuard<'w>,
+        language: Language,
+    ) -> Result<Frame<'w>, CallError> {
         if world.as_unsafe_world_cell()?.id() != self.world_id {
             return Err(CallError::OtherSchema);
         }
         // SAFETY: the schema was built from this world, checked above
-        Ok(unsafe { Frame::new(Some(world), Some(&self.schema)) }.with_reprs(&self.reprs))
+        Ok(unsafe { Frame::new(Some(world), Some(&self.schema)) }
+            .with_reprs(&self.reprs)
+            .with_language(language))
     }
 
     /// Builds the [`ScriptSchema`] from the type registry and the [`AppScriptFunctionRegistry`], unless it's built
@@ -90,47 +81,63 @@ impl ScriptSchema {
             .into_iter()
             .map(|error| error.to_string())
             .collect();
-        let registry = std::mem::take(
-            &mut *world
-                .get_resource_or_init::<AppScriptFunctionRegistry>()
-                .write(),
-        );
-        let (functions, function_errors) = registry.freeze(&mut schema);
+        let registry =
+            std::mem::take(&mut world.get_resource_or_init::<AppScriptFunctionRegistry>().0);
+        let (functions, function_errors) = registry.freeze(&mut schema, &type_registry);
         errors.extend(function_errors.into_iter().map(|error| error.to_string()));
         let reprs = world
             .get_resource_or_init::<AppReprRegistry>()
             .0
-            .read()
             .build(&schema, &type_registry);
+        let filter = world
+            .get_resource::<ScriptTypeFilter>()
+            .map_or((|_| true) as fn(&_) -> bool, |filter| filter.0);
+        let types = ScriptTypeCatalogue::build(&schema, &type_registry, filter);
         world.insert_resource(ScriptSchema {
             schema: Arc::new(schema),
             reprs: Arc::new(reprs),
             functions: Arc::new(functions),
+            types: Arc::new(types),
             world_id: world.id(),
         });
         errors
     }
 
-    /// Registers `function`: into the [`AppScriptFunctionRegistry`] before the freeze, appended to the frozen
-    /// functions after it (a name can't be replaced then).
+    /// Registers `function` into the [`AppScriptFunctionRegistry`]. Fails after the freeze, which runs in `PreStartup`:
+    /// register functions while the app is built (in a plugin's `build` or `finish`).
     pub fn register_function(
         world: &mut World,
         function: RegisteredFunction,
     ) -> Result<(), RegistryError> {
-        match world.get_resource_mut::<ScriptSchema>() {
-            Some(mut frozen) => {
-                let frozen = &mut *frozen;
-                Arc::make_mut(&mut frozen.functions)
-                    .append(function, &frozen.schema)
-                    .map(|_| ())
-            }
-            None => {
-                world
-                    .get_resource_or_init::<AppScriptFunctionRegistry>()
-                    .write()
-                    .insert(function);
-                Ok(())
-            }
+        if world.contains_resource::<ScriptSchema>() {
+            return Err(RegistryError::Frozen(function.name));
         }
+        world
+            .get_resource_or_init::<AppScriptFunctionRegistry>()
+            .0
+            .insert(function);
+        Ok(())
     }
+
+    /// Registers the [`FunctionGroup`] named by `marker` into the [`AppScriptFunctionRegistry`]. Fails after the
+    /// freeze, as [`ScriptSchema::register_function`].
+    pub fn register_group(
+        world: &mut World,
+        marker: TypeId,
+        group: FunctionGroup,
+    ) -> Result<(), RegistryError> {
+        if world.contains_resource::<ScriptSchema>() {
+            return Err(RegistryError::Frozen(group.name));
+        }
+        world
+            .get_resource_or_init::<AppScriptFunctionRegistry>()
+            .0
+            .register_group(marker, group);
+        Ok(())
+    }
+}
+
+/// Cached in the world guard once frozen, see [`crate::WorldExtensions::script_schema`].
+impl CachedRegistry for ScriptSchema {
+    const SLOT: usize = 0;
 }

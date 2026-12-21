@@ -32,7 +32,7 @@ use bevy_mod_scripting_display::DisplayProxy;
 use bevy_mod_scripting_bindings::{
     AppReprRegistry, AppScheduleRegistry, AppScriptCallbackRunners, AppScriptFunctionRegistry,
     DynamicScriptComponentPlugin, MarkAsCore, ScriptObserverPlugin, ScriptSchema,
-    ScriptTypeRegistration, ScriptValue,
+    ScriptValue,
 };
 use context::{Context, ContextInitializer, ContextPreHandlingInitializer};
 use event::{ScriptCallbackMessage, ScriptCallbackResponseMessage};
@@ -44,8 +44,6 @@ pub mod callbacks;
 pub mod commands;
 pub mod config;
 pub mod context;
-#[cfg(test)]
-mod derive_tests;
 
 pub mod error;
 pub mod event;
@@ -395,6 +393,7 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
         // changes to script systems in running schedules are applied in between schedules, twice so that
         // changes to `Last` itself are applied too
         app.init_resource::<ScriptSystems>()
+            .add_systems(bevy_app::PreStartup, freeze_script_schema)
             .add_systems(First, apply_script_system_changes)
             .add_systems(
                 Last,
@@ -424,17 +423,20 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
         // Pre-register component IDs.
         pre_register_components(app);
         DynamicScriptComponentPlugin.finish(app);
-        // every type and function registered by now is resolved once, later functions are appended
-        for error in ScriptSchema::freeze(app.world_mut()) {
-            error!("scripting: {error}");
-        }
+    }
+}
+
+/// Freezes the [`ScriptSchema`] when the app starts, after every plugin is built and finished: types and functions are
+/// registered until then, see [`ScriptSchema::register_function`].
+fn freeze_script_schema(world: &mut bevy_ecs::world::World) {
+    for error in ScriptSchema::freeze(world) {
+        error!("scripting: {error}");
     }
 }
 
 /// Register all types that need to be accessed via reflection
 fn register_types(app: &mut App) {
     app.register_type::<ScriptValue>();
-    app.register_type::<ScriptTypeRegistration>();
     app.register_type::<ScriptComponent>();
     app.register_type::<Language>();
     // lets scripts omit the optional `language` of callback events when constructing them

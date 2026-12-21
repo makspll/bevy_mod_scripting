@@ -6,8 +6,8 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::world::World;
 use bevy_reflect::TypeRegistration;
 
-use super::{AppScriptNamespaceMembers, AppScriptTypeCatalogue, NamespaceValue};
-use crate::{CallError, ScriptTypeDescriptor, ScriptValue, StaticTypeRef};
+use super::{AppScriptNamespaceMembers, NamespaceValue, ScriptTypeFilter};
+use crate::{CallError, ScriptTypeDescriptor, ScriptValue};
 
 /// A plugin setting up the namespaces scripts import, i.e. `import_namespace("math").Vec3`.
 ///
@@ -42,9 +42,7 @@ impl Plugin for CoreScriptGlobalsPlugin {
                         .map(ScriptValue::Type)
                         .ok_or(CallError::NoTypeTable("World"))
                 }),
-                type_information: ScriptTypeDescriptor::Primitive(
-                    <StaticTypeRef as bevy_reflect::Typed>::type_info(),
-                ),
+                type_information: ScriptTypeDescriptor::Type,
                 documentation: Some(
                     "The ECS world, main point of interaction with the app.".into(),
                 ),
@@ -55,6 +53,6 @@ impl Plugin for CoreScriptGlobalsPlugin {
                 bevy_log::error!("could not register a builtin: {error}");
             }
         }
-        app.insert_resource(AppScriptTypeCatalogue::new(self.filter));
+        app.insert_resource(ScriptTypeFilter(self.filter));
     }
 }

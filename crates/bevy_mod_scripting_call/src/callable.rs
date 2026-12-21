@@ -1,16 +1,18 @@
 //! Functions callable by scripts.
 
 use crate::{Args, CallError, Reprs, Sink};
+use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_schema::Schema;
 use bevy_mod_scripting_world::WorldGuard;
 
 /// What a call is given besides its arguments. Only functions asking for it touch it. The default has neither world
-/// nor schema.
+/// nor schema, and an unknown language.
 #[derive(Clone, Default)]
 pub struct Frame<'w> {
     world: Option<WorldGuard<'w>>,
     schema: Option<&'w Schema>,
     reprs: Option<&'w Reprs>,
+    language: Language,
 }
 
 impl<'w> Frame<'w> {
@@ -24,7 +26,24 @@ impl<'w> Frame<'w> {
             world,
             schema,
             reprs: None,
+            language: Language::Unknown,
         }
+    }
+
+    /// The frame, called from `language`, set by the language's glue.
+    pub fn with_language(mut self, language: Language) -> Self {
+        self.language = language;
+        self
+    }
+
+    /// The language calling.
+    pub fn language(&self) -> &Language {
+        &self.language
+    }
+
+    /// Whether the caller counts from 1 (Lua): indices it passes are converted to Rust's 0-based ones, and back.
+    pub fn one_indexed(&self) -> bool {
+        self.language.one_indexed()
     }
 
     /// The frame, with the reprs functions convert values with (built for its schema: checked when used).

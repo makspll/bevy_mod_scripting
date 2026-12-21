@@ -21,7 +21,7 @@ fn primary_window_entity(ctxt: FunctionCallContext) -> Result<Option<Entity>, Ca
     };
     let mut query = ScriptQueryBuilder::new();
     query.with_component(primary);
-    if let Some(result) = world.query(ctxt.schema()?, query)?.into_iter().next() {
+    if let Some(result) = world.query(query)?.into_iter().next() {
         return Ok(Some(result.entity));
     }
     Ok(None)

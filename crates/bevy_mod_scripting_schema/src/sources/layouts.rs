@@ -247,7 +247,9 @@ fn overlay_field_of(
                 // container elements aren't fields; callers pass variant keys without their variant
                 MemberKey::Element
                 | MemberKey::VariantFieldName { .. }
-                | MemberKey::VariantFieldIndex { .. } => false,
+                | MemberKey::VariantFieldIndex { .. }
+                | MemberKey::Static(_)
+                | MemberKey::VariantStatic(_) => false,
             };
             declared_for_key.then_some(OverlayField {
                 offset_in_type: offset_in_overlay as u32,
@@ -305,7 +307,9 @@ fn access_of_overlaid_field(
 /// A member's name for errors.
 fn member_name(key: MemberKey, symbols: &SymbolInterner) -> String {
     match key {
-        MemberKey::Name(name) => symbols.name_of(name).unwrap_or_default().to_owned(),
+        MemberKey::Name(name) | MemberKey::Static(name) | MemberKey::VariantStatic(name) => {
+            symbols.name_of(name).unwrap_or_default().to_owned()
+        }
         MemberKey::Index(index) => index.to_string(),
         MemberKey::Element => "element".to_owned(),
         MemberKey::VariantFieldName { .. } | MemberKey::VariantFieldIndex { .. } => {

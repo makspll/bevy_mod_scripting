@@ -358,7 +358,7 @@ mod test {
         let script_schema = world.resource::<ScriptSchema>().clone();
         let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
         let guard = WorldAccessGuard::new_exclusive(&mut world, cache);
-        let frame = script_schema.frame(guard)?;
+        let frame = script_schema.frame(guard, bevy_mod_scripting_asset::Language::Unknown)?;
         construct(
             FunctionCallContext::new(&frame),
             T::type_info(),

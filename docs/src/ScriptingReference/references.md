@@ -7,7 +7,7 @@ Most values scripts get from Rust are **references**: they point at a value livi
 | Component | A component of an entity | `world.get_component`, queries | The component is removed or the entity despawned |
 | Resource | A resource | `world.get_resource`, script system parameters | The resource is removed |
 | Allocation | A value BMS owns for scripts | `Type.new`, `:clone()`, values returned by functions | Kept alive as long as any reference to it is |
-| Asset | An asset in `Assets<T>`, by handle | `Type.get_asset`, `world.get_asset` | The asset is removed |
+| Asset | An asset in `Assets<T>`, by handle | `Type.get_asset` | The asset is removed |
 
 Accessing a field extends the path, so the result still points into the same value:
 
@@ -44,7 +44,7 @@ end
 > [!WARNING]
 > For now, reading or writing through an asset reference needs exclusive access to the whole world: Bevy's `ReflectAsset` only reaches assets through the world as a whole, not through the `Assets<T>` resource alone. Asset access therefore conflicts with any other access held at the same time (i.e. inside a query iteration), and isn't possible in non-exclusive script systems.
 
-Every asset type has `load`, `add_asset` and `get_asset`, and `world` has the same operations taking the asset type, plus `is_loaded`, `load_state` and `asset_path` for any handle. They are listed with their types in [Core Bindings](../core_bindings/types/world.html). An asset type needs `app.register_asset_reflect::<T>()` to be usable from scripts.
+Every asset type has `load`, `add_asset`, `get_asset` and `has_asset`, and `world` has `is_loaded`, `load_state` and `asset_path` for any handle. They are listed with their types in [Core Bindings](../core_bindings/types/world.html). An asset type needs `app.register_asset_reflect::<T>()` to be usable from scripts.
 
 ## References in Rust
 
@@ -55,9 +55,9 @@ For references whose type matters only to the docs, use `ValueOf<T>`: a `Reflect
 ```rust,ignore
 use bevy_mod_scripting::bindings::function::generics::{A, ValueOf};
 
-#[script_bindings(remote, namespace = "my_game")]
-impl NamespaceMembers {
-    /// Works with the handles `Image.load`, `world.load_asset` and others return.
+#[script_bindings(in_namespace = "my_game")]
+impl MyGameFunctions {
+    /// Works with the handles `Image.load`, `Image.add_asset` and others return.
     fn asset_id(ctxt: FunctionCallContext, handle: ValueOf<Handle<A>>) -> Result<String, InteropError> {
         let untyped: UntypedHandle = handle.try_untyped_asset_handle(ctxt.world()?)?;
         Ok(untyped.id().to_string())

@@ -1,63 +1,69 @@
-//! References to a variant of an enum, such as `KeyCode.KeyA` in scripts.
+//! Variants of enums as scripts see them: an [`EnumVariant`], what `KeyCode.KeyA` is.
 
-use std::any::TypeId;
+use crate::{
+    CallError, EnumVariant, FunctionCallContext,
+    static_type::{rust_type_id, type_info_of},
+};
+use bevy_mod_scripting_schema::{Schema, TypeIndex};
+use bevy_reflect::{PartialReflect, ReflectRef, TypeInfo, enums::VariantInfo};
 
-use crate::{CallError, static_type::registered_type_info};
-use bevy_mod_scripting_world::WorldGuard;
-use bevy_reflect::{PartialReflect, Reflect, ReflectRef, TypeInfo, enums::VariantInfo};
+/// What [`EnumVariant`]s are, read through reflection.
+pub trait EnumVariantExt: Sized {
+    /// The variant named `name`, if the type is an enum with such a variant.
+    fn from_name(type_index: TypeIndex, type_info: &TypeInfo, name: &str) -> Option<Self>;
 
-/// A reference to a variant of an enum, independent of any value of that enum.
-///
-/// This is what scripts see when accessing `MyEnum.Variant`, it can be compared to
-/// the result of `value:variant()` and used to construct values of the variant.
-#[derive(Clone, Copy, Reflect, Debug, PartialEq)]
-pub struct EnumVariantRef {
-    /// The enum this is a variant of
-    pub type_id: TypeId,
-    /// The index of the variant in the enum
-    pub variant_index: usize,
+    /// The variant `value`, of the type `type_index`, is in, if the value is an enum.
+    fn from_value(type_index: TypeIndex, value: &dyn PartialReflect) -> Option<Self>;
+
+    /// The Rust type of the enum.
+    fn type_id(&self, schema: &Schema) -> Result<std::any::TypeId, CallError>;
+
+    /// The type information of the enum.
+    fn type_info(&self, ctxt: &FunctionCallContext) -> Result<&'static TypeInfo, CallError>;
+
+    /// Information about the variant.
+    fn info(&self, ctxt: &FunctionCallContext) -> Result<&'static VariantInfo, CallError>;
+
+    /// The name of the variant.
+    fn variant_name(&self, ctxt: &FunctionCallContext) -> Result<&'static str, CallError> {
+        self.info(ctxt).map(|info| info.name())
+    }
 }
 
-impl EnumVariantRef {
-    /// Finds the variant with the given name, if the type is an enum with such a variant.
-    pub fn from_name(type_info: &'static TypeInfo, name: &str) -> Option<Self> {
-        let variant_index = match type_info {
-            TypeInfo::Enum(info) => info.index_of(name)?,
-            _ => return None,
+impl EnumVariantExt for EnumVariant {
+    fn from_name(type_index: TypeIndex, type_info: &TypeInfo, name: &str) -> Option<Self> {
+        let TypeInfo::Enum(info) = type_info else {
+            return None;
         };
         Some(Self {
-            type_id: type_info.type_id(),
-            variant_index,
+            type_index,
+            variant_index: info.index_of(name)? as u32,
         })
     }
 
-    /// The variant a value is currently in, if the value is an enum.
-    pub fn from_value(type_id: TypeId, value: &dyn PartialReflect) -> Option<Self> {
+    fn from_value(type_index: TypeIndex, value: &dyn PartialReflect) -> Option<Self> {
         match value.reflect_ref() {
-            ReflectRef::Enum(e) => Some(Self {
-                type_id,
-                variant_index: e.variant_index(),
+            ReflectRef::Enum(value) => Some(Self {
+                type_index,
+                variant_index: value.variant_index() as u32,
             }),
             _ => None,
         }
     }
 
-    /// The type information of the enum
-    pub fn type_info(&self, world: &WorldGuard) -> Result<&'static TypeInfo, CallError> {
-        registered_type_info(world, self.type_id)
+    fn type_id(&self, schema: &Schema) -> Result<std::any::TypeId, CallError> {
+        rust_type_id(schema, self.type_index)
     }
 
-    /// Information about the variant
-    pub fn info(&self, world: &WorldGuard) -> Result<&'static VariantInfo, CallError> {
-        match self.type_info(world)? {
-            TypeInfo::Enum(info) => info.variant_at(self.variant_index),
+    fn type_info(&self, ctxt: &FunctionCallContext) -> Result<&'static TypeInfo, CallError> {
+        type_info_of(ctxt, self.type_index)
+    }
+
+    fn info(&self, ctxt: &FunctionCallContext) -> Result<&'static VariantInfo, CallError> {
+        match self.type_info(ctxt)? {
+            TypeInfo::Enum(info) => info.variant_at(self.variant_index as usize),
             _ => None,
         }
-        .ok_or_else(|| CallError::invariant("enum variant reference points to a missing variant"))
-    }
-
-    /// The name of the variant
-    pub fn variant_name(&self, world: &WorldGuard) -> Result<&'static str, CallError> {
-        self.info(world).map(|info| info.name())
+        .ok_or_else(|| CallError::invariant("a variant points to a missing variant"))
     }
 }

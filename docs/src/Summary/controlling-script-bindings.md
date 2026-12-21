@@ -8,19 +8,11 @@ Functions are registered on a type or a namespace, see [where functions can live
 
 Everything callable by scripts must first be registered in the dynamic function registry. Notably we do not make use of the normal bevy function registry to improve performance and usability. This means you cannot call just any function.
 
-In order for a function to be callable by a script it must adhere to a few requirements:
-- Each argument must implement `FromScript`.
-- Each return type must implement `IntoScript`.
-- Each argument must also implement `GetTypeDependencies`
-- Each return type must also implement `GetTypeDependencies`
-
-The into/from requirements allow us to convert these types to `ScriptValue`'s, and each supported scripting language can then marshall these into the script.
+In order for a function to be callable by a script, each argument must implement `FromArg` (or be a `CallParam`, i.e. `R<T>`, `M<T>`, `Union<..>`, `FunctionCallContext`), and each return type `IntoSink`.
 
 These traits are implemented for primitives, but if you want to interact with one of your `Reflect` implementing types, you will need to use one of `R<T>`, `M<T>` or `V<T>` wrappers in place of `&T`, `&mut T` and `T` respectively.
 
-These wrappers enable us to safely interact with bevy, and claim any necessary mutex'es on `Resources`, `Components` or `Allocations`.
-
-The `GetTypeDependencies`, trait is simply a local trait alias for `GetTypeRegistration` with less strict type requirements. It allows us to register all the types necessary for the function calls, so that you don't have to register anything manually. If your type implements `GetTypeRegistration` you should not face any issues on this front.
+These wrappers enable us to safely interact with bevy, and claim any necessary access on `Resources`, `Components` or `Allocations`. The types a function uses are resolved against the schema once, when the function registry is frozen, so there is nothing to register by hand.
 
 ## Registering Script Functions
 
@@ -79,11 +71,9 @@ pub fn main() {
 
 Note the documentation will automatically be picked up and stored for the purposes of reflection and documentation generation, including argument/return type specific docs.
 
-## Deriving FromScript and IntoScript
+## Deriving ScriptType
 
-Generally all reflect types are wrapped in: `R<T>` `V<T>` or `M<T>` when writing script bindings. However some types may opt in to implement `FromScript` or `IntoScript` directly.
-
-Doing this requires implementing a set of other traits which tell the runtime how to manage your type in conversion and function dispatch.
+Generally all reflect types are wrapped in: `R<T>` `V<T>` or `M<T>` when writing script bindings. However some types may opt in to implement `FromArg` or `IntoSink` directly.
 
 The most trivial way to allow your type to be used directly in bindings is to apply derive macros like so:
 
@@ -101,9 +91,11 @@ impl MyThing {
 }
 ```
 
-`ScriptType` implements `FromScript`, `IntoScript`, `ArgMeta`, `GetTypeDependencies` and `TypedThrough` at once, converting through `V<Self>`.
+`ScriptType` implements `FromArg` and `IntoSink` by forwarding to `V<Self>`, so the type converts and is documented exactly like `V<Self>`.
 
-If you wish to customize one of the conversions, write that impl by hand and use `#[script_type(from = custom)]` or `#[script_type(into = custom)]`. This skips the generated impl and documents the type as opaque in generated docs. See [the custom conversions example](https://github.com/makspll/bevy_mod_scripting/blob/main/examples/custom_conversions.rs) for more information.
+If you wish to customize one of the conversions, write that impl by hand and use `#[script_type(from = custom)]` or `#[script_type(into = custom)]`. This skips the generated impl.
+
+Plain data which isn't reflected, i.e. the options of a function, derives `ScriptData` instead, and is passed as a table of its fields. See [the custom conversions example](https://github.com/makspll/bevy_mod_scripting/blob/main/examples/custom_conversions.rs) for more information.
 
 ## Context Arguments
 
@@ -159,7 +151,7 @@ These wrappers and derives keep the exact type of arguments which aren't reflect
 struct SpawnOptions {
     name: String,
     speed: Option<Speed>,                                   // optional
-    on_death: Option<FunctionOf<fn(V<Entity>) -> ()>>,
+    on_death: Option<FunctionOf<(V<Entity>,)>>,
 }
 
 #[derive(ScriptData)]
@@ -169,8 +161,8 @@ enum Speed {
     Exact(f32),              // 2.5
 }
 
-#[script_bindings(remote, namespace = "game")]
-impl NamespaceMembers {
+#[script_bindings(in_namespace = "game")]
+impl GameFunctions {
     fn spawn(ctxt: FunctionCallContext, options: SpawnOptions) -> Result<V<Entity>, InteropError> { .. }
 }
 ```
@@ -182,7 +174,7 @@ game.spawn({ name = "goblin", sped = 2 })      -- flagged by the language server
 
 | | scripts pass | documented as |
 |---|---|---|
-| `FunctionOf<fn(A, B) -> R>` | a function, which is a `DynamicScriptFunction` in Rust | `fun(arg1: A, arg2: B): R` |
+| `FunctionOf<(A, B), R>` | a function, which is a `DynamicScriptFunction` in Rust | `fun(arg1: A, arg2: B): R` |
 | `ByName<E>` | a unit variant of the reflected enum `E` by its name as in Rust, or a reference to an `E` | `"Slow" \| "Fast"` |
 | `#[derive(ScriptData)]` struct | a map of its fields: a table in Lua, an object in Rune | the class of its fields, a data type in the book |
 | `#[derive(ScriptData)]` enum | the value of any variant, each holding one value: the first variant whose type converts it | an alias of the union of the variants' types (`game.Speed`), a data type in the book |
@@ -207,7 +199,16 @@ Reflection only knows concrete types (`Handle<Image>`, `Time<Virtual>`), so gene
 Two wrappers carry the markers in signatures:
 
 - `ValueOf<T, R>`: a value converted as `R`, a `ReflectReference` unless given, documented as a `T`.
-- `TypeOf<R, A>`: a type argument passed as `R`, i.e. a registration, documented as the parameter `A`.
+- `TypeOf<R, A>`: a type argument converted as `R`, documented as the parameter `A`.
+
+Scripts pass types as themselves (`Transform`, as `import_namespace` gives it). Take them as:
+
+| Param | Accepts |
+|-------|---------|
+| `TypeIndex` | any type |
+| `ComponentType` | a component: a Rust one, or one registered by a script (`register_new_component` returns it) |
+| `ResourceType` | a resource |
+| `BundleType` | a type with `#[reflect(Bundle)]` |
 
 Using the same marker ties them together, so `get_component` returns a value of the type it is given:
 
@@ -215,7 +216,7 @@ Using the same marker ties them together, so `get_component` returns a value of 
 fn get_component(
     ctxt: FunctionCallContext,
     entity: V<Entity>,
-    registration: TypeOf<V<ScriptComponentRegistration>, A>,
+    registration: TypeOf<ComponentType, A>,
 ) -> Result<Option<ValueOf<A>>, InteropError>
 ```
 
@@ -289,67 +290,72 @@ There are a few reserved functions that you can override by registering them on 
 
 \* - You can register an instance of `ReflectDisplayWithTypeInfo` type data on `Reflect` implementing types to override their printing behavior
 
-In this context `overridable` indicates whether language implementations will look for a specific function on your type before looking at the generic `ReflectReference` namespace. You can still remove the existing registration for these functions on the `ReflectReference` namespace if you want to replace them with your own implementation.
-
-Note the `ReflectReference` namespace is special, in that functions defined on it, act like a fallback and hence apply to ALL references.
+In this context `overridable` indicates whether language implementations will look for a specific function on your type before the ones of the value groups below.
 
 ### Where functions can live
 
 The type in the `impl` block you apply `script_bindings` to (or the one passed to `NamespaceBuilder`) decides where the functions are available:
 
-| `impl` target | Available on | Receives |
-|---------------|--------------|----------|
-| `MyType` | `MyType` values and the `MyType` type, as imported from its namespace | whatever you declare |
-| `ReflectReference` | every value, after `MyType`'s own functions | the value |
-| `StaticTypeRef` | every type, after `MyType`'s own functions | the type, filled in automatically |
-| `NamespaceMembers` | the namespace given by `namespace = "..."` (or `NamespaceBuilder::in_namespace`), i.e. `import_namespace("my_game")` | whatever you declare |
+| `script_bindings` on | Available on | Receives |
+|----------------------|--------------|----------|
+| `impl MyType` | `MyType` values and the `MyType` type, as imported from its namespace | whatever you declare |
+| `impl Marker`, `in_namespace = "my_game"` | the namespace, i.e. `import_namespace("my_game")` | whatever you declare |
+| `impl Marker`, `on_values` | every value of the types the group applies to, after their own functions | the value (`Reference`) |
+| `impl Marker`, `on_types` | every type the group applies to, after its own functions and variants | the type (`TypeIndex`), filled in automatically |
+| `impl Marker`, `on_variants` | every variant of the enums the group applies to | the variant (`EnumVariant`), filled in automatically |
 
-When the same name exists in more than one place, the most specific one wins.
-These types are defined by BMS, so `script_bindings` blocks on `ReflectReference`, `StaticTypeRef` or `NamespaceMembers` in your crate need the `remote` attribute.
+The marker is any type of yours naming the functions, i.e. `pub enum AssetFunctions {}`; it never becomes a script type.
 
-### Functions available on every type
+### Function groups
 
-The `StaticTypeRef` namespace is the equivalent for types, i.e. `Vec3` in `Vec3.new(..)`.
-Functions registered on it are available on every type, and receive the type as their first argument, which is filled in automatically:
+A group is a set of functions shared by many types. Which types is up to the group: all of them, those with some type data, or a predicate of yours:
 
 ```rust,ignore
-NamespaceBuilder::<StaticTypeRef>::new(app.world_mut()).register(
-    "describe",
-    |ctxt: FunctionCallContext, type_ref: V<StaticTypeRef>| -> Result<String, InteropError> {
-        Ok(type_ref.type_info(&ctxt.world()?)?.type_path().to_string())
-    },
-);
+pub enum AssetFunctions {}
+
+#[script_bindings(on_types(applies_to = ReflectAsset))]
+impl AssetFunctions {
+    fn load(ctxt: FunctionCallContext, asset_type: TypeOf<TypeIndex, A>, path: String) -> Result<ValueOf<Handle<A>>, CallError> { .. }
+}
+
+fn is_list(registration: &TypeRegistration) -> bool { .. }
+
+#[script_bindings(on_values(applies_if = is_list))]
+impl ListFunctions {
+    fn push(ctxt: FunctionCallContext, list: Reference, value: ScriptValue) -> Result<(), CallError> { .. }
+}
 ```
 
 ```lua
-local Vec3 = import_namespace("math").Vec3
-print(Vec3.describe()) -- "glam::Vec3"
+local Image = import_namespace("image").Image
+local handle = Image.load("icon.png")
 ```
 
-A function registered on the type itself always takes priority over one on `StaticTypeRef`.
-The `new` constructor is implemented this way, see [Constructing Arbitrary Types](../ScriptingReference/constructing-arbitrary-types.md).
+The functions of groups are put into each type's table when the functions are frozen, so a call finds them as fast as the type's own.
+A function registered on the type itself always takes priority, i.e. a custom `new`. Two groups giving one type the same name is an error at freeze.
 
-Types scripts don't make or use this way, such as handles the runtime gives out, opt out with `#[reflect(NoTypeFunctions)]` (`ReflectNoTypeFunctions`): only their own functions remain, in scripts and in the generated docs.
+The `new` constructor is a group, see [Constructing Arbitrary Types](../ScriptingReference/constructing-arbitrary-types.md). Types scripts don't make, such as handles the runtime gives out, opt out with `#[reflect(NoConstructor)]` (`ReflectNoConstructor`).
 
 #### Signatures which depend on the type
 
-A shared function's signature can refer to the type it is bound to, using the placeholder types `BoundValue` (a value of the type), `BoundFields` (a table of the type's fields) and `BoundHandle` (a handle to an asset of the type).
-Wherever the function is bound to a type, these are replaced with the type, so the documentation and the Lua language server files show, for example, `MyStruct.new(payload: MyStruct.Fields): MyStruct` rather than a generic table and reference, or `Image.load(path: string): Handle<Image>`.
-Functions using `BoundHandle` are only documented on asset types, i.e. types registered with `register_asset_reflect`.
-The same placeholders work for functions on `EnumVariantRef`, which are bound to each variant of each enum when the LAD file is built (as functions in the `Variant` namespace). Placeholders left unbound are documented as what they are at runtime, a `ReflectReference` and a table.
+A group function's signature can refer to the type it is bound to, using the placeholder types `SelfValue` (a value of the type) and `SelfFields` (a table of the type's fields).
+Wherever the function is bound to a type, these are replaced with the type, so the documentation and the Lua language server files show, for example, `MyStruct.new(payload: MyStruct.Fields): MyStruct` rather than a generic table and reference.
+The same placeholders work for groups on variants, which are bound to each variant of each enum when the LAD file is built (as functions in the `Variant` namespace). Placeholders left unbound are documented as what they are at runtime, a `ReflectReference` and a table.
 
-The enum variants of a type are also available on the type, i.e. `MyEnum.Variant`, after the functions.
+The enum variants of a type are also available on the type, i.e. `MyEnum.Variant`, after its own functions.
 
 
 ## Namespace members
 
 Each type registered with the type registry is an entry in the table `import_namespace` returns for its [namespace](../ScriptingReference/namespaces.md), i.e. `import_namespace("math").Vec3`.
 
-Functions which don't belong to a type are members of a namespace, declared on `impl NamespaceMembers`:
+Functions which don't belong to a type are members of a namespace, declared on a marker of yours with `in_namespace`:
 
 ```rust,ignore
-#[script_bindings(remote, namespace = "my_game")]
-impl NamespaceMembers {
+pub enum MyGameFunctions {}
+
+#[script_bindings(in_namespace = "my_game")]
+impl MyGameFunctions {
     fn spawn_enemy(health: f32) { /* ... */ }
 }
 ```

@@ -39,9 +39,9 @@ use bevy_ecs::{
 use bevy_log::{debug, warn, warn_once};
 use bevy_mod_scripting_bindings::{
     AppScheduleRegistry, AppScriptCallbackRunners, AppScriptComponentRegistry,
-    AppScriptFunctionRegistry, AppScriptTypeCatalogue, CallError, CurrentScriptAttachment,
-    FunctionCallContext, QueryAccess, Reference, ScriptComponentRegistration, ScriptQueryBuilder,
-    ScriptResourceRegistration, ScriptSchema, ScriptValue, WorldExtensions,
+    CallError, CurrentScriptAttachment, FunctionCallContext, QueryAccess,
+    Reference, ComponentType, ScriptQueryBuilder, ResourceType,
+    ScriptSchema, ScriptValue, WorldExtensions,
 };
 use bevy_mod_scripting_display::DisplayProxy;
 use bevy_mod_scripting_script::ScriptAttachment;
@@ -94,7 +94,7 @@ impl SystemSet for ScriptSystemSet {
 #[derive(Clone)]
 enum ScriptSystemParamDescriptor {
     Res {
-        resource: ScriptResourceRegistration,
+        resource: ResourceType,
         write: bool,
     },
     EntityQuery(ScriptQueryBuilder),
@@ -190,7 +190,7 @@ impl ScriptSystemBuilder {
     }
 
     /// Adds a resource access to the system, the resource can be read and written
-    pub fn resource(&mut self, resource: ScriptResourceRegistration) -> &mut Self {
+    pub fn resource(&mut self, resource: ResourceType) -> &mut Self {
         self.system_params.push(ScriptSystemParamDescriptor::Res {
             resource,
             write: true,
@@ -199,7 +199,7 @@ impl ScriptSystemBuilder {
     }
 
     /// Adds a read only resource access to the system, systems reading a resource can run in parallel with each other
-    pub fn resource_read(&mut self, resource: ScriptResourceRegistration) -> &mut Self {
+    pub fn resource_read(&mut self, resource: ResourceType) -> &mut Self {
         self.system_params.push(ScriptSystemParamDescriptor::Res {
             resource,
             write: false,
@@ -362,13 +362,13 @@ impl ScriptSystemBuilder {
 #[reflect(opaque)]
 pub enum ScriptRunCondition {
     /// The resource exists
-    ResourceExists(ScriptResourceRegistration),
+    ResourceExists(ResourceType),
     /// The resource was changed since the system last ran, false if it doesn't exist
-    ResourceChanged(ScriptResourceRegistration),
+    ResourceChanged(ResourceType),
     /// The resource was added since the system last ran
-    ResourceAdded(ScriptResourceRegistration),
+    ResourceAdded(ResourceType),
     /// Any entity has the component
-    AnyWithComponent(ScriptComponentRegistration),
+    AnyWithComponent(ComponentType),
     /// The given time passed since the condition last held, measured with [`Time`]
     OnTimer(Duration),
     /// Only the first time the condition is evaluated
@@ -899,13 +899,10 @@ fn with_schedule<O>(
 /// TODO: inline world guard into the system state, we should be able to re-use it
 struct ScriptSystemState<P: IntoScriptPluginParams> {
     type_registry: TypeRegistryArc,
-    function_registry: AppScriptFunctionRegistry,
-    /// Missing if the system was initialized before the scripting plugins finished
-    script_schema: Option<ScriptSchema>,
+    script_schema: ScriptSchema,
     schedule_registry: AppScheduleRegistry,
     component_registry: AppScriptComponentRegistry,
     callback_runners: AppScriptCallbackRunners,
-    type_catalogue: AppScriptTypeCatalogue,
     subset: AccessByteSet,
     callback_label: CallbackLabel,
     system_params: Vec<ScriptSystemParam>,
@@ -925,13 +922,8 @@ struct ScriptSystemState<P: IntoScriptPluginParams> {
 /// Equivalent of [`bevy_ecs::system::SystemParam`] but for dynamic systems, these are the kinds of things
 /// that scripts can ask for access to and get passed in through dynamic script systems.
 pub enum ScriptSystemParam {
-    /// An exclusive resource access
-    Res {
-        /// The component ID of the resource
-        component_id: ComponentId,
-        /// The type ID of the resource
-        type_id: TypeId,
-    },
+    /// A resource access
+    Res(ResourceType),
     /// A query which returns entities
     /// Boxed to reduce stack size
     EntityQuery {
@@ -1043,7 +1035,7 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
         let Some(state) = &mut self.state else {
             return Err(RunSystemError::Skipped(
                 SystemParamValidationError::skipped::<()>(
-                    "Script system was run before it was initialized",
+                    "Script system failed to initialize, see the error reported then",
                 ),
             ));
         };
@@ -1083,11 +1075,10 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
         let mut payload = Vec::with_capacity(state.system_params.len());
         let cache = WorldAccessGuard::setup_cache_raw(
             CurrentScriptAttachment(Some(self.target_attachment.clone())),
-            state.function_registry.clone(),
+            Some(state.script_schema.clone()),
             state.schedule_registry.clone(),
             state.component_registry.clone(),
             state.callback_runners.clone(),
-            state.type_catalogue.clone(),
         );
         let guard = if self.exclusive {
             // safety: we are an exclusive system, therefore the cell allows us to do this
@@ -1120,13 +1111,8 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
         };
 
         if !state.system_params.is_empty() {
-            let Some(script_schema) = state.script_schema.as_ref() else {
-                self.report(CallError::NoSchema.with_context(
-                    "script system parameters need the scripting plugins to be finished",
-                ));
-                return Ok(());
-            };
-            let frame = match script_schema.frame(guard.clone()) {
+            let script_schema = &state.script_schema;
+            let frame = match script_schema.frame(guard.clone(), P::LANGUAGE) {
                 Ok(frame) => frame,
                 Err(error) => {
                     self.report(error);
@@ -1137,15 +1123,12 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
             // TODO: cache references which don't change once we have benchmarks
             for param in &mut state.system_params {
                 let value = match param {
-                    ScriptSystemParam::Res {
-                        component_id,
-                        type_id,
-                    } => {
-                        // Safety: both ids come from the same `ScriptResourceRegistration` in `initialize`
+                    ScriptSystemParam::Res(resource) => {
+                        // Safety: both ids come from the same `ResourceType`
                         unsafe {
                             Reference::resource_by_id(
-                                *component_id,
-                                *type_id,
+                                resource.resource_id(),
+                                resource.type_id(),
                                 &script_schema.schema,
                             )
                         }
@@ -1213,18 +1196,9 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
         let mut initialization_errors = Vec::new();
         for param in &self.system_param_descriptors {
             match param {
-                ScriptSystemParamDescriptor::Res {
-                    resource: res,
-                    write,
-                } => {
-                    let component_id = res.resource_id();
-                    let type_id = res.type_registration().type_id();
-
-                    let system_param = ScriptSystemParam::Res {
-                        component_id,
-                        type_id,
-                    };
-                    system_params.push(system_param);
+                ScriptSystemParamDescriptor::Res { resource, write } => {
+                    let component_id = resource.resource_id();
+                    system_params.push(ScriptSystemParam::Res(*resource));
 
                     // like `Res`/`ResMut`, an access matching nothing would be compatible with any other access
                     if *write {
@@ -1299,21 +1273,23 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
             &read_only.into_iter().map(|(c, _)| c).collect::<Vec<_>>(),
         );
 
+        // frozen in `PreStartup`, before scripts can add systems
+        let Some(script_schema) = world.get_resource::<ScriptSchema>().cloned() else {
+            self.report(CallError::NoSchema.with_context(
+                "script systems need the `ScriptSchema`, frozen when the app starts. The system will not run",
+            ));
+            return SystemAccess::Shared(FilteredAccessSet::new());
+        };
+
         self.state = Some(ScriptSystemState {
             type_registry: world.get_resource_or_init::<AppTypeRegistry>().clone().0,
-            function_registry: world
-                .get_resource_or_init::<AppScriptFunctionRegistry>()
-                .clone(),
-            script_schema: world.get_resource::<ScriptSchema>().cloned(),
+            script_schema,
             schedule_registry: world.get_resource_or_init::<AppScheduleRegistry>().clone(),
             component_registry: world
                 .get_resource_or_init::<AppScriptComponentRegistry>()
                 .clone(),
             callback_runners: world
                 .get_resource_or_init::<AppScriptCallbackRunners>()
-                .clone(),
-            type_catalogue: world
-                .get_resource_or_init::<AppScriptTypeCatalogue>()
                 .clone(),
             subset: final_subset,
             callback_label: self.name.to_string().into(),
@@ -1502,9 +1478,8 @@ mod test {
             schedule::{ScheduleLabel, Schedules},
         },
     };
-    use bevy_mod_scripting_bindings::{
-        ScriptComponentRegistration, ScriptTypeRegistration, ScriptValue,
-    };
+    use bevy_ecs::reflect::{ReflectComponent, ReflectResource};
+    use bevy_mod_scripting_bindings::{ComponentType, ScriptValue};
     use test_utils::make_test_plugin;
 
     use crate::{
@@ -1720,12 +1695,42 @@ mod test {
     }
 
     #[derive(bevy_ecs::resource::Resource, Reflect, Default)]
+    #[reflect(Resource)]
     struct AccessTestResource;
 
     #[derive(bevy_ecs::component::Component, Reflect)]
+    #[reflect(Component)]
     struct AccessTestComponent;
 
+    /// Freezes the world with the test types registered, returning its schema: the param types are built from it.
+    fn frozen_schema(world: &mut World) -> bevy_mod_scripting_bindings::ScriptSchema {
+        let registry = world
+            .get_resource_or_init::<bevy_ecs::reflect::AppTypeRegistry>()
+            .clone();
+        {
+            let mut registry = registry.write();
+            registry.register::<AccessTestResource>();
+            registry.register::<AccessTestComponent>();
+            registry.register::<OtherTestComponent>();
+        }
+        bevy_mod_scripting_bindings::ScriptSchema::freeze(world);
+        world
+            .resource::<bevy_mod_scripting_bindings::ScriptSchema>()
+            .clone()
+    }
+
+    /// `AccessTestResource`, in the frozen schema
+    fn test_resource(world: &mut World) -> ResourceType {
+        let schema = frozen_schema(world).schema;
+        let type_index = schema
+            .type_index_of(std::any::TypeId::of::<AccessTestResource>())
+            .unwrap();
+        ResourceType::of(&schema, &world.resource::<AppTypeRegistry>().read(), type_index).unwrap()
+    }
+
     fn access_of(world: &mut World, f: impl FnOnce(&mut ScriptSystemBuilder)) -> FilteredAccessSet {
+        // script systems are initialized once the app has started, the schema frozen
+        bevy_mod_scripting_bindings::ScriptSchema::freeze(world);
         let mut builder = ScriptSystemBuilder::new("test".to_owned().into(), attachment());
         f(&mut builder);
         let mut system = DynamicScriptSystem::<TestPlugin>::new(
@@ -1743,31 +1748,17 @@ mod test {
     #[test]
     fn read_only_parameters_are_declared_as_reads() {
         let mut world = World::new();
-        // Safety: the id belongs to the registered type
-        let resource = unsafe {
-            ScriptResourceRegistration::new(
-                ScriptTypeRegistration::new(Arc::new(bevy_reflect::TypeRegistration::of::<
-                    AccessTestResource,
-                >())),
-                world.init_resource::<AccessTestResource>(),
-            )
-        };
-        // Safety: the id belongs to the registered type
-        let component = unsafe {
-            ScriptComponentRegistration::new(
-                ScriptTypeRegistration::new(Arc::new(bevy_reflect::TypeRegistration::of::<
-                    AccessTestComponent,
-                >())),
-                world.register_component::<AccessTestComponent>(),
-            )
-        };
+        world.init_resource::<AccessTestResource>();
+        let resource = test_resource(&mut world);
+        let schema = frozen_schema(&mut world).schema;
+        let component = ComponentType::of_type::<AccessTestComponent>(&schema).unwrap();
         let reader = |builder: &mut ScriptSystemBuilder| {
             let mut query = ScriptQueryBuilder::new();
             query.component_read(component.clone());
-            builder.resource_read(resource.clone()).query(query);
+            builder.resource_read(resource).query(query);
         };
         let resource_writer = |builder: &mut ScriptSystemBuilder| {
-            builder.resource(resource.clone());
+            builder.resource(resource);
         };
         let component_writer = |builder: &mut ScriptSystemBuilder| {
             let mut query = ScriptQueryBuilder::new();
@@ -1787,18 +1778,10 @@ mod test {
         let mut world = World::new();
         world.init_resource::<AccessTestResource>();
         world.insert_resource(Time::<()>::default());
-        // Safety: the id belongs to the registered type
-        let resource = unsafe {
-            ScriptResourceRegistration::new(
-                ScriptTypeRegistration::new(Arc::new(bevy_reflect::TypeRegistration::of::<
-                    AccessTestResource,
-                >())),
-                world.register_component::<AccessTestResource>(),
-            )
-        };
+        let resource = test_resource(&mut world);
 
         let mut changed =
-            ScriptConditionSystem::new(vec![ScriptRunCondition::ResourceChanged(resource.clone())]);
+            ScriptConditionSystem::new(vec![ScriptRunCondition::ResourceChanged(resource)]);
         changed.initialize(&mut world);
         assert!(
             changed.run((), &mut world).unwrap(),
@@ -1853,42 +1836,15 @@ mod test {
     }
 
     #[derive(bevy_ecs::component::Component, Reflect)]
+    #[reflect(Component)]
     struct OtherTestComponent;
 
     #[test]
     fn query_change_filters_and_optional_components() {
         let mut world = World::new();
-        let component = |_: &mut World, registration, id| {
-            // Safety: callers pass the id registered for the type
-            unsafe {
-                ScriptComponentRegistration::new(
-                    ScriptTypeRegistration::new(Arc::new(registration)),
-                    id,
-                )
-            }
-        };
-        let id = world.register_component::<AccessTestComponent>();
-        let test_component = component(
-            &mut world,
-            bevy_reflect::TypeRegistration::of::<AccessTestComponent>(),
-            id,
-        );
-        let id = world.register_component::<OtherTestComponent>();
-        let other_component = component(
-            &mut world,
-            bevy_reflect::TypeRegistration::of::<OtherTestComponent>(),
-            id,
-        );
-
-        let mut type_registry = bevy_reflect::TypeRegistry::new();
-        type_registry.register::<AccessTestComponent>();
-        type_registry.register::<OtherTestComponent>();
-        let mut schema = bevy_mod_scripting_schema::Schema::default();
-        bevy_mod_scripting_schema::sources::reflection::insert_registered_types(
-            &mut schema,
-            &type_registry,
-            &mut world,
-        );
+        let schema = frozen_schema(&mut world).schema;
+        let test_component = ComponentType::of_type::<AccessTestComponent>(&schema).unwrap();
+        let other_component = ComponentType::of_type::<OtherTestComponent>(&schema).unwrap();
 
         let unchanged = world.spawn(AccessTestComponent).id();
         let changed = world.spawn((AccessTestComponent, OtherTestComponent)).id();
@@ -1903,14 +1859,14 @@ mod test {
             .changed_component(test_component.clone());
         let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
         let guard = WorldAccessGuard::new_exclusive(&mut world, cache);
-        let results = guard.query(&schema, query).unwrap();
+        let results = guard.query(query).unwrap();
         assert_eq!(results.len(), 1, "only the changed entity matches");
         assert_eq!(results[0].entity, changed);
         assert!(results[0].components[0].is_some());
 
         let mut query = ScriptQueryBuilder::new();
         query.optional_read(other_component);
-        let mut results = guard.query(&schema, query).unwrap();
+        let mut results = guard.query(query).unwrap();
         results.retain(|result| result.entity == unchanged);
         assert!(
             results[0].components[0].is_none(),

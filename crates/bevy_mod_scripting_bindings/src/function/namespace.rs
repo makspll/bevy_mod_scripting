@@ -1,48 +1,20 @@
 //! A module for managing namespaces for functions
 
-use crate::{
-    NamespaceMembers, Reference, StaticTypeRef,
-    function::registry::{AppScriptFunctionRegistry, ScriptSchema},
-};
+use crate::function::registry::{AppScriptFunctionRegistry, ScriptSchema};
 use ::bevy_reflect::GetTypeRegistration;
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
-use bevy_mod_scripting_call::{FunctionScope, IntoCallable, RegisteredFunction};
+use bevy_mod_scripting_call::{FunctionGroup, FunctionScope, IntoCallable, RegisteredFunction};
 use std::{any::TypeId, borrow::Cow, marker::PhantomData};
 
-/// The scope of functions shared by all references, i.e. `eq` or `display`.
-///
-/// Functions on a reference's own type take priority over these.
-pub fn all_references() -> FunctionScope {
-    FunctionScope::OnType(TypeId::of::<Reference>())
-}
-
-/// The scope of functions shared by all types, i.e. the `new` constructor.
-pub fn all_types() -> FunctionScope {
-    FunctionScope::OnType(TypeId::of::<StaticTypeRef>())
-}
-
-/// The scope of functions shared by all enum variants.
-pub fn all_variants() -> FunctionScope {
-    FunctionScope::OnType(TypeId::of::<crate::EnumVariantRef>())
-}
-
-/// A convenience builder for registering functions on a type, or as members of a namespace (see [`NamespaceBuilder::in_namespace`])
+/// A convenience builder for registering functions on a type, as members of a namespace (see
+/// [`NamespaceBuilder::in_namespace`]) or into a group (see [`NamespaceBuilder::group`])
 pub struct NamespaceBuilder<'a, N> {
     /// phantom data to reference the type
     namespace: PhantomData<N>,
-    /// The script namespace functions are registered into as members, instead of on the type, see [`NamespaceMembers`]
-    members_of: Option<Cow<'static, str>>,
+    /// Where the functions go
+    scope: FunctionScope,
     /// a cached reference to the world
     pub world: &'a mut World,
-}
-
-impl<'a> NamespaceBuilder<'a, NamespaceMembers> {
-    /// Creates a builder registering functions as members of the given script namespace, i.e. `import_namespace("bms").log_info`.
-    pub fn in_namespace(world: &'a mut World, namespace: impl Into<Cow<'static, str>>) -> Self {
-        let mut builder = Self::new_unregistered(world);
-        builder.members_of = Some(namespace.into());
-        builder
-    }
 }
 
 #[profiling::all_functions]
@@ -63,19 +35,30 @@ impl<'a, S: 'static> NamespaceBuilder<'a, S> {
 
     /// Prefer using the `register` method on the `NamespaceBuilder` instead
     pub fn new_unregistered(world: &'a mut World) -> Self {
+        Self::with_scope(world, FunctionScope::OnType(TypeId::of::<S>()))
+    }
+
+    /// Creates a builder registering functions as members of the given script namespace, i.e.
+    /// `import_namespace("bms").log_info`. `S` is a marker naming them, which never becomes a script type.
+    pub fn in_namespace(world: &'a mut World, namespace: impl Into<Cow<'static, str>>) -> Self {
+        Self::with_scope(world, FunctionScope::Namespace(namespace.into()))
+    }
+
+    /// Creates a builder registering functions into `group`, named by the marker type `S`: they're on every type the
+    /// group applies to, i.e. `Image.load(path)` on every asset type.
+    pub fn group(world: &'a mut World, group: FunctionGroup) -> Self {
+        if let Err(error) = ScriptSchema::register_group(world, TypeId::of::<S>(), group) {
+            bevy_log::error!("could not register a script function group: {error}");
+        }
+        Self::with_scope(world, FunctionScope::Group(TypeId::of::<S>()))
+    }
+
+    fn with_scope(world: &'a mut World, scope: FunctionScope) -> Self {
         world.init_resource::<AppScriptFunctionRegistry>();
         Self {
             namespace: Default::default(),
-            members_of: None,
+            scope,
             world,
-        }
-    }
-
-    /// The scope functions are registered in
-    fn scope(&self) -> FunctionScope {
-        match &self.members_of {
-            Some(namespace) => FunctionScope::Namespace(namespace.clone()),
-            None => FunctionScope::OnType(TypeId::of::<S>()),
         }
     }
 
@@ -85,7 +68,7 @@ impl<'a, S: 'static> NamespaceBuilder<'a, S> {
         N: Into<Cow<'static, str>>,
         F: IntoCallable<M>,
     {
-        let function = RegisteredFunction::new(self.scope(), name, function);
+        let function = RegisteredFunction::new(self.scope.clone(), name, function);
         self.insert(function)
     }
 
@@ -101,7 +84,7 @@ impl<'a, S: 'static> NamespaceBuilder<'a, S> {
         N: Into<Cow<'static, str>>,
         F: IntoCallable<M>,
     {
-        let function = RegisteredFunction::new(self.scope(), name, function)
+        let function = RegisteredFunction::new(self.scope.clone(), name, function)
             .with_docs(docstring)
             .with_arg_names(arg_names);
         self.insert(function)

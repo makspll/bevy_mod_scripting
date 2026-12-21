@@ -2,12 +2,10 @@
 //!
 //! The button states are read from their resources, so `KeyCode.just_pressed(KeyCode.Space)` works without holding any reference.
 
-use std::{any::TypeId, sync::Arc};
-
 use bevy_app::{App, Plugin};
 use bevy_ecs::{component::Component, resource::Resource};
 use bevy_mod_scripting_bindings::{
-    CallError, ScriptComponentRegistration, ScriptTypeRegistration, WorldExtensions, WorldGuard,
+    CallError, ComponentType, WorldExtensions, WorldGuard,
 };
 
 mod button;
@@ -83,11 +81,6 @@ pub(crate) fn with_resource_or<Res: Resource, O>(
 /// The script registration of the component `C`, or nil if the component is not registered.
 pub(crate) fn component_registration<C: Component>(
     world: &WorldGuard,
-) -> Option<ScriptComponentRegistration> {
-    let registry = world.type_registry();
-    let registration = registry.read().get(TypeId::of::<C>()).cloned()?;
-    world
-        .get_component_type(ScriptTypeRegistration::new(Arc::new(registration)))
-        .ok()?
-        .ok()
+) -> Option<ComponentType> {
+    ComponentType::of_type::<C>(&world.script_schema().ok()?.schema).ok()
 }

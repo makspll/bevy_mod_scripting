@@ -2,15 +2,13 @@
 //!
 //! Most of the ECS is available through `import_namespace("bms").world`, see the core bindings.
 
-use std::sync::Arc;
-
 use bevy_app::{App, Plugin};
 // `script_bindings` expects these in scope
 use bevy_ecs::{
     entity::Entity, hierarchy::ChildOf, name::Name, reflect::AppTypeRegistry, world::World,
 };
 use bevy_mod_scripting_bindings::{
-    CallError, FunctionCallContext, ScriptQueryBuilder, ScriptTypeRegistration, WorldExtensions,
+    CallError, FunctionCallContext, ComponentType, ScriptQueryBuilder, WorldExtensions,
     with_reflect, {M, R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
@@ -115,7 +113,7 @@ impl Name {
     /// Whether the name is the same as another name or a string.
     ///
     /// In Lua, `==` only compares a name with another name, use `name:eq("text")` for strings.
-    fn eq(_self: R<Name>, other: Union<V<Name>, String>) -> bool {
+    fn eq(_self: R<Name>, other: Union<R<Name>, String>) -> bool {
         match other.into_left() {
             Ok(other) => *_self == *other,
             Err(other) => _self.as_str() == other,
@@ -150,20 +148,10 @@ impl World {
         name: String,
     ) -> Result<Option<V<Entity>>, CallError> {
         let world = ctxt.world()?;
-        let registration = {
-            let registry = world.type_registry();
-            let registry = registry.read();
-            registry
-                .get(std::any::TypeId::of::<Name>())
-                .cloned()
-                .ok_or_else(|| CallError::str("the Name component is not registered"))?
-        };
-        let component = world
-            .get_component_type(ScriptTypeRegistration::new(Arc::new(registration)))?
-            .map_err(|_| CallError::str("Name is not registered as a component"))?;
+        let component = ComponentType::of_type::<Name>(ctxt.schema()?)?;
         let mut query = ScriptQueryBuilder::new();
         query.component(component);
-        for result in world.query(ctxt.schema()?, query)? {
+        for result in world.query(query)? {
             let Some(Some(name_reference)) = result.components.first() else {
                 continue;
             };

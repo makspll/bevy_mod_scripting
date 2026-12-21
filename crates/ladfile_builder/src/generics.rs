@@ -49,7 +49,26 @@ pub(crate) fn named_type_infos(
                 named_type_infos(inner, named);
             }
         }
-        D::Unit | D::Primitive(_) | D::Reference | D::Function | D::Any => {}
+        D::Fields { of, .. } => named.push(of),
+        D::FunctionOf { params, returns } => {
+            for param in params {
+                named_type_infos(param, named);
+            }
+            named_type_infos(returns, named);
+        }
+        // data types aren't reflected, placeholders are bound before
+        D::Unit
+        | D::Primitive(_)
+        | D::Reference
+        | D::Function
+        | D::Any
+        | D::Literal(_)
+        | D::Data(_)
+        | D::SelfValue
+        | D::SelfFields
+        | D::Type
+        | D::Variant(_)
+        | D::SelfVariant => {}
     }
 }
 

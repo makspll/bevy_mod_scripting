@@ -104,12 +104,6 @@ local ScriptValue = {}
 
 
 
----@class StaticTypeRef
---- A type itself, used to reach its static members, i.e. `Vec3` in `Vec3.new{}`. Functions on it are shared by all types
-local StaticTypeRef = {}
-
-
-
 ---@class Str
 --- A string slice
 local Str = {}
@@ -119,6 +113,12 @@ local Str = {}
 ---@class String
 --- A heap allocated string
 local String = {}
+
+
+
+---@class Type<T>
+--- A type itself, used to reach its static members, i.e. `Vec3` in `Vec3.new{}`. Functions on it are shared by all types
+local Type = {}
 
 
 
@@ -158,6 +158,12 @@ local Usize = {}
 
 
 
+---@class Variant
+--- A variant of an enum itself, i.e. `Shape.Rect`. Functions on it are shared by all variants
+local Variant = {}
+
+
+
 
 ---@param arg1 integer
 ---@param ... any
@@ -165,9 +171,11 @@ local Usize = {}
 function hello_world(arg1,...) end
 
 ---@generic A
+---@param options ladfile_builder.OptionsStruct.Fields
+---@param name "First" | "SecondVariant"
 ---@param value A
----@overload fun(value: ReflectReference): ReflectReference
+---@overload fun(options: ladfile_builder.OptionsStruct.Fields, name: "First" | "SecondVariant", value: ReflectReference): ReflectReference
 ---@return ladfile_builder.OpaqueGenericType<A>
-function typed_arguments(value) end
+function typed_arguments(options,name,value) end
 
 

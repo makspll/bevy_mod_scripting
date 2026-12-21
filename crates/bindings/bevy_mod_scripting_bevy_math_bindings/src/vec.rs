@@ -37,7 +37,7 @@ macro_rules! float_vector_functions {
             }
 
             /// Adds a vector or a number to every component.
-            fn add(_self: R<$ty>, rhs: Union<V<$ty>, f32>) -> V<$ty> {
+            fn add(_self: R<$ty>, rhs: Union<R<$ty>, f32>) -> V<$ty> {
                 V(match rhs.into_left() {
                     Ok(v) => *_self + *v,
                     Err(s) => *_self + s,
@@ -45,7 +45,7 @@ macro_rules! float_vector_functions {
             }
 
             /// Subtracts a vector or a number from every component.
-            fn sub(_self: R<$ty>, rhs: Union<V<$ty>, f32>) -> V<$ty> {
+            fn sub(_self: R<$ty>, rhs: Union<R<$ty>, f32>) -> V<$ty> {
                 V(match rhs.into_left() {
                     Ok(v) => *_self - *v,
                     Err(s) => *_self - s,
@@ -53,7 +53,7 @@ macro_rules! float_vector_functions {
             }
 
             /// Multiplies component-wise by a vector, or scales by a number.
-            fn mul(_self: R<$ty>, rhs: Union<V<$ty>, f32>) -> V<$ty> {
+            fn mul(_self: R<$ty>, rhs: Union<R<$ty>, f32>) -> V<$ty> {
                 V(match rhs.into_left() {
                     Ok(v) => *_self * *v,
                     Err(s) => *_self * s,
@@ -61,7 +61,7 @@ macro_rules! float_vector_functions {
             }
 
             /// Divides component-wise by a vector, or by a number.
-            fn div(_self: R<$ty>, rhs: Union<V<$ty>, f32>) -> V<$ty> {
+            fn div(_self: R<$ty>, rhs: Union<R<$ty>, f32>) -> V<$ty> {
                 V(match rhs.into_left() {
                     Ok(v) => *_self / *v,
                     Err(s) => *_self / s,
@@ -69,7 +69,7 @@ macro_rules! float_vector_functions {
             }
 
             /// The component-wise remainder of dividing by a vector, or by a number.
-            fn rem(_self: R<$ty>, rhs: Union<V<$ty>, f32>) -> V<$ty> {
+            fn rem(_self: R<$ty>, rhs: Union<R<$ty>, f32>) -> V<$ty> {
                 V(match rhs.into_left() {
                     Ok(v) => *_self % *v,
                     Err(s) => *_self % s,
