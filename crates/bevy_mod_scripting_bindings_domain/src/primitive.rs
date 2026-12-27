@@ -37,7 +37,7 @@ pub enum ReflectionPrimitiveKind {
     Type,
     /// A variant of an enum itself, i.e. `Shape.Rect`
     Variant,
-    /// A primitive defined outside of BMS, useful for custom implementations of FromScript and IntoScript.
+    /// A primitive defined outside of BMS, useful for custom implementations of `FromArg` and `IntoSink`.
     /// Downstream processors like mdbook plugins won't know how to treat these.
     External(String),
 }

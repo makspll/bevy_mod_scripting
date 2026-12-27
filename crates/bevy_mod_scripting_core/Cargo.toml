@@ -20,7 +20,6 @@ default = []
 
 
 [dependencies]
-bevy_mod_scripting_derive = { workspace = true }
 bevy_mod_scripting_asset = { workspace = true }
 bevy_mod_scripting_bindings = { workspace = true }
 bevy_system_reflection = { workspace = true }

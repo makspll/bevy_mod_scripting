@@ -59,19 +59,19 @@ pub enum ScriptTypeDescriptor {
     Data(&'static DataInfo),
     /// A value of the type the function is bound to (`MyType.new{}` returns a `MyType`), see [`Self::bind_self`].
     /// Unbound, a [`Self::Reference`]
-    SelfValue,
+    BoundValue,
     /// The fields of the type (or variant) the function is bound to, see [`Self::bind_self`]. Unbound, a map
-    SelfFields,
+    BoundFields,
     /// A type itself (`Vec3`), to reach its static members
     Type,
     /// A variant of an enum (`Shape.Rect`): of the given enum, or of any
     Variant(Option<&'static TypeInfo>),
     /// A variant of the enum the function is bound to, see [`Self::bind_self`]. Unbound, a [`Self::Variant`] of any
-    SelfVariant,
+    BoundVariant,
 }
 
 impl ScriptTypeDescriptor {
-    /// Replaces [`Self::SelfValue`], [`Self::SelfFields`] and [`Self::SelfVariant`] with the type `of` (and its
+    /// Replaces [`Self::BoundValue`], [`Self::BoundFields`] and [`Self::BoundVariant`] with the type `of` (and its
     /// `variant`) the function is seen on, i.e. the shared `new` as `Transform.new`.
     pub fn bind_self(self, of: &'static TypeInfo, variant: Option<&'static str>) -> Self {
         let bind = |inner: Box<Self>| Box::new(inner.bind_self(of, variant));
@@ -82,9 +82,9 @@ impl ScriptTypeDescriptor {
                 .collect()
         };
         match self {
-            Self::SelfValue => Self::Val(of),
-            Self::SelfFields => Self::Fields { of, variant },
-            Self::SelfVariant => Self::Variant(Some(of)),
+            Self::BoundValue => Self::Val(of),
+            Self::BoundFields => Self::Fields { of, variant },
+            Self::BoundVariant => Self::Variant(Some(of)),
             Self::Option(inner) => Self::Option(bind(inner)),
             Self::List(inner) => Self::List(bind(inner)),
             Self::Fallible(inner) => Self::Fallible(bind(inner)),
@@ -120,7 +120,7 @@ impl std::fmt::Display for ScriptTypeDescriptor {
                 f.write_str(info.type_path_table().short_path())
             }
             Self::TypeOf(info, _) => write!(f, "type<{}>", info.type_path_table().short_path()),
-            Self::Reference | Self::SelfValue => f.write_str("Reference"),
+            Self::Reference | Self::BoundValue => f.write_str("Reference"),
             Self::Option(inner) => write!(f, "{inner}?"),
             Self::List(inner) | Self::Rest(inner) => write!(f, "{inner}[]"),
             Self::Map(key, value) => write!(f, "{{{key}: {value}}}"),
@@ -142,10 +142,10 @@ impl std::fmt::Display for ScriptTypeDescriptor {
                 None => write!(f, "{}.Fields", of.type_path_table().short_path()),
             },
             Self::Data(info) => f.write_str(info.identifier),
-            Self::SelfFields => f.write_str("Fields"),
+            Self::BoundFields => f.write_str("Fields"),
             Self::Type => f.write_str("type"),
             Self::Variant(Some(of)) => write!(f, "{}.Variant", of.type_path_table().short_path()),
-            Self::Variant(None) | Self::SelfVariant => f.write_str("Variant"),
+            Self::Variant(None) | Self::BoundVariant => f.write_str("Variant"),
         }
     }
 }

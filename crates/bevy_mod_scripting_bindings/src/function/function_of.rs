@@ -8,7 +8,7 @@ use crate::function::documented::{DescribeArg, DescribeReturn, Documented};
 
 /// A function, documented with the types of its arguments, as a tuple, and of what it returns, i.e.
 /// `FunctionOf<(V<Entity>,), bool>` is `fun(arg1: Entity): boolean` in Lua. `()` takes no arguments, and returns
-/// nothing. It converts like the `Arc<dyn Callable>` it holds, call it with [`FunctionCallContext::call`](crate::FunctionCallContext::call).
+/// nothing. It converts like the `Arc<dyn Callable>` it holds, call it with [`Callable::call`].
 ///
 /// ```rust,ignore
 /// fn on_hit(ctxt: FunctionCallContext, callback: FunctionOf<(V<Entity>, f32), bool>) -> Result<(), InteropError> { .. }

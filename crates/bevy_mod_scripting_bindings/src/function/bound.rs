@@ -19,7 +19,7 @@ pub enum BoundFieldsDoc {}
 
 impl DescribeArg for BoundFieldsDoc {
     fn script_type(_: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
-        ScriptTypeDescriptor::SelfFields
+        ScriptTypeDescriptor::BoundFields
     }
 }
 
@@ -31,6 +31,6 @@ pub enum BoundValueDoc {}
 
 impl DescribeReturn for BoundValueDoc {
     fn script_type(_: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
-        ScriptTypeDescriptor::SelfValue
+        ScriptTypeDescriptor::BoundValue
     }
 }

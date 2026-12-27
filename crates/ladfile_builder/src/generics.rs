@@ -64,11 +64,11 @@ pub(crate) fn named_type_infos(
         | D::Any
         | D::Literal(_)
         | D::Data(_)
-        | D::SelfValue
-        | D::SelfFields
+        | D::BoundValue
+        | D::BoundFields
         | D::Type
         | D::Variant(_)
-        | D::SelfVariant => {}
+        | D::BoundVariant => {}
     }
 }
 

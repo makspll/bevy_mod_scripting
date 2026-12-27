@@ -255,7 +255,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
         })
     }
 
-    /// Try creating an owned partial reflect from a reference. Will try using [`ReflectFromReflect`] first, and if that fails, will clone the value using [`PartialReflect::clone_value`].
+    /// Try creating an owned partial reflect from a reference. Will try using [`ReflectFromReflect`] first, and if that fails, will clone the value using [`PartialReflect::reflect_clone`].
     fn from_reflect_or_clone(
         reflect: &dyn PartialReflect,
         world: WorldGuard,

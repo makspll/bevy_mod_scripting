@@ -1184,7 +1184,7 @@ fn no_fields_module() -> LuaModule {
 }
 
 /// The type of a field of a value. Reading a field gives primitives by value and unwraps `Option`s, but every other
-/// value is a reference (see `into_script_erased`), so containers are also a `ReflectReference`, i.e.
+/// value is a reference (see `Reprs::get`), so containers are also a `ReflectReference`, i.e.
 /// `integer[] | ReflectReference`, with the container functions of the reference (`push`, `map_get`, ...).
 fn field_type(ladfile: &LadFile, kind: &LadTypeKind) -> Result<LuaType, anyhow::Error> {
     let or_reference =

@@ -1467,15 +1467,15 @@ impl<'t> LadFileBuilder<'t> {
                 }
             }
             // functions are bound before they are added, any placeholders left are documented as what they are at runtime
-            ScriptTypeDescriptor::SelfValue => {
+            ScriptTypeDescriptor::BoundValue => {
                 LadTypeKind::Primitive(ReflectionPrimitiveKind::ReflectReference)
             }
-            ScriptTypeDescriptor::SelfFields => LadTypeKind::HashMap(
+            ScriptTypeDescriptor::BoundFields => LadTypeKind::HashMap(
                 Box::new(LadTypeKind::Primitive(ReflectionPrimitiveKind::String)),
                 Box::new(LadTypeKind::Primitive(ReflectionPrimitiveKind::ScriptValue)),
             ),
             ScriptTypeDescriptor::Type => LadTypeKind::Primitive(ReflectionPrimitiveKind::Type),
-            ScriptTypeDescriptor::Variant(_) | ScriptTypeDescriptor::SelfVariant => {
+            ScriptTypeDescriptor::Variant(_) | ScriptTypeDescriptor::BoundVariant => {
                 LadTypeKind::Primitive(ReflectionPrimitiveKind::Variant)
             }
         }

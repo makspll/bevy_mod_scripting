@@ -389,7 +389,7 @@ pub enum LadTypeKind {
     },
     /// An array
     Array(Box<LadTypeKind>, usize),
-    /// A primitive type, implementing `IntoScript` and `FromScript` natively in BMS.
+    /// A primitive type, implementing `IntoSink` and `FromArg` natively in BMS.
     Primitive(ReflectionPrimitiveKind),
     /// A union of two or more types
     Union(Vec<LadTypeKind>),
