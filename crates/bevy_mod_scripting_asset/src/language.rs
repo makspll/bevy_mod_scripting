@@ -64,9 +64,9 @@ impl From<&Language> for Cow<'static, str> {
     }
 }
 
-/// Collect the language extensions supported during initialization.
+/// The languages of file extensions.
 ///
-/// NOTE: This resource is removed after plugin setup.
+/// Two lists of the same length, as asset loaders return their extensions as a slice.
 #[derive(Debug)]
 pub struct LanguageExtensions(Vec<&'static str>, Vec<Language>);
 
@@ -97,6 +97,11 @@ impl LanguageExtensions {
             self.0.push(extension);
             self.1.push(language);
         }
+    }
+
+    /// Iterates over the (extension, language) pairs.
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, &Language)> {
+        self.0.iter().copied().zip(&self.1)
     }
 
     /// Returns a slice of all supported file extensions.

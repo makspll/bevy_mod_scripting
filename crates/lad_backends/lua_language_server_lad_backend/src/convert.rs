@@ -1397,7 +1397,6 @@ mod test {
             LadFunction {
                 namespace,
                 identifier: "new".into(),
-                overload_index: None,
                 arguments,
                 return_type: LadArgument {
                     kind: return_kind,
@@ -1646,7 +1645,6 @@ mod test {
             LadFunction {
                 namespace: LadFunctionNamespace::Global,
                 identifier: "import_namespace".into(),
-                overload_index: None,
                 arguments: vec![arg(
                     "path",
                     LadTypeKind::Primitive(ReflectionPrimitiveKind::String),
@@ -1696,7 +1694,6 @@ mod test {
             LadFunction {
                 namespace: LadFunctionNamespace::Global,
                 identifier: "get_type_by_name".into(),
-                overload_index: None,
                 arguments: vec![arg(
                     "type_name",
                     type_of(LadTypeKind::Primitive(ReflectionPrimitiveKind::String)),
@@ -1721,7 +1718,6 @@ mod test {
             LadFunction {
                 namespace: LadFunctionNamespace::Global,
                 identifier: "get_value".into(),
-                overload_index: None,
                 arguments: vec![arg("registration", type_of(type_primitive()))],
                 return_type: LadArgument {
                     kind: LadTypeKind::Val(a.clone()),
@@ -1966,7 +1962,6 @@ mod test {
                 LadFunction {
                     namespace,
                     identifier: name.into(),
-                    overload_index: None,
                     arguments: vec![arg("_self", LadTypeKind::Ref(of_plain.clone()))],
                     return_type: arg("return", ret),
                     documentation: None,
@@ -2001,7 +1996,6 @@ mod test {
             LadFunction {
                 namespace: LadFunctionNamespace::Type(plain.clone().into()),
                 identifier: "get".into(),
-                overload_index: None,
                 arguments: vec![
                     arg(
                         "registration",

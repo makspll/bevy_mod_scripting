@@ -24,9 +24,8 @@ use bevy_mod_scripting_bindings::{
     members_on, rust_type_id, type_info_of, type_namespace,
 };
 use bevy_mod_scripting_call::{copied_value, with_reflect, with_reflect_mut};
-use bevy_mod_scripting_core::{
-    event::CallbackLabel,
-    script_system::{ManageScriptSystems, ScriptRunCondition, ScriptSystemBuilder},
+use bevy_mod_scripting_core::script_system::{
+    ManageScriptSystems, ScriptRunCondition, ScriptSystemBuilder,
 };
 use bevy_mod_scripting_derive::{ScriptData, script_bindings};
 use bevy_mod_scripting_schema::ElementKey;
@@ -194,7 +193,7 @@ impl World {
             None => return Ok(None),
         };
 
-        // do two things, check it actually exists
+        // checks the schedule exists in this world, and builds it so its systems can be listed
         world
             .scope_schedule(&schedule, |world, schedule| schedule.initialize(world))?
             .map_err(InteropError::external)?;
@@ -313,7 +312,7 @@ impl World {
     /// Removed component data is no longer available inside the callback. Errors of the callback are reported like those of other callbacks.
     ///
     /// The event type must have `#[reflect(Event)]`. The lifecycle events (`AddEvent`, `InsertEvent`, `DiscardEvent`,
-    /// `RemoveEvent`, `DespawnEvent`, imported with `import_namespace("bevy_ecs")`) are supported out of the box, and run for the given components.
+    /// `RemoveEvent`, `DespawnEvent`, imported with `import_namespace("ecs")`) are supported out of the box, and run for the given components.
     ///
     /// Arguments:
     /// * `ctxt`: The function call context.
@@ -483,12 +482,13 @@ impl World {
         world.write_message(type_id, message)
     }
 
-    /// Adds the given resource to the world.
+    /// Adds the default value of the given component to the entity.
     /// Arguments:
     /// * `ctxt`: The function call context.
-    /// * `registration`: The resource to add.
+    /// * `entity`: The entity to add the component to.
+    /// * `registration`: The component to add.
     /// Returns:
-    /// * `result`: Nothing if the resource was added successfully.
+    /// * `result`: Nothing if the component was added successfully.
     fn add_default_component(
         ctxt: FunctionCallContext,
         entity: V<Entity>,
@@ -2312,11 +2312,6 @@ impl BmsFunctions {
         args: Rest<ScriptValue>,
     ) -> Result<(), InteropError> {
         profiling::function_scope!("queue_script_callback");
-        if CallbackLabel::new(&label).is_none() {
-            return Err(InteropError::string(format!(
-                "`{label}` is not a valid callback name"
-            )));
-        }
         let recipients = match target.into_left() {
             Ok(attachment) => Recipients::from(attachment.into_inner()),
             Err(recipients) => recipients.into_inner(),
@@ -2359,24 +2354,28 @@ impl BmsFunctions {
     }
 
     /// Logs a `Warning` level message to the console
+    /// Arguments:
     /// * `message`: the message to log
     fn log_warn(message: String) {
         bevy_log::warn!(message)
     }
 
     /// Logs a `Error` level message to the console
+    /// Arguments:
     /// * `message`: the message to log
     fn log_error(message: String) {
         bevy_log::error!(message)
     }
 
     /// Logs a `Debug` level message to the console
+    /// Arguments:
     /// * `message`: the message to log
     fn log_debug(message: String) {
         bevy_log::debug!(message)
     }
 
     /// Logs a `Trace` level message to the console
+    /// Arguments:
     /// * `message`: the message to log
     fn log_trace(message: String) {
         bevy_log::trace!(message)
@@ -2546,7 +2545,6 @@ pub fn register_core_functions(app: &mut App) {
                         ScriptRunCondition::type_info(),
                         Box::new(ScriptTypeDescriptor::Type),
                     ),
-                    documentation: Some("Run conditions for script systems.".into()),
                 },
             );
 
@@ -2614,9 +2612,6 @@ fn container_len(value: &dyn PartialReflect) -> Option<usize> {
         ReflectRef::Array(array) => Some(array.len()),
         ReflectRef::Map(map) => Some(map.len()),
         ReflectRef::Set(set) => Some(set.len()),
-        ReflectRef::Tuple(tuple) => Some(tuple.field_len()),
-        ReflectRef::TupleStruct(tuple) => Some(tuple.field_len()),
-        ReflectRef::Struct(value) => Some(value.field_len()),
         _ => None,
     }
 }

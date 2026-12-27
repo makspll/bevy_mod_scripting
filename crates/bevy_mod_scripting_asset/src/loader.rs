@@ -3,7 +3,9 @@
 use bevy_asset::AssetLoader;
 use bevy_log::warn;
 use bevy_reflect::TypePath;
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::{Language, LanguageExtensions, ScriptAsset, ScriptAssetError};
 
@@ -19,26 +21,27 @@ pub struct ScriptSettings {
 pub struct ScriptAssetLoader {
     /// The file extensions this loader should handle
     language_extensions: &'static LanguageExtensions,
-    /// preprocessor to run on the script before saving the content to an asset
-    pub preprocessor: Option<Box<dyn Fn(&mut [u8]) -> Result<(), ScriptAssetError> + Send + Sync>>,
+    /// The extensions of every scripting plugin: they all add a loader, and Bevy uses the last one for files with a
+    /// `.meta`, whatever their extension
+    all_extensions: Arc<RwLock<LanguageExtensions>>,
 }
 
 impl ScriptAssetLoader {
-    /// Create a new script asset loader for the given extensions.
-    pub fn new(language_extensions: &'static LanguageExtensions) -> Self {
+    /// Create a new script asset loader for the given extensions, adding them to the ones shared by all loaders.
+    pub fn new(
+        language_extensions: &'static LanguageExtensions,
+        all_extensions: Arc<RwLock<LanguageExtensions>>,
+    ) -> Self {
+        {
+            let mut all_extensions = all_extensions.write();
+            for (extension, language) in language_extensions.iter() {
+                all_extensions.insert(extension, language.clone());
+            }
+        }
         Self {
             language_extensions,
-            preprocessor: None,
+            all_extensions,
         }
-    }
-
-    /// Add a preprocessor
-    pub fn with_preprocessor(
-        mut self,
-        preprocessor: Box<dyn Fn(&mut [u8]) -> Result<(), ScriptAssetError> + Send + Sync>,
-    ) -> Self {
-        self.preprocessor = Some(preprocessor);
-        self
     }
 }
 
@@ -59,9 +62,6 @@ impl AssetLoader for ScriptAssetLoader {
         reader.read_to_end(&mut content).await.map_err(|e| {
             ScriptAssetError::new("reading from disk", Some(load_context.path()), Box::new(e))
         })?;
-        if let Some(processor) = &self.preprocessor {
-            processor(&mut content)?;
-        }
         let language = settings.language.clone().unwrap_or_else(|| {
             let ext = load_context
                 .path()
@@ -69,7 +69,8 @@ impl AssetLoader for ScriptAssetLoader {
                 .extension()
                 .and_then(|e| e.to_str())
                 .unwrap_or_default();
-            self.language_extensions
+            self.all_extensions
+                .read()
                 .get(ext)
                 .cloned()
                 .unwrap_or_else(|| {
@@ -77,13 +78,6 @@ impl AssetLoader for ScriptAssetLoader {
                     Language::Unknown
                 })
         });
-        // if language == Language::Lua && cfg!(not(feature = "mlua")) {
-        //     warn_once!(
-        //         "Script {:?} is a Lua script but the {:?} feature is not enabled; the script will not be evaluated.",
-        //         load_context.path().display(),
-        //         "mlua"
-        //     );
-        // }
         let asset = ScriptAsset {
             content: content.into_boxed_slice(),
             language,

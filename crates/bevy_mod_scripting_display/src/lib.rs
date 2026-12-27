@@ -1,6 +1,6 @@
 //! Abstractions for displaying reflect values, potentially with access to the type registry
 
-use std::{any::TypeId, ops::Deref};
+use std::ops::Deref;
 mod handle;
 mod impls;
 mod printer;
@@ -69,7 +69,7 @@ pub struct WithTypeInfo<'a, T: ?Sized>(&'a T, Option<&'a WorldAccessGuard<'a>>);
 
 impl<'a, T: ?Sized> WithTypeInfo<'a, T> {
     /// Create a new WithTypeInfo wrapper.
-    /// Will retrieve type information using the [`GLOBAL_TYPE_INFO_PROVIDER`].
+    /// Will retrieve type information from the world in [`ThreadWorldContainer`], if there is one.
     ///
     /// If you're using this type in the context of [`DebugWithTypeInfo`] or [`DisplayWithTypeInfo`] traits,
     /// use [`Self::new_with_opt_info`] instead, to pass down the context correctly.
@@ -116,24 +116,6 @@ impl<T: DebugWithTypeInfo + ?Sized> DebugWithTypeInfo for WithTypeInfo<'_, T> {
         type_info_provider: Option<&WorldAccessGuard>,
     ) -> std::fmt::Result {
         self.0.to_string_with_type_info(f, type_info_provider)
-    }
-}
-
-struct FakeType;
-/// A utility for getting a TypeId or a fake one if not present
-pub trait OrFakeId {
-    /// Get the TypeId or a fake one if not present
-    fn or_fake_id(&self) -> TypeId;
-
-    /// Get the fake TypeId
-    fn fake_id() -> TypeId {
-        TypeId::of::<FakeType>()
-    }
-}
-
-impl OrFakeId for Option<TypeId> {
-    fn or_fake_id(&self) -> TypeId {
-        self.unwrap_or_else(TypeId::of::<FakeType>)
     }
 }
 

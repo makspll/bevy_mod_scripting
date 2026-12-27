@@ -2,7 +2,7 @@ pub mod scenario;
 pub mod test_functions;
 
 use std::{
-    path::PathBuf,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -170,19 +170,10 @@ But got:
     })
 }
 
-pub fn execute_integration_test(scenario: Scenario) -> Result<(), String> {
-    // set "BEVY_ASSET_ROOT" to the global assets folder, i.e. CARGO_MANIFEST_DIR/../../../assets
-    let mut manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-
-    // traverse upwards to find bevy_mod_scripting directory
-    loop {
-        if manifest_dir.ends_with("bevy_mod_scripting") {
-            break;
-        }
-        manifest_dir.pop();
-    }
-
-    unsafe { std::env::set_var("BEVY_ASSET_ROOT", manifest_dir.clone()) };
+/// Runs the scenario against the assets under `workspace_dir`
+pub fn execute_integration_test(workspace_dir: &Path, scenario: Scenario) -> Result<(), String> {
+    // SAFETY: the tests run one at a time, and the previous one's app is gone
+    unsafe { std::env::set_var("BEVY_ASSET_ROOT", workspace_dir) };
 
     match scenario.execute(App::default()) {
         Ok(_) => Ok(()),

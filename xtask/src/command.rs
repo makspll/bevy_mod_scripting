@@ -90,16 +90,7 @@ pub fn run_workspace_command<I: IntoIterator<Item = impl AsRef<OsStr>>>(
         // fmt doesn't care about features, workspaces or profiles
         if command != "run" {
             args.push("--workspace".to_owned());
-
-            if let Some(profile) = app_settings.profile.as_ref() {
-                args.push("--profile".to_owned());
-                args.push(profile.to_owned());
-
-                if let Some(jobs) = app_settings.jobs {
-                    args.push("--jobs".to_owned());
-                    args.push(jobs.to_string());
-                }
-            }
+            args.extend(app_settings.to_cargo_args());
         }
 
         args.extend(app_settings.features.to_cargo_args());

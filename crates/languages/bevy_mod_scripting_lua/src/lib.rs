@@ -159,7 +159,6 @@ impl Default for LuaScriptingPlugin {
                 }],
                 // the running script's entity and handle are looked up when needed, see `bms.current_entity()`
                 context_pre_handling_initializers: vec![],
-                language: Language::Lua,
                 context_policy: ContextPolicy::default(),
                 emit_responses: false,
                 processing_pipeline_plugin: Default::default(),

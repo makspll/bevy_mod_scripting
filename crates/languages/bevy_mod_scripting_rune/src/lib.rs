@@ -168,7 +168,6 @@ impl Default for RuneScriptingPlugin {
                 // the builtins are installed when the Rune context is built, see `build_rune_context`
                 context_initializers: vec![],
                 context_pre_handling_initializers: vec![],
-                language: Language::Rune,
                 context_policy: ContextPolicy::default(),
                 emit_responses: false,
                 processing_pipeline_plugin: Default::default(),

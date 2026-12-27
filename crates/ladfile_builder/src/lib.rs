@@ -660,13 +660,7 @@ impl<'t> LadFileBuilder<'t> {
             .entry(namespace.into())
             .or_default()
             .values
-            .insert(
-                name.into(),
-                LadInstance {
-                    type_kind,
-                    is_static: false,
-                },
-            );
+            .insert(name.into(), LadInstance { type_kind });
         self
     }
 
@@ -700,18 +694,6 @@ impl<'t> LadFileBuilder<'t> {
         let default_docstring = Cow::Owned("".into());
         let (main_docstring, arg_docstrings, return_docstring) =
             Self::split_docstring(function.docs.as_ref().unwrap_or(&default_docstring));
-
-        let mut identifier = function.name.as_ref();
-        let mut overload_index = None;
-        if identifier.contains("-") {
-            let mut parts = identifier.split("-");
-            if let Some(less_overload) = parts.next() {
-                identifier = less_overload;
-            }
-            if let Some(number) = parts.next() {
-                overload_index = number.parse::<usize>().ok()
-            }
-        }
 
         // the signature leaves out what BMS injects, i.e. the call context: scripts never pass it
         let signature = &function.signature;
@@ -778,8 +760,7 @@ impl<'t> LadFileBuilder<'t> {
         );
 
         let lad_function = LadFunction {
-            identifier: identifier.to_owned().into(),
-            overload_index,
+            identifier: function.name.clone(),
             arguments,
             receiver,
             return_type,
@@ -787,7 +768,7 @@ impl<'t> LadFileBuilder<'t> {
             documentation: (!main_docstring.is_empty()).then_some(main_docstring.into()),
             namespace,
             metadata: LadFunctionMetadata {
-                operator: ScriptOperatorNames::parse(identifier),
+                operator: ScriptOperatorNames::parse(&function.name),
                 misc: Default::default(),
             },
         };

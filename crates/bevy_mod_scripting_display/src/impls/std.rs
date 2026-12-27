@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::VecDeque, panic::Location, sync::Arc};
+use std::{any::TypeId, borrow::Cow, collections::VecDeque, panic::Location, sync::Arc};
 
 use crate::*;
 
@@ -14,9 +14,7 @@ impl DebugWithTypeInfo for TypeId {
         f: &mut std::fmt::Formatter<'_>,
         type_info_provider: Option<&WorldAccessGuard>,
     ) -> std::fmt::Result {
-        if *self == TypeId::of::<FakeType>() {
-            return f.write_str("Unknown Type");
-        } else if *self == TypeId::of::<bevy_ecs::world::World>() {
+        if *self == TypeId::of::<bevy_ecs::world::World>() {
             // does not implement Reflect, so we do this manually
             return f.write_str("World");
         }
@@ -222,9 +220,7 @@ impl DisplayWithTypeInfo for TypeId {
         f: &mut std::fmt::Formatter<'_>,
         type_info_provider: Option<&WorldAccessGuard>,
     ) -> std::fmt::Result {
-        if *self == TypeId::of::<FakeType>() {
-            return f.write_str("Unknown Type");
-        } else if *self == TypeId::of::<bevy_ecs::world::World>() {
+        if *self == TypeId::of::<bevy_ecs::world::World>() {
             return f.write_str("World");
         }
 

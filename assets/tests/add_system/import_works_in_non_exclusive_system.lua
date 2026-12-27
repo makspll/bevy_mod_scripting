@@ -22,6 +22,7 @@ function my_importing_system()
     local bevy_transform = import_namespace("transform")
     assert(bevy_transform.Transform ~= nil, "Transform should be importable from a system")
     assert(import_namespace("bms").ScriptAttachment ~= nil)
+    assert(import_namespace("bms").conditions ~= nil, "values should be importable from a system")
 
     local ok, err = pcall(import_namespace, "not_a_namespace")
     assert(not ok and tostring(err):find("does not exist", 1, true), tostring(err))

@@ -217,12 +217,6 @@ impl Default for LadFile {
 pub struct LadInstance {
     /// The kind of the instance
     pub type_kind: LadTypeKind,
-
-    /// whether the instance is static or not
-    ///
-    /// static instances do not support method call syntax on them. I.e. only functions without a self parameter can be called on them.
-    /// They also do not support field access syntax.
-    pub is_static: bool,
 }
 
 #[derive(
@@ -252,8 +246,6 @@ pub struct LadFunction {
     pub namespace: LadFunctionNamespace,
     /// The identifier or name of the function.
     pub identifier: Cow<'static, str>,
-    /// If `Some`, signifies the function is an overload of another function
-    pub overload_index: Option<usize>,
     /// The argument information for the function.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub arguments: Vec<LadArgument>,
@@ -281,24 +273,6 @@ pub struct LadFunctionMetadata {
     /// Extra metadata to be populated by external plugins
     #[serde(skip_serializing_if = "HashMap::is_empty", default)]
     pub misc: HashMap<String, String>,
-}
-
-impl LadFunction {
-    /// Checks if the function is an overload, and if so parses the overload number and the true name.
-    pub fn as_overload(&self) -> Option<(Cow<'static, str>, usize)> {
-        self.overload_index
-            .map(|index| (self.identifier.clone(), index))
-    }
-
-    /// Qualifies the identifier of this function with its overload number.
-    /// Use this instead of the identifier if you require a unique name per function.
-    pub fn identifier_with_overload(&self) -> Cow<'static, str> {
-        if let Some(index) = self.overload_index {
-            format!("{}-{index}", self.identifier).into()
-        } else {
-            self.identifier.clone()
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

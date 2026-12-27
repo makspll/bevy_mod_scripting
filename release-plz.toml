@@ -53,6 +53,17 @@ changelog_include = [
     "bevy_mod_scripting_derive",
     "bevy_mod_scripting_rune",
     "bevy_mod_scripting_functions",
+    "bevy_mod_scripting_asset",
+    "bevy_mod_scripting_bindings",
+    "bevy_mod_scripting_bindings_domain",
+    "bevy_mod_scripting_call",
+    "bevy_mod_scripting_display",
+    "bevy_mod_scripting_ffi",
+    "bevy_mod_scripting_reference",
+    "bevy_mod_scripting_schema",
+    "bevy_mod_scripting_script",
+    "bevy_mod_scripting_value",
+    "bevy_mod_scripting_world",
     "lua_language_server_lad_backend",
     "ladfile",
     "ladfile_builder",
@@ -99,6 +110,50 @@ version_group = "main"
 
 [[package]]
 name = "bevy_mod_scripting_functions"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_asset"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_bindings"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_bindings_domain"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_call"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_display"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_ffi"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_reference"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_schema"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_script"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_value"
+version_group = "main"
+
+[[package]]
+name = "bevy_mod_scripting_world"
 version_group = "main"
 
 [[package]]

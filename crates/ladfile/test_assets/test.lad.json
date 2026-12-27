@@ -28,22 +28,19 @@
                 ]
               }
             ]
-          },
-          "is_static": false
+          }
         },
         "my_non_static_instance": {
           "type_kind": {
             "vec": {
               "val": "ladfile_builder::test::UnitType"
             }
-          },
-          "is_static": false
+          }
         },
         "my_static_instance": {
           "type_kind": {
             "val": "ladfile_builder::test::GenericStructType<usize>"
-          },
-          "is_static": false
+          }
         }
       }
     }
@@ -748,7 +745,6 @@
     "::hello_world": {
       "namespace": null,
       "identifier": "hello_world",
-      "overload_index": null,
       "arguments": [
         {
           "kind": {
@@ -771,7 +767,6 @@
     "::typed_arguments": {
       "namespace": null,
       "identifier": "typed_arguments",
-      "overload_index": null,
       "arguments": [
         {
           "kind": {
@@ -825,7 +820,6 @@
     "ladfile_builder::test::GenericStructType<usize>::hello_world": {
       "namespace": "ladfile_builder::test::GenericStructType<usize>",
       "identifier": "hello_world",
-      "overload_index": null,
       "arguments": [
         {
           "kind": {
@@ -867,7 +861,6 @@
     "ladfile_builder::test::HoldsOpaqueType::swap_generic": {
       "namespace": "ladfile_builder::test::HoldsOpaqueType",
       "identifier": "swap_generic",
-      "overload_index": null,
       "arguments": [
         {
           "kind": {
@@ -907,7 +900,6 @@
     "ladfile_builder::test::PlainStructType::plain_struct_function": {
       "namespace": "ladfile_builder::test::PlainStructType",
       "identifier": "plain_struct_function",
-      "overload_index": null,
       "arguments": [
         {
           "kind": {

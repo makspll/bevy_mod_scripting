@@ -8,9 +8,8 @@ use bevy_platform::collections::HashMap;
 use bevy_system_reflection::ReflectSystemSet;
 
 use crate::{
-    AppScriptNamespaceMembers, FunctionCallContext, FunctionScope, InteropError, IntoCallable,
-    Rest, Schema, ScriptNamedSet, ScriptValue, V, WorldExtensions, WorldGuard, script_path,
-    similar_namespaces,
+    FunctionCallContext, FunctionScope, InteropError, IntoCallable, Rest, Schema, ScriptNamedSet,
+    ScriptValue, V, WorldExtensions, WorldGuard, script_path, similar_namespaces,
 };
 use bevy_mod_scripting_call::RegisteredFunction;
 
@@ -70,7 +69,7 @@ pub fn import_namespace(
     profiling::function_scope!("import_namespace");
     let world = ctxt.world()?;
     let mut table = HashMap::<String, ScriptValue>::default();
-    {
+    let members = {
         let script_schema = world.script_schema()?;
         let functions = &script_schema.functions;
         for (name, id) in functions.in_scope(&FunctionScope::Namespace(path.to_owned().into())) {
@@ -84,11 +83,8 @@ pub fn import_namespace(
         for (name, type_index) in script_schema.types.types_in(path) {
             table.insert(name.to_owned(), ScriptValue::Type(type_index));
         }
-    }
-    let members = world
-        .with_resource(|members: &AppScriptNamespaceMembers| members.read().get(path).cloned())
-        .ok()
-        .flatten();
+        script_schema.namespace_members.read().get(path).cloned()
+    };
     for (name, value) in members.iter().flat_map(|m| &m.values) {
         table.insert(name.to_string(), (value.maker)(ctxt)?);
     }
@@ -226,16 +222,9 @@ fn namespace_not_found(world: &WorldGuard, path: &str) -> InteropError {
         .namespaces()
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    if let Ok(members) = world.with_resource(|members: &AppScriptNamespaceMembers| {
-        members
-            .read()
-            .iter()
-            .map(|(namespace, _)| namespace.to_string())
-            .collect::<Vec<_>>()
-    }) {
-        namespaces.extend(members);
-    }
     if let Ok(script_schema) = world.script_schema() {
+        let members = script_schema.namespace_members.read();
+        namespaces.extend(members.iter().map(|(namespace, _)| namespace.to_string()));
         namespaces.extend(script_schema.types.namespaces().map(str::to_owned));
         namespaces.extend(script_schema.functions.iter().filter_map(|(_, function)| {
             match &function.scope {

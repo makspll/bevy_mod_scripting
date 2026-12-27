@@ -242,11 +242,11 @@ impl App {
                 }
 
                 if profile {
-                    cmd.arg("--profile");
+                    cmd.arg("--enable-profiling");
                 }
 
                 if let Some(capture_tracy) = tracy_capture_name {
-                    cmd.arg("--capture-tracy").arg(capture_tracy);
+                    cmd.arg("--tracy-capture-name").arg(capture_tracy);
                 }
             }
         }
@@ -759,7 +759,11 @@ impl Xtasks {
                 Macro::ScriptTests => {
                     let mut settings = app_settings.clone();
                     settings.features = Features::all_features();
-                    Self::test(settings, Some("script_test".to_owned()), None)
+                    Self::test(
+                        settings,
+                        Some("bevy_mod_scripting".to_owned()),
+                        Some("script_test".to_owned()),
+                    )
                 }
             },
             Xtasks::CiMatrix { full, device_tests } => {
@@ -1176,7 +1180,6 @@ impl Xtasks {
                         .manifest_path
                         .components()
                         .any(|c| c.as_str() == "bindings")
-                        && package.name.as_str().ends_with("_bms_bindings")
                     {
                         args.push("--exclude".to_owned());
                         args.push(package.name.to_string());
@@ -1315,8 +1318,7 @@ impl Xtasks {
     }
 
     fn bencher(app_settings: GlobalArgs, publish: bool, lang: Option<BenchLanguage>) -> Result<()> {
-        // // first of all figure out which branch we're on
-        // // run // git rev-parse --abbrev-ref HEAD
+        // first of all figure out which branch we're on
         let workspace_dir = workspace_dir(&app_settings).unwrap();
         let command = Command::new("git")
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
@@ -1330,12 +1332,6 @@ impl Xtasks {
         // figure out if we're running in github actions
         let github_token = std::env::var("GITHUB_TOKEN").ok();
 
-        // get testbed
-        // we want this to be a combination of
-        // is_github_ci?
-        // OS
-        // machine id
-
         let os = std::env::consts::OS;
 
         let testbed = format!(
@@ -1346,8 +1342,6 @@ impl Xtasks {
                 Default::default()
             }
         );
-
-        // also figure out if we're on a fork
 
         let token = std::env::var("BENCHER_API_TOKEN").ok();
 
@@ -1372,7 +1366,6 @@ impl Xtasks {
             .args(["--branch", &branch])
             .args(["--token", &token.unwrap_or_default()])
             .args(["--testbed", &testbed])
-            // .args(["--build-time"])
             .args(["--threshold-measure", "latency"])
             .args(["--threshold-test", "t_test"])
             .args(["--threshold-max-sample-size", "10"])
@@ -1908,27 +1901,48 @@ impl Xtasks {
     fn test(app_settings: GlobalArgs, package: Option<String>, name: Option<String>) -> Result<()> {
         // run cargo test
         let mut test_args = vec![];
-        if let Some(package) = package {
-            test_args.push("--package".to_owned());
-            test_args.push(package);
-        }
-
         if let Some(name) = name {
             test_args.push(name);
         }
-
-        test_args.push("--exclude".to_owned());
-        test_args.push("xtask".to_owned());
 
         if std::env::var("BLESS_MODE").is_ok() {
             test_args.push("--no-fail-fast".to_owned())
         }
 
-        run_workspace_command(
+        let Some(package) = package else {
+            run_workspace_command(
+                &app_settings,
+                "test",
+                "Failed to run tests",
+                test_args,
+                None,
+                false,
+            )?;
+            return Ok(());
+        };
+
+        // not a workspace command: cargo ignores `--package` with `--workspace`, and rejects features the package lacks
+        let metadata = main_workspace_cargo_metadata()?;
+        let package_features = &metadata
+            .workspace_packages()
+            .into_iter()
+            .find(|p| p.name.as_str() == package)
+            .with_context(|| format!("No package `{package}` in the workspace"))?
+            .features;
+        let mut features = app_settings.features.clone();
+        features
+            .0
+            .retain(|f| package_features.contains_key(&f.to_string()));
+
+        let mut args = vec!["test".to_owned(), "--package".to_owned(), package];
+        args.extend(app_settings.to_cargo_args());
+        args.extend(features.to_cargo_args());
+        args.extend(test_args);
+        run_system_command(
             &app_settings,
-            "test",
+            "cargo",
             "Failed to run tests",
-            test_args,
+            args,
             None,
             false,
         )?;
@@ -2278,9 +2292,13 @@ impl Xtasks {
             .filter(|app| app.subcmd.mobile_os().is_none())
             .collect::<Vec<_>>();
         let length = matrix.len();
-        for (i, app) in matrix.into_iter().enumerate() {
+        for (i, mut app) in matrix.into_iter().enumerate() {
+            // only CI publishes
+            if let Xtasks::Bencher { publish, .. } = &mut app.subcmd {
+                *publish = false;
+            }
             info!("Running CI job {}/{}. {:?}", i + 1, length, app.subcmd);
-            app.subcmd.run(app_settings.clone())?;
+            app.subcmd.run(app.global_args)?;
         }
 
         Ok(())
@@ -2450,18 +2468,6 @@ impl Xtasks {
         example: &str,
         example_args: &[&str],
     ) -> std::result::Result<(), Error> {
-        // find the required features for the example named this in the cargo.toml of the main workspace
-        // the keys look like
-        // [[example]]
-        // name = "docgen"
-        // path = "examples/docgen.rs"
-        // required-features = []
-
-        // let metadata = main_workspace_cargo_metadata()?;
-        // let metadata = &metadata.root_package().unwrap().targets;
-        // println!("{metadata:#?}");
-
-        // run the example
         let mut args = vec!["--example", example];
         if !example_args.is_empty() {
             args.push("--");
@@ -2772,6 +2778,14 @@ mod tests {
         let docs = job("DocsAndLuaTypes");
         assert!(docs["command"].as_str().unwrap().contains(" && "));
         assert!(docs["init_args"].as_str().unwrap().ends_with("mdbook,luals"));
+    }
+
+    #[test]
+    fn bench_flags_survive_being_passed_on() {
+        let args = "bench --name f --enable-profiling --tracy-capture-name t";
+        let app = App::try_parse_from(["xtask"].into_iter().chain(args.split(' '))).unwrap();
+        let command = app.into_command_string().into_string().unwrap();
+        assert_eq!(command, format!("cargo xtask {args}"));
     }
 
     #[test]

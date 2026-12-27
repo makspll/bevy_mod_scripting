@@ -98,7 +98,6 @@ impl ScriptSystemSetAppExt for App {
                     type_information: ScriptTypeDescriptor::Val(
                         <ReflectSystemSet as bevy_reflect::Typed>::type_info(),
                     ),
-                    documentation: Some(format!("The `{set:?}` system set.").into()),
                 },
             );
         self

@@ -28,8 +28,8 @@ use bevy_ecs::{
     query::{Access, ComponentIdSet},
     resource::Resource,
     schedule::{
-        InternedScheduleLabel, InternedSystemSet, IntoScheduleConfigs, Schedule,
-        ScheduleCleanupPolicy, ScheduleConfigs, ScheduleError, Schedules,
+        InternedScheduleLabel, InternedSystemSet, IntoScheduleConfigs, NodeId, Schedule,
+        ScheduleCleanupPolicy, ScheduleConfigs, ScheduleError, Schedules, graph::Direction,
     },
     system::{
         ReadOnlySystem, RunSystemError, ScheduleSystem, SystemAccess, SystemIn, SystemStateFlags,
@@ -324,7 +324,7 @@ impl ScriptSystemBuilder {
                 },
             ));
 
-            if !systems.apply_or_queue(world, changes) {
+            if !systems.apply_or_queue(world, changes)? {
                 debug!(
                     "Schedule `{}` is running, script system `{}` will be added once it finishes",
                     schedule.identifier(),
@@ -611,6 +611,93 @@ struct ScriptSystemOrdering {
     in_sets: Vec<InternedSystemSet>,
 }
 
+impl ScriptSystemOrdering {
+    /// Fails if a system ordered like this, in its own `set`, could never be scheduled.
+    ///
+    /// Checked before adding it: bevy panics when it runs a schedule it can't build, and can't remove systems from one.
+    fn check(&self, schedule: &mut Schedule, set: ScriptSystemSet) -> Result<(), InteropError> {
+        let graph = schedule.graph_mut();
+        let mut node =
+            |set: InternedSystemSet| NodeId::Set(graph.system_sets.get_key_or_insert(set));
+        let before = self.before.iter().map(|set| node(*set)).collect::<Vec<_>>();
+        let after = self.after.iter().map(|set| node(*set)).collect::<Vec<_>>();
+        let in_sets = self
+            .in_sets
+            .iter()
+            .copied()
+            .chain([set.intern()])
+            .map(node)
+            .collect::<Vec<_>>();
+
+        let graph = schedule.graph();
+        let (hierarchy, dependency) = (graph.hierarchy(), graph.dependency());
+        for (ordered_against, id) in self
+            .before
+            .iter()
+            .chain(&self.after)
+            .zip(before.iter().chain(&after))
+        {
+            if ordered_against.system_type().is_some() && hierarchy.neighbors(*id).count() > 1 {
+                return Err(InteropError::string(format!(
+                    "cannot order against {ordered_against:?}, the schedule contains it more than once"
+                )));
+            }
+        }
+
+        // Everything which has to happen after the system finishes. A set starts before its members start,
+        // and ends after they end.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        enum Event {
+            Start(NodeId),
+            End(NodeId),
+        }
+        let mut stack = before
+            .iter()
+            .map(|id| Event::Start(*id))
+            .chain(in_sets.iter().map(|id| Event::End(*id)))
+            .collect::<Vec<_>>();
+        let mut visited = HashSet::new();
+        while let Some(event) = stack.pop() {
+            if !visited.insert(event) {
+                continue;
+            }
+            match event {
+                Event::Start(id) => {
+                    stack.push(Event::End(id));
+                    stack.extend(hierarchy.neighbors(id).map(Event::Start));
+                }
+                Event::End(id) => {
+                    stack.extend(dependency.neighbors(id).map(Event::Start));
+                    stack.extend(
+                        hierarchy
+                            .neighbors_directed(id, Direction::Incoming)
+                            .map(Event::End),
+                    );
+                }
+            }
+        }
+
+        // the system waits for these, so none of them can come after it
+        let waits_for = after
+            .iter()
+            .map(|id| Event::End(*id))
+            .chain(in_sets.iter().map(|id| Event::Start(*id)));
+        for (event, waits_for) in waits_for.zip(
+            self.after
+                .iter()
+                .chain(&self.in_sets)
+                .chain([&set.intern()]),
+        ) {
+            if visited.contains(&event) {
+                return Err(InteropError::string(format!(
+                    "the ordering is cyclic: the system would have to run both before and after {waits_for:?}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 type IntoScriptSystemConfigs = fn(
     ScriptSystemBuilder,
     ScriptSystemSet,
@@ -685,10 +772,17 @@ impl ScriptSystemsInner {
 impl ScriptSystems {
     /// Applies the changes in order, queueing changes to running schedules and changes behind queued ones.
     ///
-    /// Returns true if the last change was applied.
-    fn apply_or_queue(&self, world: &mut World, changes: Vec<PendingScheduleChange>) -> bool {
-        let mut last_applied = true;
+    /// Returns true if the last change was applied, or its error. Errors of the others are reported.
+    fn apply_or_queue(
+        &self,
+        world: &mut World,
+        changes: Vec<PendingScheduleChange>,
+    ) -> Result<bool, InteropError> {
+        let mut last: Result<bool, InteropError> = Ok(true);
         for change in changes {
+            if let Err(error) = last {
+                self.report(error.into());
+            }
             // Keep the order of changes to a schedule across calls, the loop only keeps it within one call.
             // A change to a schedule which is back in the world must wait for the ones queued while it was running:
             //   Update:     a script adds S to Update, which is running -> Add(S) is queued
@@ -702,14 +796,17 @@ impl ScriptSystems {
                 .iter()
                 .any(|pending| pending.schedule == change.schedule);
             let not_applied = if queued_before {
-                Some(change)
+                Ok(Some(change))
             } else {
                 self.try_apply(world, change)
             };
-            last_applied = not_applied.is_none();
-            self.0.lock().pending.extend(not_applied);
+            last = not_applied.map(|not_applied| {
+                let applied = not_applied.is_none();
+                self.0.lock().pending.extend(not_applied);
+                applied
+            });
         }
-        last_applied
+        last
     }
 
     /// Applies the change, returns it back if its schedule is not in the world, i.e. because it is running.
@@ -717,7 +814,7 @@ impl ScriptSystems {
         &self,
         world: &mut World,
         change: PendingScheduleChange,
-    ) -> Option<PendingScheduleChange> {
+    ) -> Result<Option<PendingScheduleChange>, InteropError> {
         let PendingScheduleChange {
             schedule: label,
             change,
@@ -732,6 +829,18 @@ impl ScriptSystems {
                 ordering,
                 into_configs,
             }) => {
+                if let Err(error) = ordering.check(schedule, set) {
+                    // stays as a tombstone, like the systems of unloaded scripts
+                    alive.store(false, Ordering::Relaxed);
+                    let mut inner = self.0.lock();
+                    let mut entries = inner.systems.values_mut();
+                    if let Some(entry) = entries.find(|entry| Arc::ptr_eq(&entry.alive, &alive)) {
+                        entry.orders_against.clear();
+                    }
+                    return Err(
+                        error.with_context(format!("adding script system: {}", builder.name))
+                    );
+                }
                 schedule.add_systems(into_configs(*builder, set, alive, self.clone(), ordering));
                 Ok(())
             }
@@ -762,30 +871,21 @@ impl ScriptSystems {
         });
 
         match (result, change) {
-            (Some(Ok(())), _) => None,
+            (Some(Ok(())), _) => Ok(None),
             (Some(Err(err)), _) => {
-                self.0.lock().errors.push(
-                    ScriptError::from(err)
-                        .with_context(format!("changing script systems in schedule: {label:?}")),
-                );
-                None
+                Err(err.with_context(format!("changing script systems in schedule: {label:?}")))
             }
             (None, Some(change)) if attempts < MAX_SCHEDULE_CHANGE_ATTEMPTS => {
-                Some(PendingScheduleChange {
+                Ok(Some(PendingScheduleChange {
                     schedule: label,
                     change,
                     attempts: attempts + 1,
-                })
+                }))
             }
-            (None, _) => {
-                self.0.lock().errors.push(
-                    ScriptError::from(InteropError::string(format!(
-                        "schedule {label:?} was not found in the world after {MAX_SCHEDULE_CHANGE_ATTEMPTS} attempts"
-                    )))
-                    .with_context("changing script systems"),
-                );
-                None
-            }
+            (None, _) => Err(InteropError::string(format!(
+                "schedule {label:?} was not found in the world after {MAX_SCHEDULE_CHANGE_ATTEMPTS} attempts"
+            ))
+            .with_context("changing script systems")),
         }
     }
 
@@ -828,8 +928,8 @@ impl ScriptSystems {
             });
             changes
         };
-        if !changes.is_empty() {
-            self.apply_or_queue(world, changes);
+        if let Err(error) = self.apply_or_queue(world, changes) {
+            self.report(error.into());
         }
     }
 
@@ -861,7 +961,10 @@ pub fn apply_script_system_changes(world: &mut World) {
             still_pending.push(change);
             continue;
         }
-        still_pending.extend(systems.try_apply(world, change));
+        match systems.try_apply(world, change) {
+            Ok(not_applied) => still_pending.extend(not_applied),
+            Err(error) => systems.report(error.into()),
+        }
     }
     let errors = {
         let mut inner = systems.0.lock();
@@ -1144,8 +1247,9 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
                                         this_run,
                                     )
                                 }
+                                .transpose()
                             })
-                            .map(|result| ctxt.to_script_value(result))
+                            .map(|result| ctxt.to_script_value(result?))
                             .collect::<Result<Vec<_>, _>>()
                             .map(ScriptValue::List)
                     }
@@ -1580,14 +1684,19 @@ mod test {
     }
 
     fn build(app: &mut App, builder: ScriptSystemBuilder) -> ReflectSystem {
+        try_build(app, builder).unwrap()
+    }
+
+    fn try_build(
+        app: &mut App,
+        builder: ScriptSystemBuilder,
+    ) -> Result<ReflectSystem, InteropError> {
         let world = app.world_mut();
         let cache = WorldAccessGuard::setup_cache(world, CurrentScriptAttachment::empty());
-        builder
-            .build::<TestPlugin>(
-                WorldAccessGuard::new_exclusive(world, cache),
-                &ReflectSchedule::from_label(SystemsTestSchedule),
-            )
-            .unwrap()
+        builder.build::<TestPlugin>(
+            WorldAccessGuard::new_exclusive(world, cache),
+            &ReflectSchedule::from_label(SystemsTestSchedule),
+        )
     }
 
     fn count(app: &mut App, label: &str) -> usize {
@@ -1681,6 +1790,78 @@ mod test {
         );
         apply_script_system_changes(app.world_mut());
         assert_eq!(count(&mut app, "test"), 0);
+    }
+
+    #[derive(bevy_ecs::schedule::SystemSet, Clone, Hash, PartialEq, Eq, Debug)]
+    enum CyclicTestSet {
+        Early,
+        Late,
+    }
+
+    #[test]
+    fn unschedulable_systems_are_rejected() {
+        let mut app = systems_test_app();
+        app.configure_sets(
+            SystemsTestSchedule,
+            CyclicTestSet::Early.before(CyclicTestSet::Late),
+        );
+        app.add_systems(
+            SystemsTestSchedule,
+            (rust_system_in_set, rust_system_in_set.in_set(RustTestSet)),
+        );
+        let first = add(&mut app, "first");
+        let mut second = ScriptSystemBuilder::new("second".to_owned().into(), attachment());
+        second.after_system(first.clone());
+        let second = build(&mut app, second);
+
+        let type_set = SystemSet::intern(&bevy_ecs::schedule::IntoSystemSet::into_system_set(
+            rust_system_in_set,
+        ));
+        let cyclic: [&dyn Fn(&mut ScriptSystemBuilder); 6] = [
+            &|b| {
+                b.after_system(second.clone()).before_system(first.clone());
+            },
+            &|b| {
+                b.after_system(first.clone()).before_system(first.clone());
+            },
+            &|b| {
+                b.in_set(CyclicTestSet::Early).in_set(CyclicTestSet::Late);
+            },
+            &|b| {
+                b.in_set(CyclicTestSet::Early)
+                    .before_set(CyclicTestSet::Early);
+            },
+            &|b| {
+                b.in_set(CyclicTestSet::Late)
+                    .before_set(CyclicTestSet::Early);
+            },
+            &|b| {
+                b.after_set(type_set);
+            },
+        ];
+        for (index, order) in cyclic.iter().enumerate() {
+            let mut builder = ScriptSystemBuilder::new("cyclic".to_owned().into(), attachment());
+            order(&mut builder);
+            assert!(try_build(&mut app, builder.clone()).is_err(), "{index}");
+
+            while_running(&mut app, |app| {
+                build(app, builder);
+            });
+            apply_script_system_changes(app.world_mut());
+            let errors = app
+                .world_mut()
+                .resource_mut::<Messages<ScriptErrorMessage>>()
+                .drain()
+                .map(|message| message.error.to_string())
+                .filter(|error| error.contains("adding script system: cyclic"))
+                .collect::<Vec<_>>();
+            assert_eq!(errors.len(), 1, "{index}: {errors:?}");
+
+            // the schedule can still be built, and the name used
+            assert_eq!(count(&mut app, "cyclic"), 0, "{index}");
+            add(&mut app, "cyclic");
+            assert_eq!(count(&mut app, "cyclic"), 1, "{index}");
+        }
     }
 
     #[test]

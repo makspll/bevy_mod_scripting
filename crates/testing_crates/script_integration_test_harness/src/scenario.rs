@@ -5,7 +5,7 @@ use std::{
 };
 
 use ::{
-    bevy_app::App,
+    bevy_app::{App, Plugin},
     bevy_asset::{AssetEvent, Handle, LoadState},
     bevy_ecs::{entity::Entity, system::Command, system::IntoSystem, world::World},
 };
@@ -15,22 +15,18 @@ use bevy_ecs::message::{Message, MessageCursor, Messages};
 use bevy_log::info;
 use bevy_mod_scripting_asset::{Language, LanguageExtensions, ScriptAsset};
 use bevy_mod_scripting_bindings::ScriptValue;
-#[cfg(any(feature = "lua", feature = "rune"))]
-use bevy_mod_scripting_core::pipeline::ActiveMachines;
 use bevy_mod_scripting_core::{
     ConfigureScriptPlugin, IntoScriptPluginParams, callback_labels,
+    commands::{AttachScript, DetachScript},
     event::{
         CallbackLabel, IntoCallbackLabel, OnScriptLoaded, OnScriptReloaded, OnScriptUnloaded,
         Recipients, ScriptCallbackMessage, ScriptCallbackResponseMessage, ScriptLifecycleMessage,
     },
     handler::event_handler,
-    script::{ContextPolicy, ScriptComponent, ScriptContexts},
+    pipeline::{ActiveMachines, ScriptLoadingPipeline},
+    script::{self, ContextPolicy, ScriptComponent, ScriptContexts},
 };
 use bevy_mod_scripting_display::DisplayProxy;
-#[cfg(feature = "lua")]
-use bevy_mod_scripting_lua::LuaScriptingPlugin;
-#[cfg(feature = "rune")]
-use bevy_mod_scripting_rune::RuneScriptingPlugin;
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_test_scenario_syntax::*;
 use test_utils::test_data::setup_integration_test;
@@ -340,36 +336,125 @@ impl Scenario {
         }
     }
 
-    pub fn add_handler<T: IntoCallbackLabel + 'static>(
+    pub fn add_handler<T: IntoCallbackLabel + 'static, P: IntoScriptPluginParams>(
         schedule: ScenarioSchedule,
-        language: Option<Language>,
         app: &mut App,
     ) {
-        let language = language.unwrap_or(Language::External {
-            name: "Unset language".into(),
-            one_indexed: false,
-        });
-        match language {
-            #[cfg(feature = "lua")]
-            Language::Lua => {
-                let system = IntoSystem::into_system(
-                    event_handler::<T, bevy_mod_scripting_lua::LuaScriptingPlugin>,
-                )
-                .with_name(T::into_callback_label().to_string());
-                app.add_systems(schedule.clone(), system);
-            }
-            #[cfg(feature = "rune")]
-            Language::Rune => {
-                let system = IntoSystem::into_system(
-                    event_handler::<T, bevy_mod_scripting_rune::RuneScriptingPlugin>,
-                )
-                .with_name(T::into_callback_label().to_string());
-                app.add_systems(schedule.clone(), system);
-            }
+        let system = IntoSystem::into_system(event_handler::<T, P>)
+            .with_name(T::into_callback_label().to_string());
+        app.add_systems(schedule, system);
+    }
+}
+
+/// What the steps do with the plugin of the current script language, see [`ScenarioContext::plugin`]
+trait ScenarioPlugin {
+    fn install(
+        &self,
+        app: &mut App,
+        context_policy: ContextPolicy,
+        emit_responses: bool,
+        tick_budget: Option<usize>,
+    );
+    fn setup_handler(
+        &self,
+        app: &mut App,
+        schedule: ScenarioSchedule,
+        label: &CallbackLabel,
+    ) -> Result<(), Error>;
+    fn attach(&self, world: &mut World, attachment: ScriptAttachment);
+    fn detach(&self, world: &mut World, attachment: ScriptAttachment);
+    fn residents(&self, world: &World, attachment: &ScriptAttachment) -> usize;
+    fn context_state(
+        &self,
+        world: &World,
+        attachment: &ScriptAttachment,
+    ) -> Option<ScenarioContextState>;
+    fn set_tick_budget(&self, world: &mut World, tick_budget: Option<usize>);
+}
+
+/// Holds the function making the test version of the plugin
+struct TestPlugin<P>(fn() -> P);
+
+impl<P> ScenarioPlugin for TestPlugin<P>
+where
+    P: IntoScriptPluginParams + ConfigureScriptPlugin<P = P> + Plugin,
+{
+    fn install(
+        &self,
+        app: &mut App,
+        context_policy: ContextPolicy,
+        emit_responses: bool,
+        tick_budget: Option<usize>,
+    ) {
+        let mut pipeline = ScriptLoadingPipeline::default();
+        if let Some(budget) = tick_budget {
+            pipeline.tick_budget = Some(budget);
+        }
+        app.add_plugins(
+            (self.0)()
+                .set_context_policy(context_policy)
+                .set_pipeline_settings(pipeline)
+                .emit_core_callback_responses(emit_responses),
+        );
+    }
+
+    fn setup_handler(
+        &self,
+        app: &mut App,
+        schedule: ScenarioSchedule,
+        label: &CallbackLabel,
+    ) -> Result<(), Error> {
+        match label.to_string().as_str() {
+            "on_test" => Scenario::add_handler::<OnTest, P>(schedule, app),
+            "on_test_post_update" => Scenario::add_handler::<OnTestPostUpdate, P>(schedule, app),
+            "on_test_last" => Scenario::add_handler::<OnTestLast, P>(schedule, app),
+            "callback_a" => Scenario::add_handler::<CallbackA, P>(schedule, app),
+            "callback_b" => Scenario::add_handler::<CallbackB, P>(schedule, app),
+            "callback_c" => Scenario::add_handler::<CallbackC, P>(schedule, app),
             _ => {
-                panic!("Unsupported language for scenario schedule: {language:?}");
+                return Err(anyhow!(
+                    "callback label: {label} is not allowed, you can only use one of a set of labels",
+                ));
             }
         }
+        Ok(())
+    }
+
+    fn attach(&self, world: &mut World, attachment: ScriptAttachment) {
+        AttachScript::<P>::new(attachment).apply(world);
+    }
+
+    fn detach(&self, world: &mut World, attachment: ScriptAttachment) {
+        DetachScript::<P>::new(attachment).apply(world);
+    }
+
+    fn residents(&self, world: &World, attachment: &ScriptAttachment) -> usize {
+        world
+            .resource::<ScriptContexts<P>>()
+            .read()
+            .residents_len(attachment)
+    }
+
+    fn context_state(
+        &self,
+        world: &World,
+        attachment: &ScriptAttachment,
+    ) -> Option<ScenarioContextState> {
+        let context = world
+            .resource::<ScriptContexts<P>>()
+            .read()
+            .get_context(attachment)?;
+        Some(match context {
+            script::Context::LoadedAndActive(_) => ScenarioContextState::LoadedAndActive,
+            script::Context::Loading => ScenarioContextState::Loading,
+            script::Context::LoadFailed => ScenarioContextState::LoadFailed,
+            script::Context::Unloading(_) => ScenarioContextState::Unloading,
+            script::Context::Reloading(_) => ScenarioContextState::Reloading,
+        })
+    }
+
+    fn set_tick_budget(&self, world: &mut World, tick_budget: Option<usize>) {
+        world.resource_mut::<ActiveMachines<P>>().budget = tick_budget;
     }
 }
 
@@ -457,6 +542,19 @@ impl ScenarioContext {
     /// Resolves an assset relative scenario path to an absolute path using the assets manifest path.
     pub fn absolute_scenario_path(&self, path: &PathBuf) -> PathBuf {
         self.assets_path().join(self.scenario_path(path))
+    }
+
+    /// The plugin of the language selected with the `SetCurrentLanguage` step
+    fn plugin(&self) -> Result<Box<dyn ScenarioPlugin>, Error> {
+        match &self.current_script_language {
+            #[cfg(feature = "lua")]
+            Some(Language::Lua) => Ok(Box::new(TestPlugin(crate::make_test_lua_plugin))),
+            #[cfg(feature = "rune")]
+            Some(Language::Rune) => Ok(Box::new(TestPlugin(crate::make_test_rune_plugin))),
+            language => Err(anyhow!(
+                "Unsupported script language: {language:?}. Did you miss a `SetCurrentLanguage` step?"
+            )),
+        }
     }
 
     pub fn get_script_handle(&self, name: &str) -> Result<Handle<ScriptAsset>, Error> {
@@ -690,47 +788,9 @@ impl ScenarioStep {
                     install_test_plugin(app, true);
                     context.initialized_app = true;
                 }
-                match context.current_script_language {
-                    #[cfg(feature = "lua")]
-                    Some(Language::Lua) => {
-                        use bevy_mod_scripting_core::pipeline::ScriptLoadingPipeline;
-                        let mut pipeline = ScriptLoadingPipeline::default();
-                        if let Some(budget) = tick_budget {
-                            pipeline.tick_budget = Some(budget);
-                        }
-                        let plugin = crate::make_test_lua_plugin();
-                        let plugin = plugin
-                            .set_context_policy(context_policy)
-                            .set_pipeline_settings(pipeline)
-                            .emit_core_callback_responses(emit_responses);
-                        app.add_plugins(plugin);
-                    }
-                    #[cfg(feature = "rune")]
-                    Some(Language::Rune) => {
-                        use bevy_mod_scripting_core::pipeline::ScriptLoadingPipeline;
-                        let mut pipeline = ScriptLoadingPipeline::default();
-                        if let Some(budget) = tick_budget {
-                            pipeline.tick_budget = Some(budget);
-                        }
-                        let plugin = crate::make_test_rune_plugin();
-                        let plugin = plugin
-                            .set_context_policy(context_policy)
-                            .set_pipeline_settings(pipeline)
-                            .emit_core_callback_responses(emit_responses);
-                        app.add_plugins(plugin);
-                    }
-                    _ => {
-                        return Err(anyhow!(
-                            "Scenario step InstallPlugin is not supported for the current plugin type: '{}'",
-                            context
-                                .current_script_language
-                                .as_ref()
-                                .map(|l| l.to_string())
-                                .unwrap_or_else(|| "None".to_string())
-                        ));
-                    }
-                }
-                return Ok(());
+                context
+                    .plugin()?
+                    .install(app, context_policy, emit_responses, tick_budget);
             }
             ScenarioStep::LoadScriptAs { path, as_name } => {
                 let path = if path.ends_with(SCENARIO_SELF_SCRIPT_NAME) {
@@ -774,43 +834,9 @@ impl ScenarioStep {
 
                 info!("Script '{}' loaded successfully", script.display());
             }
-            ScenarioStep::SetupHandler { schedule, label } => match label.to_string().as_str() {
-                "on_test" => Scenario::add_handler::<OnTest>(
-                    schedule,
-                    context.current_script_language.clone(),
-                    app,
-                ),
-                "on_test_post_update" => Scenario::add_handler::<OnTestPostUpdate>(
-                    schedule,
-                    context.current_script_language.clone(),
-                    app,
-                ),
-                "on_test_last" => Scenario::add_handler::<OnTestLast>(
-                    schedule,
-                    context.current_script_language.clone(),
-                    app,
-                ),
-                "callback_a" => Scenario::add_handler::<CallbackA>(
-                    schedule,
-                    context.current_script_language.clone(),
-                    app,
-                ),
-                "callback_b" => Scenario::add_handler::<CallbackB>(
-                    schedule,
-                    context.current_script_language.clone(),
-                    app,
-                ),
-                "callback_c" => Scenario::add_handler::<CallbackC>(
-                    schedule,
-                    context.current_script_language.clone(),
-                    app,
-                ),
-                _ => {
-                    return Err(anyhow!(
-                        "callback label: {label} is not allowed, you can only use one of a set of labels",
-                    ));
-                }
-            },
+            ScenarioStep::SetupHandler { schedule, label } => {
+                context.plugin()?.setup_handler(app, schedule, &label)?;
+            }
             ScenarioStep::SpawnEntityWithScript {
                 entity: name,
                 script,
@@ -881,24 +907,19 @@ impl ScenarioStep {
                 Self::run_update_catching_error_events(context, app)?;
             }
             ScenarioStep::DropScriptAsset { script } => {
-                let name = context
-                    .script_handles
-                    .iter_mut()
-                    .find_map(|(name, handle)| {
-                        if handle.id() == script.id() {
-                            *handle = handle.clone();
-                            Some(name.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "Script asset with id '{}' not found in context",
-                            script.id()
-                        )
-                    })?;
-                info!("Dropped script asset '{name}' from context");
+                // later steps still refer to the script, and Bevy has no weak handles: this one has the same id, but
+                // comes from another collection, so it doesn't keep the asset alive
+                let unrelated = Assets::<ScriptAsset>::default();
+                let weak = std::iter::repeat_with(|| unrelated.reserve_handle())
+                    .take(1024)
+                    .find(|handle| handle == &script)
+                    .ok_or_else(|| anyhow!("Can't drop script asset with id '{}'", script.id()))?;
+                for (name, handle) in &mut context.script_handles {
+                    if handle == &script {
+                        *handle = weak.clone();
+                        info!("Dropped script asset '{name}' from context");
+                    }
+                }
             }
             ScenarioStep::ReloadScriptFrom { script, path } => {
                 let mut assets = app.world_mut().resource_mut::<Assets<ScriptAsset>>();
@@ -943,90 +964,20 @@ impl ScenarioStep {
                 }
             }
             ScenarioStep::AttachStaticScript { script } => {
-                match context.current_script_language {
-                    #[cfg(feature = "lua")]
-                    Some(Language::Lua) => {
-                        use bevy_mod_scripting_core::commands::AttachScript;
-
-                        AttachScript::<bevy_mod_scripting_lua::LuaScriptingPlugin>::new(
-                            ScriptAttachment::StaticScript(script.clone()),
-                        )
-                        .apply(app.world_mut());
-                    }
-                    #[cfg(feature = "rune")]
-                    Some(Language::Rune) => {
-                        use bevy_mod_scripting_core::commands::AttachScript;
-
-                        AttachScript::<bevy_mod_scripting_rune::RuneScriptingPlugin>::new(
-                            ScriptAttachment::StaticScript(script.clone()),
-                        )
-                        .apply(app.world_mut());
-                    }
-                    _ => {
-                        return Err(anyhow!(
-                            "Scenario step AttachStaticScript is not supported for the current plugin type: '{:?}'",
-                            context.current_script_language
-                        ));
-                    }
-                }
-
+                let attachment = ScriptAttachment::StaticScript(script.clone());
+                context.plugin()?.attach(app.world_mut(), attachment);
                 info!("Attached static script with handle: {}", script.id());
             }
             ScenarioStep::DetachStaticScript { script } => {
-                match context.current_script_language {
-                    #[cfg(feature = "lua")]
-                    Some(Language::Lua) => {
-                        use bevy_mod_scripting_core::commands::DetachScript;
-
-                        DetachScript::<bevy_mod_scripting_lua::LuaScriptingPlugin>::new(
-                            ScriptAttachment::StaticScript(script.clone()),
-                        )
-                        .apply(app.world_mut());
-                    }
-                    #[cfg(feature = "rune")]
-                    Some(Language::Rune) => {
-                        use bevy_mod_scripting_core::commands::DetachScript;
-
-                        DetachScript::<bevy_mod_scripting_rune::RuneScriptingPlugin>::new(
-                            ScriptAttachment::StaticScript(script.clone()),
-                        )
-                        .apply(app.world_mut());
-                    }
-                    _ => {
-                        return Err(anyhow!(
-                            "Scenario step DetachStaticScript is not supported for the current plugin type: '{:?}'",
-                            context.current_script_language
-                        ));
-                    }
-                }
-
-                info!("Attached static script with handle: {}", script.id());
+                let attachment = ScriptAttachment::StaticScript(script.clone());
+                context.plugin()?.detach(app.world_mut(), attachment);
                 info!("Detached static script with handle: {}", script.id());
             }
             ScenarioStep::AssertContextResidents {
                 script,
                 residents_num,
             } => {
-                let world = app.world_mut();
-                let residents = match context.current_script_language {
-                    #[cfg(feature = "lua")]
-                    Some(Language::Lua) => world
-                        .resource::<ScriptContexts<bevy_mod_scripting_lua::LuaScriptingPlugin>>()
-                        .read()
-                        .residents_len(&script),
-                    #[cfg(feature = "rune")]
-                    Some(Language::Rune) => world
-                        .resource::<ScriptContexts<bevy_mod_scripting_rune::RuneScriptingPlugin>>()
-                        .read()
-                        .residents_len(&script),
-                    _ => {
-                        return Err(anyhow!(
-                            "Scenario step AssertContextRemoved is not supported for the current plugin type: '{:?}'",
-                            context.current_script_language
-                        ));
-                    }
-                };
-
+                let residents = context.plugin()?.residents(app.world(), &script);
                 if residents != residents_num {
                     return Err(anyhow!(
                         "Expected {residents_num} residents for script attachment: {script}, but found {residents}",
@@ -1043,51 +994,7 @@ impl ScenarioStep {
                 attachment: script,
                 state,
             } => {
-                let world = app.world_mut();
-
-                fn context_to_state<P: IntoScriptPluginParams>(
-                    ctxt: bevy_mod_scripting_core::script::Context<P>,
-                ) -> ScenarioContextState {
-                    match ctxt {
-                        bevy_mod_scripting_core::script::Context::LoadedAndActive(_) => {
-                            ScenarioContextState::LoadedAndActive
-                        }
-                        bevy_mod_scripting_core::script::Context::Loading => {
-                            ScenarioContextState::Loading
-                        }
-                        bevy_mod_scripting_core::script::Context::LoadFailed => {
-                            ScenarioContextState::LoadFailed
-                        }
-                        bevy_mod_scripting_core::script::Context::Unloading(_) => {
-                            ScenarioContextState::Unloading
-                        }
-                        bevy_mod_scripting_core::script::Context::Reloading(_) => {
-                            ScenarioContextState::Reloading
-                        }
-                    }
-                }
-
-                let got_state = match context.current_script_language {
-                    #[cfg(feature = "lua")]
-                    Some(Language::Lua) => world
-                        .resource::<ScriptContexts<bevy_mod_scripting_lua::LuaScriptingPlugin>>()
-                        .read()
-                        .get_context(&script)
-                        .map(context_to_state),
-                    #[cfg(feature = "rune")]
-                    Some(Language::Rune) => world
-                        .resource::<ScriptContexts<bevy_mod_scripting_rune::RuneScriptingPlugin>>()
-                        .read()
-                        .get_context(&script)
-                        .map(context_to_state),
-                    _ => {
-                        return Err(anyhow!(
-                            "Scenario step AssertContextState is not supported for the current plugin type: '{:?}'",
-                            context.current_script_language
-                        ));
-                    }
-                };
-
+                let got_state = context.plugin()?.context_state(app.world(), &script);
                 if got_state != Some(state.clone()) {
                     return Err(anyhow!(
                         "Expected {state:?} state for script attachment: {script}, but found {got_state:?}",
@@ -1096,30 +1003,11 @@ impl ScenarioStep {
                     info!("Script attachment: {script} context has state {state:?} as expected",);
                 }
             }
-            ScenarioStep::SetTickBudget { tick_budget } => match context.current_script_language {
-                #[cfg(feature = "lua")]
-                Some(Language::Lua) => {
-                    let mut machines = app
-                        .world_mut()
-                        .get_resource_mut::<ActiveMachines<LuaScriptingPlugin>>()
-                        .unwrap();
-                    machines.budget = tick_budget;
-                }
-                #[cfg(feature = "rune")]
-                Some(Language::Rune) => {
-                    let mut machines = app
-                        .world_mut()
-                        .get_resource_mut::<ActiveMachines<RuneScriptingPlugin>>()
-                        .unwrap();
-                    machines.budget = tick_budget;
-                }
-                _ => {
-                    return Err(anyhow!(
-                        "Scenario step SetTickBudget is not supported for the current plugin type: '{:?}'",
-                        context.current_script_language
-                    ));
-                }
-            },
+            ScenarioStep::SetTickBudget { tick_budget } => {
+                context
+                    .plugin()?
+                    .set_tick_budget(app.world_mut(), tick_budget);
+            }
             ScenarioStep::AddScriptToEntity { script, name } => {
                 let world = app.world_mut();
                 world

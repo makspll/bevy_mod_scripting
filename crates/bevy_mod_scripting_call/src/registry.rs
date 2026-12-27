@@ -3,7 +3,7 @@
 //! ```text
 //! open:    register / replace / remove by name     FunctionRegistry
 //! freeze:  ids assigned, sorted by scope, name      Functions (tables refer to them as Member::Method(id))
-//! after:   append only                              Functions::append
+//! after:   never changes
 //! ```
 
 use crate::{Callable, InteropError, IntoCallable, Signature};
@@ -270,11 +270,9 @@ impl FunctionRegistry {
     }
 }
 
-/// An error changing [`Functions`].
+/// An error registering or freezing functions.
 #[derive(Debug)]
 pub enum RegistryError {
-    /// The name is taken: frozen functions are never replaced
-    AlreadyRegistered(FunctionId),
     /// More functions than a [`FunctionId`] can number
     TooManyFunctions,
     /// Registered after the functions were frozen: functions are registered while the app is built
@@ -302,12 +300,6 @@ pub enum RegistryError {
 impl fmt::Display for RegistryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RegistryError::AlreadyRegistered(id) => {
-                write!(
-                    f,
-                    "a function is already registered under this name: {id:?}"
-                )
-            }
             RegistryError::TooManyFunctions => f.write_str("too many functions"),
             RegistryError::Frozen(name) => write!(
                 f,
@@ -334,7 +326,7 @@ impl fmt::Display for RegistryError {
 
 impl std::error::Error for RegistryError {}
 
-/// Frozen functions, by [`FunctionId`]. Append only: an id refers to the same function forever.
+/// Frozen functions, by [`FunctionId`].
 #[derive(Default, Clone)]
 pub struct Functions {
     functions: Vec<RegisteredFunction>,

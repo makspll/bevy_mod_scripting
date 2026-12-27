@@ -1,18 +1,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use libtest_mimic::{Arguments, Failed, Trial};
 use script_integration_test_harness::{execute_integration_test, scenario::Scenario};
 use test_utils::{Test, discover_all_tests};
 
 trait TestExecutor {
-    fn execute(self) -> Result<(), Failed>;
+    fn execute(self, manifest_dir: &Path) -> Result<(), Failed>;
     fn name(&self) -> String;
 }
 
 impl TestExecutor for Test {
-    fn execute(self) -> Result<(), Failed> {
+    fn execute(self, manifest_dir: &Path) -> Result<(), Failed> {
         let script_asset_path = self.script_asset_path;
         let scenario_path = self.scenario_path.ok_or_else(|| {
             Failed::from(
@@ -28,9 +28,7 @@ impl TestExecutor for Test {
         let scenario = Scenario::from_scenario_file(&script_asset_path, &scenario_path)
             .map_err(|e| format!("{e:?}"))?; // print whole error from anyhow including source and backtrace
 
-        // do this in a separate thread to isolate the thread locals
-
-        Ok(execute_integration_test(scenario)?)
+        Ok(execute_integration_test(manifest_dir, scenario)?)
     }
 
     fn name(&self) -> String {
@@ -46,8 +44,7 @@ impl TestExecutor for Test {
     }
 }
 
-// run this with `cargo test --features lua54 --package bevy_mod_scripting_lua --test lua_tests`
-// or filter using the prefix "lua test -"
+// run this with `cargo test --test script_tests`, or a part of the tests with `-- <part of the name>`
 fn main() {
     // Parse command line arguments
     let mut args = Arguments::from_args();
@@ -57,10 +54,15 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
     args.test_threads = Some(1); // force single-threaded to avoid issues with thread-local storage
 
-    let tests = discover_all_tests(manifest_dir, |p| p.script_asset_path.starts_with("tests"))
-        .into_iter()
-        .map(|t| Trial::test(t.name(), move || t.execute()))
-        .collect::<Vec<_>>();
+    let tests = discover_all_tests(manifest_dir.clone(), |p| {
+        p.script_asset_path.starts_with("tests")
+    })
+    .into_iter()
+    .map(|t| {
+        let manifest_dir = manifest_dir.clone();
+        Trial::test(t.name(), move || t.execute(&manifest_dir))
+    })
+    .collect::<Vec<_>>();
 
     libtest_mimic::run(&args, tests).exit();
 }

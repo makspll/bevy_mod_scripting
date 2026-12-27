@@ -35,7 +35,6 @@ pub fn script_bindings(
             .collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
     };
-    // let (impl_generics, ty_generics, where_clause) = impl_block.generics.split_for_impl();
 
     let type_ident_with_generics = &impl_block.self_ty;
     let impl_block_self_ty = impl_block.self_ty.clone();
@@ -127,6 +126,26 @@ pub fn script_bindings(
         return syn::Error::new(
             impl_span,
             "functions are members of a namespace (`in_namespace`) or a group (`on_types`, ...), not both",
+        )
+        .to_compile_error()
+        .into();
+    }
+
+    let type_only = [
+        ("unregistered", args.unregistered),
+        ("generated", args.generated),
+        ("core", args.core),
+        ("significant", args.significant),
+        ("namespace", args.namespace.is_some()),
+    ];
+    if (args.in_namespace.is_some() || args.group.is_some())
+        && let Some((name, _)) = type_only.into_iter().find(|(_, set)| *set)
+    {
+        return syn::Error::new(
+            impl_span,
+            format!(
+                "`{name}` is about the impl's type, which isn't a script type with `in_namespace`, `on_types`, `on_values` or `on_variants`"
+            ),
         )
         .to_compile_error()
         .into();

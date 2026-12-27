@@ -211,7 +211,7 @@ fn run(example: &Example, manifest_dir: &Path) -> Result<(), Failed> {
         .join(format!("{}.bmsscenario", example.scenario));
     let scenario = Scenario::from_scenario_file(&example.script_path(), &scenario_path)
         .map_err(|e| format!("{e:?}"))?;
-    Ok(execute_integration_test(scenario)?)
+    Ok(execute_integration_test(manifest_dir, scenario)?)
 }
 
 fn main() {

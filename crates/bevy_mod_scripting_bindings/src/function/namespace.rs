@@ -90,7 +90,7 @@ impl<'a, S: 'static> NamespaceBuilder<'a, S> {
         self.insert(function)
     }
 
-    /// Registers the function, or appends it if the registry is frozen already
+    /// Registers the function, logs an error if the functions are frozen already
     fn insert(&mut self, function: RegisteredFunction) -> &mut Self {
         if let Err(error) = ScriptSchema::register_function(self.world, function) {
             bevy_log::error!("could not register a script function: {error}");

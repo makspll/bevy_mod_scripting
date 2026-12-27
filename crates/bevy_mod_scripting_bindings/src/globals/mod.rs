@@ -23,8 +23,6 @@ pub struct NamespaceValue {
     pub maker: Arc<NamespaceValueMaker>,
     /// The type of the value, for documentation
     pub type_information: ScriptTypeDescriptor,
-    /// The documentation of the value
-    pub documentation: Option<Cow<'static, str>>,
 }
 
 /// The values registered into one namespace, its functions are in the function registry
@@ -99,7 +97,6 @@ mod test {
             NamespaceValue {
                 maker: Arc::new(|_| Ok(ScriptValue::Integer(1))),
                 type_information: ScriptTypeDescriptor::Any,
-                documentation: None,
             },
         );
 

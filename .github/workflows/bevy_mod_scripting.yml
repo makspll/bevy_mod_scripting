@@ -70,6 +70,9 @@ jobs:
           shared-key: xtask
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-all-crates: true
+      # xtask is its own workspace, so the matrix doesn't test it
+      - name: Test xtask
+        run: cargo test --manifest-path xtask/Cargo.toml
       - name: Generate matrix
         id: generate-matrix
         env:

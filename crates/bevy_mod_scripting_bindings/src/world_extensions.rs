@@ -402,13 +402,13 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             let world = world.as_unsafe_world_cell_readonly();
             // Safety: we have exclusive access to the world, and only read it
             let entities = unsafe { built_query.iter_unchecked(world) };
-            Ok(entities
+            entities
                 .filter_map(|entity| {
                     let entity = world.get_entity(entity).ok()?;
                     // Safety: we have exclusive access to the world
-                    unsafe { query.result_for(schema, entity, last_run, this_run) }
+                    unsafe { query.result_for(schema, entity, last_run, this_run) }.transpose()
                 })
-                .collect())
+                .collect()
         })?
     }
 

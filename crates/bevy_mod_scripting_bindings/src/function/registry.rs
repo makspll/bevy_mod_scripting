@@ -17,7 +17,7 @@ use bevy_mod_scripting_world::{CachedRegistry, WorldGuard};
 use bevy_reflect::{Reflect, ReflectFromPtr, TypeRegistry};
 use std::{any::TypeId, sync::Arc};
 
-use crate::{ScriptTypeCatalogue, ScriptTypeFilter};
+use crate::{AppScriptNamespaceMembers, ScriptTypeCatalogue, ScriptTypeFilter};
 
 /// Functions registered by plugins, until they're frozen into the [`ScriptSchema`].
 #[derive(Resource, Default)]
@@ -47,6 +47,9 @@ pub struct ScriptSchema {
     pub functions: Arc<Functions>,
     /// The Rust types scripts import, by namespace
     pub types: Arc<ScriptTypeCatalogue>,
+    /// The values registered into namespaces from Rust. Here so any script system can import them, not just ones with
+    /// access to the resource
+    pub namespace_members: AppScriptNamespaceMembers,
     /// The world the schema's component ids are from
     world_id: WorldId,
 }
@@ -95,11 +98,15 @@ impl ScriptSchema {
             .get_resource::<ScriptTypeFilter>()
             .map_or((|_| true) as fn(&_) -> bool, |filter| filter.0);
         let types = ScriptTypeCatalogue::build(&schema, &type_registry, filter);
+        let namespace_members = world
+            .get_resource_or_init::<AppScriptNamespaceMembers>()
+            .clone();
         world.insert_resource(ScriptSchema {
             schema: Arc::new(schema),
             reprs: Arc::new(reprs),
             functions: Arc::new(functions),
             types: Arc::new(types),
+            namespace_members,
             world_id: world.id(),
         });
         errors

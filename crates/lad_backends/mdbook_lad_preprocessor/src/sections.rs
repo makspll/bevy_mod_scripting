@@ -126,8 +126,8 @@ type TitledFunction<'a> = (Option<Cow<'a, str>>, &'a LadFunction);
 /// instantiation of a generic type, i.e. `Time<Virtual>.pause`.
 fn function_title(variant: Option<&str>, function: &LadFunction) -> String {
     match variant {
-        Some(variant) => format!("{variant}.{}", function.identifier_with_overload()),
-        None => function.identifier_with_overload().to_string(),
+        Some(variant) => format!("{variant}.{}", function.identifier),
+        None => function.identifier.to_string(),
     }
 }
 

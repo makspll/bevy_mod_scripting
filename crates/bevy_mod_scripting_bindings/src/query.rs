@@ -685,7 +685,7 @@ impl ScriptQueryBuilder {
     /// Builds the result for an entity matched by the query state from [`Self::as_query_state`],
     /// or returns `None` if it doesn't pass the [`Self::added`] and [`Self::changed`] filters, which query states can't express.
     ///
-    /// Absent optional components are `None`.
+    /// Absent optional components are `None`. Fails if a component cannot be referenced.
     ///
     /// # Safety
     /// The caller must be allowed to read the change ticks of the components in the [`Self::added`] and [`Self::changed`] filters
@@ -695,7 +695,7 @@ impl ScriptQueryBuilder {
         entity: UnsafeEntityCell,
         last_run: Tick,
         this_run: Tick,
-    ) -> Option<ScriptQueryResult> {
+    ) -> Result<Option<ScriptQueryResult>, InteropError> {
         // Safety: the caller can read the ticks
         let ticks = |c: &ComponentType| unsafe { entity.get_change_ticks_by_id(c.component_id()) };
         let passes = self
@@ -707,7 +707,7 @@ impl ScriptQueryBuilder {
                 .iter()
                 .all(|c| ticks(c).is_some_and(|t| t.is_changed(last_run, this_run)));
         if !passes {
-            return None;
+            return Ok(None);
         }
 
         // sized up front: collecting `Result`s loses the size hint, and grows the row one component at a time
@@ -725,14 +725,13 @@ impl ScriptQueryBuilder {
                         )
                     }
                 })
-                .transpose()
-                .ok()?;
+                .transpose()?;
             components.push(component);
         }
-        Some(ScriptQueryResult {
+        Ok(Some(ScriptQueryResult {
             entity: entity.id(),
             components,
-        })
+        }))
     }
 
     /// Adds components to the query that must be present.

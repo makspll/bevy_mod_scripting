@@ -139,8 +139,7 @@ pub fn run_callback_on_recipients<P: IntoScriptPluginParams>(
     label: &str,
     args: Vec<ScriptValue>,
 ) -> Result<ScriptCallbackResults, InteropError> {
-    let label = CallbackLabel::new(label)
-        .ok_or_else(|| InteropError::string(format!("`{label}` is not a valid callback name")))?;
+    let label = CallbackLabel::from(label);
     let specific = matches!(
         recipients,
         Recipients::ScriptEntity(_, _) | Recipients::StaticScript(_)
@@ -931,16 +930,6 @@ mod test {
         let results =
             run_on_recipients(Recipients::StaticScript(script(99).script()), "ping").unwrap();
         assert!(results.is_empty());
-    }
-
-    #[test]
-    fn invalid_callback_label_errors() {
-        let err = run_on_recipients(Recipients::AllScripts, "not a label")
-            .expect_err("label with spaces is invalid");
-        assert!(
-            err.to_string().contains("not a valid callback name"),
-            "{err}"
-        );
     }
 
     #[test]

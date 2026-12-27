@@ -33,6 +33,18 @@ pub struct GlobalArgs {
 }
 
 impl GlobalArgs {
+    /// The cargo arguments selecting the profile and number of jobs
+    pub fn to_cargo_args(&self) -> Vec<String> {
+        let mut args = vec![];
+        if let Some(profile) = &self.profile {
+            args.extend(["--profile".to_owned(), profile.clone()]);
+        }
+        if let Some(jobs) = self.jobs {
+            args.extend(["--jobs".to_owned(), jobs.to_string()]);
+        }
+        args
+    }
+
     pub fn with_max_jobs(self, jobs: usize) -> Self {
         Self {
             jobs: Some(jobs),

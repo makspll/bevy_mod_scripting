@@ -51,7 +51,6 @@ jobs:
           script: |
             let fs = require('fs');
             let prEvent = JSON.parse(fs.readFileSync(process.env.PR_EVENT, {encoding: 'utf8'}));
-            core.exportVariable("PR_HEAD", prEvent.pull_request.head.ref);
             core.exportVariable("PR_BASE", prEvent.pull_request.base.ref);
             core.exportVariable("PR_BASE_SHA", prEvent.pull_request.base.sha);
             core.exportVariable("PR_NUMBER", prEvent.number);
@@ -63,7 +62,7 @@ jobs:
           bencher run \
           --project bms \
           --token '${{ secrets.BENCHER_API_TOKEN }}' \
-          --branch "$PR_HEAD" \
+          --branch "pr/$PR_NUMBER" \
           --start-point "$PR_BASE" \
           --start-point-hash "$PR_BASE_SHA" \
           --start-point-clone-thresholds \

@@ -8,7 +8,6 @@ use crate::*;
 /// Contains a strategy for printing a `Reflect` value as if it was its native `Debug` implementation.
 pub struct ReflectPrinter<'f, 'b: 'f, 't> {
     pub(crate) formatter: &'f mut std::fmt::Formatter<'b>,
-    pub(crate) result: std::fmt::Result,
     pub(crate) type_info: Option<&'t WorldAccessGuard<'t>>,
 }
 
@@ -20,7 +19,6 @@ impl<'f, 'b: 'f, 't> ReflectPrinter<'f, 'b, 't> {
     ) -> ReflectPrinter<'f, 'b, 't> {
         ReflectPrinter {
             formatter,
-            result: Ok(()),
             type_info,
         }
     }
@@ -177,11 +175,6 @@ impl<'f, 'b: 'f, 't> ReflectPrinter<'f, 'b, 't> {
             )]
             _ => self.formatter.write_str("Unsupported reflect value"),
         }
-    }
-
-    /// Finalizes the printing process and returns the result.
-    pub fn finish(self) -> std::fmt::Result {
-        self.result
     }
 }
 

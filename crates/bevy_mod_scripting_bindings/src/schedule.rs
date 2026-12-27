@@ -8,10 +8,10 @@ use ::{
     bevy_ecs::schedule::ScheduleLabel,
 };
 use bevy_ecs::resource::Resource;
-use bevy_platform::collections::HashMap;
 use bevy_system_reflection::ReflectSchedule;
 use parking_lot::RwLock;
-use std::{any::TypeId, sync::Arc};
+use std::sync::Arc;
+
 #[derive(Default, Clone, Resource)]
 /// A Send + Sync registry of bevy schedules.
 pub struct AppScheduleRegistry(Arc<RwLock<ScheduleRegistry>>);
@@ -36,7 +36,8 @@ impl AppScheduleRegistry {
 #[derive(Default)]
 /// A registry of bevy schedules.
 pub struct ScheduleRegistry {
-    schedules: HashMap<TypeId, ReflectSchedule>,
+    /// in order of registration, a label type can have many schedules, i.e. `OnEnter(State::A)` and `OnEnter(State::B)`
+    schedules: Vec<ReflectSchedule>,
 }
 
 #[profiling::all_functions]
@@ -63,77 +64,81 @@ impl ScheduleRegistry {
         self_
     }
 
-    /// Retrieves a schedule by name
+    /// Retrieves a schedule by its label as it's debug printed, i.e. `Update` or `OnEnter(Playing)`, or by its type's name.
+    ///
+    /// The first registered one if there are many.
     pub fn get_schedule_by_name(&self, name: &str) -> Option<&ReflectSchedule> {
-        self.schedules.iter().find_map(|(_, schedule)| {
-            (schedule.identifier() == name || schedule.type_path() == name).then_some(schedule)
-        })
+        self.schedules
+            .iter()
+            .find(|schedule| format!("{:?}", schedule.label()) == name)
+            .or_else(|| {
+                self.schedules
+                    .iter()
+                    .find(|schedule| schedule.identifier() == name || schedule.type_path() == name)
+            })
     }
 
     /// Registers a schedule
     pub fn register<T: ScheduleLabel + 'static>(&mut self, label: T) -> &mut Self {
         let schedule = ReflectSchedule::from_label(label);
-        self.schedules.insert(TypeId::of::<T>(), schedule);
+        if !self.contains(*schedule.label()) {
+            self.schedules.push(schedule);
+        }
         self
     }
 
     /// Retrieves the given schedule
-    pub fn get(&self, type_id: TypeId) -> Option<&ReflectSchedule> {
-        self.schedules.get(&type_id)
-    }
-
-    /// Retrieves the given schedule mutably
-    pub fn get_mut(&mut self, type_id: TypeId) -> Option<&mut ReflectSchedule> {
-        self.schedules.get_mut(&type_id)
+    pub fn get(&self, label: impl ScheduleLabel) -> Option<&ReflectSchedule> {
+        let label = label.intern();
+        self.schedules
+            .iter()
+            .find(|schedule| *schedule.label() == label)
     }
 
     /// Checks if the given schedule is contained
-    pub fn contains(&self, type_id: TypeId) -> bool {
-        self.schedules.contains_key(&type_id)
+    pub fn contains(&self, label: impl ScheduleLabel) -> bool {
+        self.get(label).is_some()
     }
 
-    /// Creates an iterator over all schedules
-    pub fn iter(&self) -> impl Iterator<Item = (&TypeId, &ReflectSchedule)> {
+    /// Creates an iterator over all schedules, in order of registration
+    pub fn iter(&self) -> impl Iterator<Item = &ReflectSchedule> {
         self.schedules.iter()
-    }
-
-    /// Creates an iterator over all schedules mutably
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&TypeId, &mut ReflectSchedule)> {
-        self.schedules.iter_mut()
     }
 }
 
 #[cfg(test)]
-#[allow(
-    dead_code,
-    unused_imports,
-    reason = "tests are there but not working currently"
-)]
 mod tests {
-    // use crate::config::{GetPluginThreadConfig, ScriptingPluginConfiguration};
-    use ::{
-        bevy_app::{App, Plugin, Update},
-        bevy_ecs::{
-            entity::Entity,
-            schedule::{NodeId, Schedules, SystemKey},
-            system::IntoSystem,
-        },
-        bevy_system_reflection::ReflectSystem,
-        std::{cell::OnceCell, rc::Rc},
-    };
-
-    // use test_utils::make_test_plugin;
+    use bevy_ecs::{schedule::SystemKey, system::IntoSystem};
+    use bevy_system_reflection::ReflectSystem;
 
     use super::*;
+
+    #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
+    struct OnEnter<S: Send + Sync + Clone + Eq + std::hash::Hash + std::fmt::Debug + 'static>(S);
+
+    #[test]
+    fn schedules_with_the_same_label_type_are_separate() {
+        let mut registry = ScheduleRegistry::default();
+        registry.register(OnEnter(1)).register(OnEnter(2));
+
+        for (name, label) in [
+            ("OnEnter(1)", OnEnter(1)),
+            ("OnEnter(2)", OnEnter(2)),
+            ("OnEnter", OnEnter(1)),
+        ] {
+            let schedule = registry.get_schedule_by_name(name).unwrap();
+            assert_eq!(*schedule.label(), label.intern(), "{name}");
+        }
+    }
 
     #[test]
     fn test_schedule_registry() {
         let mut registry = ScheduleRegistry::default();
         registry.register(Update);
 
-        assert!(registry.contains(TypeId::of::<Update>()));
+        assert!(registry.contains(Update));
 
-        let schedule = registry.get(TypeId::of::<Update>()).unwrap();
+        let schedule = registry.get(Update).unwrap();
         assert_eq!(schedule.identifier(), "Update");
         assert_eq!(schedule.type_path(), std::any::type_name::<Update>());
         assert_eq!(

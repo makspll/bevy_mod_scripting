@@ -25,7 +25,7 @@ use std::{
 
 /// Prefer to directly using [`WorldAccessGuard`]. If the underlying type changes, this alias will be updated.
 pub type WorldGuard<'w> = WorldAccessGuard<'w>;
-/// Similar to [`WorldGuard`], but without the arc, use for when you don't need the outer Arc.
+/// A borrowed [`WorldGuard`], for when you don't need to clone it.
 pub type WorldGuardRef<'w> = &'w WorldAccessGuard<'w>;
 
 /// A class of errors related to accessing the world with untyped acccess information
@@ -356,8 +356,8 @@ impl<'w> WorldAccessGuard<'w> {
     /// The `archetype_filter` further restricts component accesses to entities in the given archetypes, see [`ArchetypeFilter`].
     ///
     /// # Safety
-    /// - The caller must ensure that the accesses in subset (narrowed by the archetype filter) are not aliased by any other access
-    /// - If an access is allowed in this subset, but alised by someone else,
+    /// The caller must ensure that the accesses in subset (narrowed by the archetype filter) are not aliased by any other access
+    /// while the guard or anything borrowed through it is used.
     pub unsafe fn new_non_exclusive(
         world: UnsafeWorldCell<'w>,
         subset: AccessByteSet,
@@ -531,8 +531,6 @@ pub struct ThreadWorldContainer;
 pub struct ThreadScriptContext<'l> {
     /// The world pointer
     pub world: WorldGuard<'l>,
-    // /// The currently active script attachment
-    // pub attachment: ScriptAttachment,
 }
 
 /// Restores the previous [`ThreadWorldContainer`] context when dropped, see [`ThreadWorldContainer::replace_context`].
@@ -570,7 +568,6 @@ impl ThreadWorldContainer {
             })
             .map(|v| ThreadScriptContext {
                 world: v.world.shorten_lifetime(),
-                // attachment: v.attachment,
             })
     }
 }
