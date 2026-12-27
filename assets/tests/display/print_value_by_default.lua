@@ -1,4 +1,4 @@
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 local test_utils = import_namespace("test_utils")
 local Vec3 = import_namespace("math").Vec3
 local vec = Vec3.new(1, 2, 3)
@@ -14,18 +14,12 @@ local function strip_alloc_ids(s)
 end
 
 local expected_vec3_debug = [[
- ReflectReference {
-    base: ReflectBaseType {
-        type_id: TypeId(
-            "glam::Vec3",
-        ),
-        base_id: Owned(
-            ReflectAllocationId(*anything*),
-        ),
-    },
-    reflect_path: ReferencePath {
-        path: [],
-    },
+ Reference {
+    base: Owned(
+        ReflectAllocationId(*anything*),
+    ),
+    root_type: "glam::Vec3",
+    steps: [],
 }
 ]]
 -- normalize allocation ids before comparison so tests don't fail on runtime-generated ids
@@ -41,20 +35,14 @@ end
 local test_resource = assert(world.get_resource(world.get_type_by_name("test_utils::test_data::TestResource")))
 
 local expected_test_resource_debug = [[
-ReflectReference {
-    base: ReflectBaseType {
-        type_id: TypeId(
-            "test_utils::test_data::TestResource",
+Reference {
+    base: Resource(
+        ComponentId(
+            test_utils::test_data::TestResource,
         ),
-        base_id: Resource(
-            ComponentId(
-                test_utils::test_data::TestResource,
-            ),
-        ),
-    },
-    reflect_path: ReferencePath {
-        path: [],
-    },
+    ),
+    root_type: "test_utils::test_data::TestResource",
+    steps: [],
 }
 ]]
 

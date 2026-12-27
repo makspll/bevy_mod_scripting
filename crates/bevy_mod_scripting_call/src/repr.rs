@@ -13,7 +13,7 @@ use crate::{Arg, ArgTable, CallError, Frame, FromArg, IntoSink, ReferenceArg, Si
 use bevy_ecs::ptr::{Ptr, PtrMut};
 use bevy_mod_scripting_reference::{Reference, ReferenceError};
 use bevy_mod_scripting_schema::{
-    Backing, ElementKey, MemberKey, PlaceError, Schema, SchemaId, TypeIndex,
+    ElementKey, MemberKey, PlaceError, Schema, SchemaId, TypeIndex,
 };
 use bevy_platform::collections::HashMap as BevyHashMap;
 use bevy_reflect::{
@@ -345,7 +345,7 @@ impl Reprs {
                         unsafe {
                             let end = reference
                                 .place()
-                                .walk(schema, base.ptr(world)?)
+                                .walk_to_pointer(schema, base.ptr(world)?)
                                 .map_err(ReferenceError::from)?;
                             (value.read)(end, sink, frame)
                         }
@@ -396,7 +396,7 @@ impl Reprs {
                 // SAFETY: read-claimed for the closure, the place starts at the root's type
                 unsafe {
                     base.ptr(world)
-                        .map(|root| some.place().walk(schema, root).map(|_| ()))
+                        .map(|root| some.place().walk_to_pointer(schema, root).map(|_| ()))
                 }
             })
             .map_err(|_| ReferenceError::CannotClaim { write: false })??;
@@ -435,12 +435,8 @@ impl Reprs {
             _ => {}
         }
         let converted = self.boxed(frame, end_type, value)?;
-        let reflect_from_ptr = reflect_from_ptr(frame.schema()?, end_type)?;
-        with_target(frame, reference, |target| {
-            // SAFETY: the target is of the type `reflect_from_ptr` is for, written for the closure only
-            let target = unsafe { &mut *reflect_from_ptr(target.as_ptr().cast()) };
+        with_reflect_mut(frame, reference, |target| {
             target
-                .as_partial_reflect_mut()
                 .try_apply(converted.as_ref())
                 .map_err(|error| CallError::Custom(Box::new(error)))
         })
@@ -542,7 +538,7 @@ impl Reprs {
                     element_reference
                         .element(schema, ElementKey::Position(index))
                         .map_err(ReferenceError::from)?;
-                    write_reflected(frame, &element_reference, element, |target| {
+                    with_reflect_mut(frame, &element_reference, |target| {
                         target
                             .try_apply(&*value)
                             .map_err(|error| CallError::Custom(Box::new(error)))
@@ -561,7 +557,7 @@ impl Reprs {
                 if !concrete {
                     return Ok(false);
                 }
-                write_reflected(frame, reference, type_index, |target| {
+                with_reflect_mut(frame, reference, |target| {
                     let ReflectMut::Map(target) = target.reflect_mut() else {
                         return Err(mismatch());
                     };
@@ -582,7 +578,7 @@ impl Reprs {
                 {
                     return Ok(false);
                 }
-                write_reflected(frame, reference, type_index, |target| {
+                with_reflect_mut(frame, reference, |target| {
                     let ReflectMut::Set(target) = target.reflect_mut() else {
                         return Err(mismatch());
                     };
@@ -612,7 +608,7 @@ impl Reprs {
         let mismatch = || self.mismatch(type_index, Arg::Table(table));
         if let ScriptRepr::Value(value) = self.repr(element) {
             // value conversions don't read the world, so they run under the claim
-            return write_reflected(frame, reference, type_index, |target| {
+            return with_reflect_mut(frame, reference, |target| {
                 truncate(target, length).ok_or_else(mismatch)?;
                 for index in 0..length {
                     let found = table.with_index(index, &mut |arg| match slot(target, index) {
@@ -638,7 +634,7 @@ impl Reprs {
         {
             return Ok(false);
         }
-        write_reflected(frame, reference, type_index, |target| {
+        with_reflect_mut(frame, reference, |target| {
             truncate(target, length).ok_or_else(mismatch)?;
             for (index, value) in elements.into_iter().enumerate() {
                 match slot(target, index) {
@@ -830,21 +826,6 @@ fn table_type_id(schema: &Schema, type_index: TypeIndex) -> Option<TypeId> {
         .and_then(|table| table.backing.type_id())
 }
 
-/// Runs `write` with the value `reference` reaches, of `type_index`, by reflection, its root write-claimed meanwhile.
-fn write_reflected(
-    frame: &Frame<'_>,
-    reference: &Reference,
-    type_index: TypeIndex,
-    write: impl FnOnce(&mut dyn PartialReflect) -> Result<(), CallError>,
-) -> Result<(), CallError> {
-    let reflect_from_ptr = reflect_from_ptr(frame.schema()?, type_index)?;
-    with_target(frame, reference, |target| {
-        // SAFETY: the target is of the type `reflect_from_ptr` is for, written for the closure only
-        let target = unsafe { &mut *reflect_from_ptr(target.as_ptr().cast()) };
-        write(target.as_partial_reflect_mut())
-    })
-}
-
 /// Pops a list down to `length`. `None` if not a list.
 fn truncate(target: &mut dyn PartialReflect, length: usize) -> Option<()> {
     let ReflectMut::List(list) = target.reflect_mut() else {
@@ -883,18 +864,12 @@ pub fn with_reflect<O>(
 ) -> Result<O, CallError> {
     let (world, schema) = (frame.world()?, frame.schema()?);
     let (base, place) = (reference.base(), reference.place());
-    let reflect_from_ptr = reflect_from_ptr(schema, place.end_type())?;
     world
         .with_read_access(base, || {
-            // SAFETY: read-claimed for the closure, the place starts at the root's type; the value is of the type
-            // `reflect_from_ptr` is for, only read
-            let value = unsafe {
-                let end = place
-                    .walk(schema, base.ptr(world)?)
-                    .map_err(ReferenceError::from)?;
-                &*reflect_from_ptr(end.as_ptr().cast_mut().cast())
-            };
-            read(value.as_partial_reflect())
+            // SAFETY: read-claimed for the closure, the place starts at the root's type
+            let value = unsafe { place.walk_to_reflected(schema, base.ptr(world)?) }
+                .map_err(ReferenceError::from)?;
+            read(value)
         })
         .map_err(|_| ReferenceError::CannotClaim { write: false })?
 }
@@ -905,16 +880,16 @@ pub fn with_reflect_mut<O>(
     reference: &Reference,
     write: impl FnOnce(&mut dyn PartialReflect) -> Result<O, CallError>,
 ) -> Result<O, CallError> {
-    let schema = frame.schema()?;
-    let reflect_from_ptr = reflect_from_ptr(schema, reference.place().end_type())?;
-    let mut output = None;
-    with_target(frame, reference, |target| {
-        // SAFETY: the target is of the type `reflect_from_ptr` is for, written for the closure only
-        let target = unsafe { &mut *reflect_from_ptr(target.as_ptr().cast()) };
-        output = Some(write(target.as_partial_reflect_mut())?);
-        Ok(())
-    })?;
-    output.ok_or(CallError::NoWorld)
+    let (world, schema) = (frame.world()?, frame.schema()?);
+    let (base, place) = (reference.base(), reference.place());
+    world
+        .with_write_access(base, || {
+            // SAFETY: write-claimed for the closure, the place starts at the root's type
+            let target = unsafe { place.walk_to_reflected_mut(schema, base.ptr_mut(world)?) }
+                .map_err(ReferenceError::from)?;
+            write(target)
+        })
+        .map_err(|_| ReferenceError::CannotClaim { write: true })?
 }
 
 /// The value `reference` reaches, read into an owned value (a clone, or a dynamic copy for types that can't be
@@ -946,7 +921,7 @@ fn with_target(
             let target = unsafe {
                 reference
                     .place()
-                    .walk_mut(schema, base.ptr_mut(world)?)
+                    .walk_to_pointer_mut(schema, base.ptr_mut(world)?)
                     .map_err(ReferenceError::from)?
             };
             write(target)
@@ -959,20 +934,6 @@ fn is_none(error: &PlaceError, option_type: TypeIndex) -> bool {
     matches!(error, PlaceError::VariantNotActive { type_index, .. } if *type_index == option_type)
 }
 
-/// The cast from a pointer to a value of `type_index` to reflection.
-fn reflect_from_ptr(
-    schema: &Schema,
-    type_index: TypeIndex,
-) -> Result<fn(*mut ()) -> *mut dyn Reflect, CallError> {
-    match schema.type_table(type_index).map(|table| table.backing) {
-        Some(Backing::Rust {
-            reflect_from_ptr, ..
-        }) => Ok(reflect_from_ptr),
-        Some(_) => Err(ReferenceError::from(PlaceError::NoReflectFromPtr(type_index)).into()),
-        None => Err(ReferenceError::from(PlaceError::NotInSchema(type_index)).into()),
-    }
-}
-
 /// The value `source` reaches, read into an owned value, its root read-claimed meanwhile only.
 fn copied(
     frame: &Frame<'_>,
@@ -980,21 +941,15 @@ fn copied(
 ) -> Result<Box<dyn PartialReflect>, CallError> {
     let (world, schema) = (frame.world()?, frame.schema()?);
     let (base, place) = (source.root(), source.place());
-    let reflect_from_ptr = reflect_from_ptr(schema, place.end_type())?;
     world
         .with_read_access(base, || {
-            // SAFETY: read-claimed for the closure, the place starts at the root's type (`ReferenceArg::new`'s
-            // contract); the value is of the type `reflect_from_ptr` is for, only read
-            let value = unsafe {
-                let end = place
-                    .walk(schema, base.ptr(world)?)
-                    .map_err(ReferenceError::from)?;
-                &*reflect_from_ptr(end.as_ptr().cast_mut().cast())
-            };
+            // SAFETY: read-claimed for the closure, the place starts at the root's type (`ReferenceArg::new`'s contract)
+            let value = unsafe { place.walk_to_reflected(schema, base.ptr(world)?) }
+                .map_err(ReferenceError::from)?;
             value
                 .reflect_clone()
                 .map(|value| value.into_partial_reflect())
-                .or_else(|_| value.as_partial_reflect().to_dynamic())
+                .or_else(|_| value.to_dynamic())
                 .map_err(|error| CallError::Custom(Box::new(error)))
         })
         .map_err(|_| ReferenceError::CannotClaim { write: false })?

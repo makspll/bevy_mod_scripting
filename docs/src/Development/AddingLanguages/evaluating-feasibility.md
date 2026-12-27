@@ -19,7 +19,7 @@ pub enum Value {
 }
 ```
 
-This is fine, and can be integrated with BMS. Since an Fn function can be a closure capturing a `DynamicScriptFunction`. If there is no support for `FnMut` closures though, you might face issues in the implementation. Iterators in `bevy_mod_scripting_functions` for example use `DynamicScriptFunctionMut` which cannot work with `Fn` closures.
+This is fine, and can be integrated with BMS. Since an Fn function can be a closure capturing an `Arc<dyn Callable>`. Functions keeping state between calls, such as iterators, are called through `&self` too: they hold their state behind a lock.
 
 Now let's imagine instead another language with a similar enum, supports this type instead:
 

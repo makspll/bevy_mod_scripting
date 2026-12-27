@@ -1,5 +1,5 @@
 pub fn on_test() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let DynamicComponent = import_namespace("bms").DynamicComponent;
     let NewComponent = world.register_new_component("script.test", "ScriptComponentA");
 

@@ -1,7 +1,7 @@
 pub fn on_test() {
     let bms = import_namespace("bms");
     let ScriptAttachment = bms.ScriptAttachment;
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     let test_utils = import_namespace("test_utils");
     let post_update_schedule = world.get_schedule_by_name("PostUpdate");
 

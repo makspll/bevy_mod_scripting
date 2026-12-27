@@ -1,6 +1,6 @@
 pub fn main() {
     let bms = import_namespace("bms");
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     let type = world.get_type_by_name("test_utils::test_data::SimpleStruct");
     let constructed = bms.construct(type, #{ foo: 123 });
 

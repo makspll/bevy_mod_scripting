@@ -23,16 +23,15 @@ pub mod script {
 
 pub mod prelude;
 
-// out until the language glue is ported to the call protocol
-// #[cfg(feature = "lua")]
-// pub mod lua {
-//     pub use bevy_mod_scripting_lua::*;
-// }
-//
-// #[cfg(feature = "rune")]
-// pub mod rune {
-//     pub use bevy_mod_scripting_rune::*;
-// }
+#[cfg(feature = "lua")]
+pub mod lua {
+    pub use bevy_mod_scripting_lua::*;
+}
+
+#[cfg(feature = "rune")]
+pub mod rune {
+    pub use bevy_mod_scripting_rune::*;
+}
 
 #[cfg(feature = "lua_language_server_files")]
 pub mod ladfile {
@@ -51,11 +50,10 @@ plugin_group! {
         :CoreScriptGlobalsPlugin,
         :ConstructorsPlugin,
         :BMSScriptingInfrastructurePlugin,
-        // out until the language glue is ported to the call protocol
-        // #[custom(cfg(feature = "lua"))]
-        // bevy_mod_scripting_lua:::LuaScriptingPlugin,
-        // #[custom(cfg(feature = "rune"))]
-        // bevy_mod_scripting_rune:::RuneScriptingPlugin,
+        #[custom(cfg(feature = "lua"))]
+        bevy_mod_scripting_lua:::LuaScriptingPlugin,
+        #[custom(cfg(feature = "rune"))]
+        bevy_mod_scripting_rune:::RuneScriptingPlugin,
         #[custom(cfg(feature = "lua_language_server_files"))]
         ladfile_builder::plugin:::ScriptingFilesGenerationPlugin
     }

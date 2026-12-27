@@ -445,7 +445,7 @@ fn resource_id<T: Resource>(schema: &Schema) -> Result<ComponentId, CallError> {
         .ok_or(CallError::NoTypeTable(type_name))?;
     schema
         .type_table(type_index)
-        .and_then(|table| table.component_id)
+        .and_then(|table| table.component_id())
         .ok_or(ReferenceError::Unregistered(type_name).into())
 }
 

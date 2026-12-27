@@ -122,7 +122,7 @@ impl From<&RegisteredFunction> for FunctionSummary {
     remote,
     bms_bindings_path = "bevy_mod_scripting_bindings",
     name = "world_functions",
-    unregistered
+    in_namespace = "bms.world"
 )]
 impl World {
     /// Retrieves a type by its full path: the type itself, as if imported from its namespace, or the component
@@ -721,39 +721,29 @@ impl World {
     ) -> Result<V<ReflectSystem>, CallError> {
         profiling::function_scope!("add_system");
         let _world = ctxt.world()?;
-        // TODO: the language glue picks the plugin the system runs callbacks with, once it exists
-        // let _system = match ctxt.language() {
-        //     #[cfg(feature = "lua_bindings")]
-        //     bevy_mod_scripting_asset::Language::Lua => _world
-        //         .add_system::<bevy_mod_scripting_lua::LuaScriptingPlugin>(
-        //         &schedule,
-        //         builder.into_inner(),
-        //     )?,
-        //     #[cfg(feature = "rune_bindings")]
-        //     bevy_mod_scripting_asset::Language::Rune => {
-        //         _world.add_system::<bevy_mod_scripting_rune::RuneScriptingPlugin>(
-        //             &schedule,
-        //             builder.into_inner(),
-        //         )?
-        //     }
-        //     _ => {
-        //         return Err(InteropError::unsupported_operation(
-        //             None,
-        //             None,
-        //             format!(
-        //                 "creating a system in {} scripting language",
-        //                 ctxt.language()
-        //             ),
-        //         ));
-        //     }
-        // };
-        // #[allow(unreachable_code)]
-        // Ok(V(_system))
-        Err(CallError::unsupported_operation(
-            None,
-            None,
-            "creating a system: no scripting language is available",
-        ))
+        let _system = match ctxt.frame().language() {
+            #[cfg(feature = "lua_bindings")]
+            bevy_mod_scripting_asset::Language::Lua => _world
+                .add_system::<bevy_mod_scripting_lua::LuaScriptingPlugin>(
+                &schedule,
+                builder.into_inner(),
+            )?,
+            #[cfg(feature = "rune_bindings")]
+            bevy_mod_scripting_asset::Language::Rune => _world
+                .add_system::<bevy_mod_scripting_rune::RuneScriptingPlugin>(
+                &schedule,
+                builder.into_inner(),
+            )?,
+            language => {
+                return Err(CallError::unsupported_operation(
+                    None,
+                    None,
+                    format!("creating a system in {language} scripting language"),
+                ));
+            }
+        };
+        #[allow(unreachable_code)]
+        Ok(V(_system))
     }
 
     /// Quits the program.
@@ -813,9 +803,21 @@ pub enum MapFunctions {}
 /// Functions on every variant: `Shape.Rect.variant_name()`
 pub enum VariantFunctions {}
 
-/// Whether the type is an enum.
-fn is_enum(registration: &TypeRegistration) -> bool {
-    matches!(registration.type_info(), TypeInfo::Enum(_))
+/// What `debug` shows of a reference: what it's rooted in, the root's type by name, and the steps from it.
+struct DebugReference<'a> {
+    base: bevy_mod_scripting_display::WithTypeInfo<'a, bevy_mod_scripting_bindings::ReflectBase>,
+    root_type: &'static str,
+    steps: Vec<&'a dyn std::fmt::Debug>,
+}
+
+impl std::fmt::Debug for DebugReference<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reference")
+            .field("base", &self.base)
+            .field("root_type", &self.root_type)
+            .field("steps", &self.steps)
+            .finish()
+    }
 }
 
 /// Whether the type is a list or an array.
@@ -903,7 +905,13 @@ impl ValueFunctions {
     /// * `display`: The display string.
     fn display(ctxt: FunctionCallContext, reference: Reference) -> Result<String, CallError> {
         profiling::function_scope!("display");
-        with_reflect(ctxt.frame(), &reference, |value| Ok(format!("{value:?}")))
+        let world = ctxt.world()?;
+        with_reflect(ctxt.frame(), &reference, |value| {
+            Ok(format!(
+                "{:?}",
+                bevy_mod_scripting_display::PrintReflectAsDebug::new_with_opt_info(value, Some(&world))
+            ))
+        })
     }
 
     /// Displays a debug representation of this reference.
@@ -917,7 +925,22 @@ impl ValueFunctions {
     /// * `display`: The display string.
     fn debug(ctxt: FunctionCallContext, reference: Reference) -> Result<String, CallError> {
         profiling::function_scope!("debug");
-        with_reflect(ctxt.frame(), &reference, |value| Ok(format!("{value:#?}")))
+        let world = ctxt.world()?;
+        let root_type = type_info_of(&ctxt, reference.place().root_type())?.type_path();
+        let steps = (reference.place().segments().iter())
+            .map(|segment| &segment.step as &dyn std::fmt::Debug)
+            .collect();
+        Ok(format!(
+            "{:#?}",
+            DebugReference {
+                base: bevy_mod_scripting_display::WithTypeInfo::new_with_info(
+                    reference.base(),
+                    &world
+                ),
+                root_type,
+                steps,
+            }
+        ))
     }
 
     /// Lists the functions available on the reference, with their signatures.
@@ -945,32 +968,34 @@ impl ValueFunctions {
     }
 }
 
-/// Functions on every enum value: `v:variant()`
+/// Functions on every value about the variant it's in, nothing for values that aren't enums: `v:variant()`
 #[script_bindings(
     remote,
     bms_bindings_path = "bevy_mod_scripting_bindings",
     name = "enum_functions",
-    on_values(applies_if = is_enum)
+    on_values
 )]
 impl EnumFunctions {
-    /// The variant the value is in.
+    /// The variant the value is in, if it's an enum.
     ///
     /// This can be compared to `MyEnum.Variant` to check which variant a value is in.
     ///
     /// Arguments:
     /// * `ctxt`: The function call context.
-    /// * `reference`: The enum value.
+    /// * `reference`: The value.
     /// Returns:
-    /// * `variant`: The variant it's in.
-    fn variant(ctxt: FunctionCallContext, reference: Reference) -> Result<EnumVariant, CallError> {
+    /// * `variant`: The variant it's in, if the value is an enum.
+    fn variant(
+        ctxt: FunctionCallContext,
+        reference: Reference,
+    ) -> Result<Option<EnumVariant>, CallError> {
         profiling::function_scope!("variant");
         let schema = ctxt.schema()?;
         with_reflect(ctxt.frame(), &reference, |value| {
-            value
+            Ok(value
                 .get_represented_type_info()
                 .and_then(|info| schema.type_index_of(info.type_id()))
-                .and_then(|type_index| EnumVariant::from_value(type_index, value))
-                .ok_or(CallError::str("the value is not an enum"))
+                .and_then(|type_index| EnumVariant::from_value(type_index, value)))
         })
     }
 
@@ -1215,12 +1240,13 @@ impl ContainerFunctions {
             };
             let mut element = state.0.clone();
             element.element(ctxt.schema()?, key.clone())?;
+            // as indexing gives them: values for value types, references otherwise
             Ok(match key {
                 ElementKey::Key(key) if is_map => ScriptValue::Tuple(vec![
-                    ScriptValue::Reference(ctxt.allocate(owned_value(key.as_ref())?)?),
-                    ScriptValue::Reference(element),
+                    ctxt.to_script_value(ctxt.allocate(owned_value(key.as_ref())?)?)?,
+                    ctxt.to_script_value(element)?,
                 ]),
-                _ => ScriptValue::Reference(element),
+                _ => ctxt.to_script_value(element)?,
             })
         })
         .into_callable();

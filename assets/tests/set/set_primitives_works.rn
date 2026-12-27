@@ -1,5 +1,5 @@
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let SimpleType = import_namespace("test_utils").SimpleType;
     let Resource = world.get_type_by_name("test_utils::test_data::TestResourceWithVariousFields");
     let resource = world.get_resource(Resource);
@@ -40,4 +40,16 @@ pub fn main() {
     assert!(resource.string_map["foo"] == "goodbye", "Expected 'goodbye', got {}", resource.string_map["foo"]);
     assert!(resource.string_map["zoo"] == "world", "Expected 'world', got {}", resource.string_map["zoo"]);
     assert!(resource.simple_type_map[key_simple_type] == "bye", "Expected 'bye'");
+
+    // bevy registers no `ReflectFromPtr` for tuples and arrays
+    assert!(resource.mixed_tuple[0] == 1 && resource.mixed_tuple[1] == "one");
+    resource.mixed_tuple[0] = 2;
+    assert!(resource.mixed_tuple[0] == 2);
+    resource.mixed_tuple = [3, "three"];
+    assert!(resource.mixed_tuple[0] == 3 && resource.mixed_tuple[1] == "three");
+    assert!(resource.string_array[0] == "foo" && resource.string_array.len() == 2);
+    resource.string_array[0] = "baz";
+    assert!(resource.string_array[0] == "baz");
+    resource.string_array = ["a", "b"];
+    assert!(resource.string_array[1] == "b");
 }

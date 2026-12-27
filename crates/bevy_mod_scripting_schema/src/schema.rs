@@ -92,6 +92,7 @@ impl Schema {
     }
 
     /// The table of `type_index`
+    #[inline]
     pub fn type_table(&self, type_index: TypeIndex) -> Option<&TypeTable> {
         self.type_tables.get(type_index.0 as usize)
     }

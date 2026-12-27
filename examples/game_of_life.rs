@@ -45,9 +45,10 @@ fn run_script_cmd(
                 use_static_script,
             } => {
                 // create an entity with the script component
-                bevy::log::info!("Using game of life script game_of_life.{}", language);
+                let extension = if language == "rune" { "rn" } else { &language };
+                bevy::log::info!("Using game of life script game_of_life.{}", extension);
 
-                let script_path = format!("scripts/game_of_life.{language}");
+                let script_path = format!("scripts/game_of_life.{extension}");
                 if !use_static_script {
                     bevy::log::info!("Spawning an entity with ScriptComponent");
                     commands.spawn(ScriptComponent::new(vec![asset_server.load(script_path)]));

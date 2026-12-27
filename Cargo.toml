@@ -47,46 +47,44 @@ default = [
     "bevy_window_bindings",
 ]
 
-# the language crates (lua, rune) are out of the workspace until their glue is ported to the call protocol
-
-# # lua
-# lua = ["bevy_mod_scripting_lua", "bevy_mod_scripting_functions/lua_bindings"]
-# # one of these must be selected
-# lua51 = [
-#     "bevy_mod_scripting_lua/lua51",
-#     "lua",
-#     "script_integration_test_harness/lua51",
-# ]
-# lua52 = [
-#     "bevy_mod_scripting_lua/lua52",
-#     "lua",
-#     "script_integration_test_harness/lua52",
-# ]
-# lua53 = [
-#     "bevy_mod_scripting_lua/lua53",
-#     "lua",
-#     "script_integration_test_harness/lua53",
-# ]
-# lua54 = [
-#     "bevy_mod_scripting_lua/lua54",
-#     "lua",
-#     "script_integration_test_harness/lua54",
-# ]
-# luajit = [
-#     "bevy_mod_scripting_lua/luajit",
-#     "lua",
-#     "script_integration_test_harness/luajit",
-# ]
-# luajit52 = [
-#     "bevy_mod_scripting_lua/luajit52",
-#     "lua",
-#     "script_integration_test_harness/luajit52",
-# ]
-# luau = [
-#     "bevy_mod_scripting_lua/luau",
-#     "lua",
-#     "script_integration_test_harness/luau",
-# ]
+# lua
+lua = ["bevy_mod_scripting_lua", "bevy_mod_scripting_functions/lua_bindings"]
+# one of these must be selected
+lua51 = [
+    "bevy_mod_scripting_lua/lua51",
+    "lua",
+    "script_integration_test_harness/lua51",
+]
+lua52 = [
+    "bevy_mod_scripting_lua/lua52",
+    "lua",
+    "script_integration_test_harness/lua52",
+]
+lua53 = [
+    "bevy_mod_scripting_lua/lua53",
+    "lua",
+    "script_integration_test_harness/lua53",
+]
+lua54 = [
+    "bevy_mod_scripting_lua/lua54",
+    "lua",
+    "script_integration_test_harness/lua54",
+]
+luajit = [
+    "bevy_mod_scripting_lua/luajit",
+    "lua",
+    "script_integration_test_harness/luajit",
+]
+luajit52 = [
+    "bevy_mod_scripting_lua/luajit52",
+    "lua",
+    "script_integration_test_harness/luajit52",
+]
+luau = [
+    "bevy_mod_scripting_lua/luau",
+    "lua",
+    "script_integration_test_harness/luau",
+]
 
 lua_language_server_files = [
     "ladfile_builder",
@@ -114,19 +112,19 @@ bevy_window_bindings = ["bevy_mod_scripting_functions/bevy_window"]
 bevy_audio_bindings = ["bevy_mod_scripting_functions/bevy_audio"]
 bevy_state_bindings = ["bevy_mod_scripting_functions/bevy_state"]
 
-# # optional
-# unsafe_lua_modules = ["bevy_mod_scripting_lua?/unsafe_lua_modules"]
-# mlua_serialize = ["bevy_mod_scripting_lua?/mlua_serialize"]
-# mlua_macros = ["bevy_mod_scripting_lua?/mlua_macros"]
-# mlua_async = ["bevy_mod_scripting_lua?/mlua_async"]
-#
-#
-# ## rune
-# rune = [
-#     "bevy_mod_scripting_rune",
-#     "bevy_mod_scripting_functions/rune_bindings",
-#     "script_integration_test_harness/rune",
-# ]
+# optional
+unsafe_lua_modules = ["bevy_mod_scripting_lua?/unsafe_lua_modules"]
+mlua_serialize = ["bevy_mod_scripting_lua?/mlua_serialize"]
+mlua_macros = ["bevy_mod_scripting_lua?/mlua_macros"]
+mlua_async = ["bevy_mod_scripting_lua?/mlua_async"]
+
+
+## rune
+rune = [
+    "bevy_mod_scripting_rune",
+    "bevy_mod_scripting_functions/rune_bindings",
+    "script_integration_test_harness/rune",
+]
 
 ### Profiling
 profile_with_tracy = ["bevy?/trace_tracy", "dep:bevy"]
@@ -135,8 +133,8 @@ profile_with_tracy = ["bevy?/trace_tracy", "dep:bevy"]
 bevy = { workspace = true, optional = true }
 bevy_app = { workspace = true }
 bevy_mod_scripting_core = { workspace = true }
-# bevy_mod_scripting_lua = { workspace = true, optional = true }
-# bevy_mod_scripting_rune = { workspace = true, optional = true }
+bevy_mod_scripting_lua = { workspace = true, optional = true }
+bevy_mod_scripting_rune = { workspace = true, optional = true }
 bevy_mod_scripting_functions = { workspace = true }
 bevy_mod_scripting_derive = { workspace = true }
 bevy_mod_scripting_asset = { workspace = true }
@@ -296,7 +294,7 @@ clap = { workspace = true, features = ["derive"] }
 rand = { workspace = true, features = ["thread_rng"] }
 criterion = { workspace = true }
 ladfile_builder = { workspace = true }
-# script_integration_test_harness = { workspace = true }
+script_integration_test_harness = { workspace = true }
 test_utils = { workspace = true }
 libtest-mimic = { workspace = true }
 tracing-tracy = { workspace = true }
@@ -308,11 +306,11 @@ serde_json = { workspace = true, features = ["std"] }
 [workspace]
 members = [
     "crates/bevy_mod_scripting_core",
-    # "crates/languages/bevy_mod_scripting_lua",
-    # "crates/languages/bevy_mod_scripting_rune",
+    "crates/languages/bevy_mod_scripting_lua",
+    "crates/languages/bevy_mod_scripting_rune",
     "crates/bevy_mod_scripting_functions",
     "crates/testing_crates/test_utils",
-    # "crates/testing_crates/script_integration_test_harness",
+    "crates/testing_crates/script_integration_test_harness",
     "crates/bevy_mod_scripting_derive",
     "crates/ladfile",
     "crates/lad_backends/lua_language_server_lad_backend",
@@ -336,10 +334,6 @@ resolver = "2"
 exclude = [
     "crates/macro_tests",
     "xtask",
-    # out until the language glue is ported to the call protocol
-    "crates/languages/bevy_mod_scripting_lua",
-    "crates/languages/bevy_mod_scripting_rune",
-    "crates/testing_crates/script_integration_test_harness",
 ]
 
 [profile.dev]
@@ -366,32 +360,30 @@ debug = false
 inherits = "release"
 debug = true
 
-# examples, the script tests and the script benchmarks run scripts: out until the language glue is ported
+[[example]]
+name = "game_of_life"
+path = "examples/game_of_life.rs"
+required-features = ["lua54"]
 
-# [[example]]
-# name = "game_of_life"
-# path = "examples/game_of_life.rs"
-# required-features = ["lua54"]
-#
-# [[example]]
-# name = "docgen"
-# path = "examples/docgen.rs"
-# required-features = ["lua_language_server_files"]
-#
-# [[example]]
-# name = "runscript"
-# path = "examples/run_script.rs"
-#
-# [[example]]
-# name = "script_loading"
-# path = "examples/script_loading.rs"
-# required-features = ["lua54"]
-#
-#
-# [[example]]
-# name = "custom_conversions"
-# path = "examples/custom_conversions.rs"
-# required-features = ["lua54"]
+[[example]]
+name = "docgen"
+path = "examples/docgen.rs"
+required-features = ["lua_language_server_files"]
+
+[[example]]
+name = "runscript"
+path = "examples/run_script.rs"
+
+[[example]]
+name = "script_loading"
+path = "examples/script_loading.rs"
+required-features = ["lua54"]
+
+
+[[example]]
+name = "custom_conversions"
+path = "examples/custom_conversions.rs"
+required-features = ["lua54"]
 
 [workspace.lints.clippy]
 panic = "deny"
@@ -402,19 +394,19 @@ todo = "deny"
 [workspace.lints.rust]
 missing_docs = "deny"
 
-# [[bench]]
-# name = "benchmarks"
-# harness = false
+[[bench]]
+name = "benchmarks"
+harness = false
 
 [[bench]]
 name = "engines"
 path = "benches/engines/bevy/main.rs"
 harness = false
 
-# [[test]]
-# name = "script_tests"
-# harness = false
-#
-# [[test]]
-# name = "doc_example_tests"
-# harness = false
+[[test]]
+name = "script_tests"
+harness = false
+
+[[test]]
+name = "doc_example_tests"
+harness = false

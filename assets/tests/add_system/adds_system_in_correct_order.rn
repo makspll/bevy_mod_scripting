@@ -12,7 +12,7 @@ fn push_state(key, value) {
 pub fn on_test() {
     let bms = import_namespace("bms");
     let ScriptAttachment = bms.ScriptAttachment;
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     state()["runs"] = [];
 
     let post_update_schedule = world.get_schedule_by_name("PostUpdate");

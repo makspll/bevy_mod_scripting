@@ -210,11 +210,16 @@ pub fn run_lua_benchmark<M: criterion::measurement::Measurement>(
                 if let Some(pre_bencher) = &pre_bencher {
                     pre_bencher.call::<()>(()).unwrap();
                 }
-                c.iter(|| {
-                    span.in_scope(|| {
-                        bencher.call::<()>(()).unwrap();
-                    })
+                // as a callback runs it, with one frame for the functions it calls
+                bevy_mod_scripting_lua::bindings::reference::in_callback(|| {
+                    c.iter(|| {
+                        span.in_scope(|| {
+                            bencher.call::<()>(()).unwrap();
+                        })
+                    });
+                    Ok(())
                 })
+                .unwrap();
             });
             Ok(())
         },
@@ -245,15 +250,20 @@ pub fn run_rune_benchmark<M: criterion::measurement::Measurement>(
                 let input: Option<Value> = pre_bench
                     .as_ref()
                     .map(|pre_bench| pre_bench.call::<Value>(()).into_result().unwrap());
-                c.iter(|| {
-                    span.in_scope(|| {
-                        let result = match &input {
-                            Some(input) => bench.call::<Value>((input.clone(),)),
-                            None => bench.call::<Value>(()),
-                        };
-                        result.into_result().unwrap();
-                    })
+                // as a callback runs it, with one frame for the functions it calls
+                bevy_mod_scripting_rune::in_callback(|| {
+                    c.iter(|| {
+                        span.in_scope(|| {
+                            let result = match &input {
+                                Some(input) => bench.call::<Value>((input.clone(),)),
+                                None => bench.call::<Value>(()),
+                            };
+                            result.into_result().unwrap();
+                        })
+                    });
+                    Ok(())
                 })
+                .unwrap();
             });
             Ok(())
         },
@@ -596,6 +606,8 @@ pub fn perform_benchmark_with_generator<
     let f3 = world.register_component::<Fake3>();
     let f4 = world.register_component::<Fake4>();
     let f5 = world.register_component::<Fake5>();
+    // the app isn't run, so the schema conversions resolve against is frozen here
+    bevy_mod_scripting_bindings::function::registry::ScriptSchema::freeze(&mut world);
     let cache = WorldAccessGuard::setup_cache(
         &world,
         bevy_mod_scripting_bindings::CurrentScriptAttachment::empty(),

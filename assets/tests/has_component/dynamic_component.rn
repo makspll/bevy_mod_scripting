@@ -1,5 +1,5 @@
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let NewComponent = world.register_new_component("script.test", "ScriptComponentA");
     let entity = world.spawn();
 

@@ -19,7 +19,7 @@ pub fn on_b(payload) {
 }
 
 pub fn on_test() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let EventA = world.register_new_event("script.test", "TestEventA");
     let EventB = world.register_new_event("script.test", "TestEventB");
     // registering again returns the same event
@@ -38,7 +38,7 @@ pub fn on_test() {
 }
 
 pub fn on_test_post_update() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let got_a = state()["got_a"];
     let got_b = state()["got_b"];
     assert!(got_a.len() == 2, "A observers should see both A triggers, saw {}", got_a.len());

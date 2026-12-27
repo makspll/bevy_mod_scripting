@@ -2,7 +2,7 @@
 
 <div class="lad-page"></div>
 
-The only globals of scripts. Everything else is imported from a namespace, see the namespace pages under Types, i.e. `import_namespace("bms").world`.
+The only globals of scripts. Everything else is imported from a namespace, see the namespace pages under Types, i.e. `import_namespace("bms.world")`.
 
 ## Functions
 

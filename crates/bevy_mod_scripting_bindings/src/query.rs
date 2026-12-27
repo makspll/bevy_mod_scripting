@@ -11,7 +11,7 @@ use ::{
         component::{Component, ComponentId},
         entity::Entity,
         query::{QueryData, QueryState},
-        reflect::{ReflectBundle, ReflectComponent, ReflectFromWorld, ReflectResource},
+        reflect::{ReflectBundle, ReflectComponent, ReflectFromWorld},
         world::{World, unsafe_world_cell::UnsafeEntityCell},
     },
     bevy_reflect::{
@@ -21,7 +21,7 @@ use ::{
 };
 use bevy_mod_scripting_call::{Arg, Frame, FromArg, IntoSink, ScriptTypeDescriptor, Sink, V};
 use bevy_mod_scripting_reference::Reference;
-use bevy_mod_scripting_schema::{Schema, TypeIndex};
+use bevy_mod_scripting_schema::{ComponentKind, Schema, TypeIndex};
 use std::{any::TypeId, sync::Arc};
 
 /// The script namespace of a type: the one set with [`ScriptNamespace`](crate::ScriptNamespace) type data if any,
@@ -38,18 +38,57 @@ pub fn type_namespace(registration: &TypeRegistration) -> &str {
     }
 }
 
-/// The Rust type of the table `type_index` and its component id, if it's a component (resources are components).
-fn component_of(schema: &Schema, type_index: TypeIndex) -> Result<(TypeId, ComponentId), CallError> {
+/// The Rust type of the table `type_index`, and what it's registered as in the ECS, if anything.
+///
+/// Types without `ReflectComponent` or `ReflectResource` have it missing from their table, it's looked up in `world`
+/// instead, if given.
+fn component_kind_of(
+    schema: &Schema,
+    type_index: TypeIndex,
+    world: Option<&WorldGuard>,
+) -> Result<(TypeId, Option<ComponentKind>), CallError> {
     let table = schema
         .type_table(type_index)
         .ok_or(CallError::str("the type is not in the schema"))?;
     let type_id = table
         .type_id()
         .ok_or(CallError::str("the type is not a Rust type"))?;
-    let component_id = table
-        .component_id
-        .ok_or_else(|| CallError::missing_type_data(type_id, "ReflectComponent".to_owned()))?;
-    Ok((type_id, component_id))
+    let kind = match (table.component, world) {
+        (None, Some(world)) => {
+            ComponentKind::registered(world.as_unsafe_world_cell()?.components(), type_id)
+        }
+        (kind, _) => kind,
+    };
+    Ok((type_id, kind))
+}
+
+/// The type `type_id` has no type data `type_data`, naming the type by its path in `registry`.
+pub(crate) fn missing_type_data_in(
+    registry: &TypeRegistry,
+    type_id: TypeId,
+    type_data: &str,
+) -> CallError {
+    match registry.get_type_info(type_id) {
+        Some(type_info) => CallError::missing_type_data(type_info.type_path(), type_data),
+        None => CallError::missing_type_data(format!("{type_id:?}"), type_data),
+    }
+}
+
+/// The type `type_index` has no type data `type_data`, naming the type.
+pub(crate) fn missing_type_data(
+    schema: &Schema,
+    type_index: TypeIndex,
+    type_data: &str,
+) -> CallError {
+    CallError::missing_type_data(type_name(schema, type_index), type_data)
+}
+
+/// The name of the type `type_index`, for errors.
+fn type_name(schema: &Schema, type_index: TypeIndex) -> &str {
+    schema
+        .type_table(type_index)
+        .and_then(|table| schema.symbols().name_of(table.type_name))
+        .unwrap_or("an unknown type")
 }
 
 /// A type that's a component, as functions working with components take it, i.e. `transform.Transform` in
@@ -92,30 +131,48 @@ pub struct BundleType {
 
 #[profiling::all_functions]
 impl ResourceType {
-    /// The resource `type_index` is, if its type has `ReflectResource` type data.
-    pub fn of(
+    /// The resource `type_index` is, from its table. Components which aren't resources are an error.
+    pub fn of(schema: &Schema, type_index: TypeIndex) -> Result<Self, CallError> {
+        Self::with_world(schema, type_index, None)
+    }
+
+    /// The resource `type_index` is, as in [`Self::of`], or, without `ReflectResource`, if it's registered in `world`.
+    pub fn in_world(
         schema: &Schema,
-        type_registry: &TypeRegistry,
+        world: &WorldGuard,
         type_index: TypeIndex,
     ) -> Result<Self, CallError> {
-        let (type_id, resource_id) = component_of(schema, type_index)?;
-        if type_registry.get_type_data::<ReflectResource>(type_id).is_none() {
-            return Err(CallError::missing_type_data(
+        Self::with_world(schema, type_index, Some(world))
+    }
+
+    fn with_world(
+        schema: &Schema,
+        type_index: TypeIndex,
+        world: Option<&WorldGuard>,
+    ) -> Result<Self, CallError> {
+        match component_kind_of(schema, type_index, world)? {
+            (type_id, Some(ComponentKind::Resource(resource_id))) => Ok(Self {
+                type_index,
                 type_id,
-                "ReflectResource".to_owned(),
-            ));
+                resource_id,
+            }),
+            (_, Some(ComponentKind::Component(_))) => Err(CallError::string(format!(
+                "`{}` is a component, not a resource",
+                type_name(schema, type_index)
+            ))),
+            (_, None) => Err(missing_type_data(schema, type_index, "ReflectResource")),
         }
-        Ok(Self {
-            type_index,
-            type_id,
-            resource_id,
-        })
     }
 
     /// Returns the [`ComponentId`] of the resource.
     #[inline(always)]
     pub fn resource_id(&self) -> ComponentId {
         self.resource_id
+    }
+
+    /// The resource's type in the schema
+    pub(crate) fn type_index(&self) -> TypeIndex {
+        self.type_index
     }
 
     /// The Rust type of the resource
@@ -126,15 +183,39 @@ impl ResourceType {
 
 #[profiling::all_functions]
 impl ComponentType {
-    /// The Rust component `type_index` is, from its table.
+    /// The Rust component `type_index` is, from its table. Resources are an error.
     pub fn of(schema: &Schema, type_index: TypeIndex) -> Result<Self, CallError> {
-        let (type_id, component_id) = component_of(schema, type_index)?;
-        Ok(Self {
-            type_index,
-            type_id,
-            component_id,
-            script_path: None,
-        })
+        Self::with_world(schema, type_index, None)
+    }
+
+    /// The Rust component `type_index` is, as in [`Self::of`], or, without `ReflectComponent`, if it's registered in
+    /// `world`.
+    pub fn in_world(
+        schema: &Schema,
+        world: &WorldGuard,
+        type_index: TypeIndex,
+    ) -> Result<Self, CallError> {
+        Self::with_world(schema, type_index, Some(world))
+    }
+
+    fn with_world(
+        schema: &Schema,
+        type_index: TypeIndex,
+        world: Option<&WorldGuard>,
+    ) -> Result<Self, CallError> {
+        match component_kind_of(schema, type_index, world)? {
+            (type_id, Some(ComponentKind::Component(component_id))) => Ok(Self {
+                type_index,
+                type_id,
+                component_id,
+                script_path: None,
+            }),
+            (_, Some(ComponentKind::Resource(_))) => Err(CallError::string(format!(
+                "`{}` is a resource, not a component",
+                type_name(schema, type_index)
+            ))),
+            (_, None) => Err(missing_type_data(schema, type_index, "ReflectComponent")),
+        }
     }
 
     /// The component `C`.
@@ -225,13 +306,15 @@ impl ComponentType {
         } else {
             //  TODO: this shouldn't need entire world access it feels
             let type_registry = world.type_registry();
-            let component_data = type_registry
-                .read()
-                .get_type_data::<ReflectComponent>(self.type_id)
-                .cloned()
-                .ok_or_else(|| {
-                    CallError::missing_type_data(self.type_id, "ReflectComponent".to_owned())
-                })?;
+            let component_data = {
+                let registry = type_registry.read();
+                registry
+                    .get_type_data::<ReflectComponent>(self.type_id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        missing_type_data_in(&registry, self.type_id, "ReflectComponent")
+                    })?
+            };
             world.with_world_mut(|world| {
                 let mut entity = world
                     .get_entity_mut(entity)
@@ -249,17 +332,13 @@ impl ComponentType {
 #[profiling::all_functions]
 impl BundleType {
     /// The bundle `type_index` is, if its type has `ReflectBundle` type data.
-    pub fn of(
-        schema: &Schema,
-        type_registry: &TypeRegistry,
-        type_index: TypeIndex,
-    ) -> Result<Self, CallError> {
+    pub fn of(schema: &Schema, type_index: TypeIndex) -> Result<Self, CallError> {
         let type_id = crate::rust_type_id(schema, type_index)?;
-        if type_registry.get_type_data::<ReflectBundle>(type_id).is_none() {
-            return Err(CallError::missing_type_data(
-                type_id,
-                "ReflectBundle".to_owned(),
-            ));
+        if !schema
+            .type_table(type_index)
+            .is_some_and(|table| table.is_bundle)
+        {
+            return Err(missing_type_data(schema, type_index, "ReflectBundle"));
         }
         Ok(Self {
             type_index,
@@ -306,22 +385,23 @@ impl BundleType {
         let type_registry = world.type_registry();
         let reflect_bundle = {
             let registry = type_registry.read();
-            let registration = registry.get(self.type_id).ok_or_else(|| {
-                CallError::missing_type_data(self.type_id, "ReflectBundle".to_owned())
-            })?;
+            let missing = |type_data| missing_type_data_in(&registry, self.type_id, type_data);
+            let registration = registry
+                .get(self.type_id)
+                .ok_or_else(|| missing("ReflectBundle"))?;
             // `ReflectBundle::insert` panics if it cannot construct the bundle from the value
             if registration.data::<ReflectFromReflect>().is_none()
                 && registration.data::<ReflectDefault>().is_none()
                 && registration.data::<ReflectFromWorld>().is_none()
             {
-                return Err(CallError::missing_type_data(
-                    self.type_id,
-                    "ReflectFromReflect, ReflectDefault or ReflectFromWorld".to_owned(),
+                return Err(missing(
+                    "ReflectFromReflect, ReflectDefault or ReflectFromWorld",
                 ));
             }
-            registration.data::<ReflectBundle>().cloned().ok_or_else(|| {
-                CallError::missing_type_data(self.type_id, "ReflectBundle".to_owned())
-            })?
+            registration
+                .data::<ReflectBundle>()
+                .cloned()
+                .ok_or_else(|| missing("ReflectBundle"))?
         };
         world.with_world_mut(|world| {
             let mut entity = world
@@ -388,14 +468,13 @@ macro_rules! impl_type_arg {
     };
 }
 
-impl_type_arg!(ResourceType, |frame, type_index| ResourceType::of(
+impl_type_arg!(ResourceType, |frame, type_index| ResourceType::in_world(
     frame.schema()?,
-    &frame.world()?.type_registry().read(),
+    frame.world()?,
     type_index
 ));
 impl_type_arg!(BundleType, |frame, type_index| BundleType::of(
     frame.schema()?,
-    &frame.world()?.type_registry().read(),
     type_index
 ));
 
@@ -414,7 +493,7 @@ impl FromArg for ComponentType {
         frame: &Frame<'_>,
     ) -> Result<Self, CallError> {
         match arg {
-            Arg::Type(type_index) => Self::of(frame.schema()?, type_index),
+            Arg::Type(type_index) => Self::in_world(frame.schema()?, frame.world()?, type_index),
             // SAFETY: the caller's guarantee
             arg => unsafe { <V<ComponentType> as FromArg>::from_arg(arg, resolved, frame) }
                 .map(V::into_inner),
@@ -610,9 +689,7 @@ impl ScriptQueryBuilder {
         this_run: Tick,
     ) -> Option<ScriptQueryResult> {
         // Safety: the caller can read the ticks
-        let ticks = |c: &ComponentType| unsafe {
-            entity.get_change_ticks_by_id(c.component_id())
-        };
+        let ticks = |c: &ComponentType| unsafe { entity.get_change_ticks_by_id(c.component_id()) };
         let passes = self
             .added
             .iter()
@@ -625,27 +702,25 @@ impl ScriptQueryBuilder {
             return None;
         }
 
-        let components = self
-            .components
-            .iter()
-            .enumerate()
-            .map(|(index, c)| {
-                (!self.is_optional(index) || entity.contains_id(c.component_id()))
-                    .then(|| {
-                        // Safety: the type and component id come from the same `ComponentType`
-                        unsafe {
-                            Reference::component_by_id(
-                                entity.id(),
-                                c.component_id(),
-                                c.type_id(),
-                                schema,
-                            )
-                        }
-                    })
-                    .transpose()
-            })
-            .collect::<Result<_, _>>()
-            .ok()?;
+        // sized up front: collecting `Result`s loses the size hint, and grows the row one component at a time
+        let mut components = Vec::with_capacity(self.components.len());
+        for (index, c) in self.components.iter().enumerate() {
+            let component = (!self.is_optional(index) || entity.contains_id(c.component_id()))
+                .then(|| {
+                    // Safety: the type and component id come from the same `ComponentType`
+                    unsafe {
+                        Reference::component_by_id(
+                            entity.id(),
+                            c.component_id(),
+                            c.type_id(),
+                            schema,
+                        )
+                    }
+                })
+                .transpose()
+                .ok()?;
+            components.push(component);
+        }
         Some(ScriptQueryResult {
             entity: entity.id(),
             components,

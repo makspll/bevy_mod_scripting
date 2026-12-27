@@ -4,7 +4,7 @@ use std::{any::TypeId, ops::Deref, path::PathBuf, sync::Arc};
 
 use ::{
     bevy_app::{App, Plugin, Startup},
-    bevy_ecs::{prelude::Resource, reflect::AppTypeRegistry, system::Res, world::World},
+    bevy_ecs::{prelude::Resource, reflect::AppTypeRegistry, system::Res},
 };
 use bevy_log::{error, info};
 use bevy_mod_scripting_bindings::{
@@ -14,7 +14,7 @@ use bevy_mod_scripting_bindings::{
     lookup,
 };
 use bevy_reflect::TypeInfo;
-use ladfile::{LadFile, LadFilePlugin, LadTypeKind, default_importance};
+use ladfile::{LadFile, LadFilePlugin};
 
 use crate::LadFileBuilder;
 
@@ -143,7 +143,6 @@ pub fn generate_lad_file(
     }
 
     let functions = &script_schema.functions;
-    add_world(&mut builder, functions);
     for registration in type_registry.iter() {
         add_registered_type(&mut builder, script_schema, registration.type_info());
     }
@@ -160,26 +159,8 @@ pub fn generate_lad_file(
         }
     }
     add_namespace_members(&mut builder, &namespace_members.read());
-    // `bms.world` is a type, reflection doesn't describe it, so it is documented as the world type
-    let world = LadTypeKind::Val(builder.lad_id_from_type_id(TypeId::of::<World>()).into());
-    builder.add_namespace_instance("bms", "world", world);
 
     write_lad_file(&builder.build(), settings);
-}
-
-/// The world, which is not a reflected type
-fn add_world(builder: &mut LadFileBuilder, functions: &Functions) {
-    builder.add_nonreflect_type::<World>(
-        Some("bevy_ecs"),
-        r#"The ECS world containing all Components, Resources and Systems. Main point of interaction with a Bevy App."#.trim(),
-    );
-    for function in functions_on(functions, TypeId::of::<World>()) {
-        builder.add_function_info(function);
-    }
-    builder.set_insignificance(
-        std::any::TypeId::of::<World>(),
-        (default_importance() / 2) - 1,
-    );
 }
 
 /// A reflected type, with its functions, the functions shared by all types bound to it, and the functions of its variants
@@ -342,6 +323,7 @@ impl Plugin for ScriptingFilesGenerationPlugin {
 mod test {
     use super::*;
     use bevy_app::App;
+    use ladfile::LadTypeKind;
     use bevy_mod_scripting_bindings::{
         FunctionGroup, SelfFields, SelfValue, TypeIndex, function::namespace::NamespaceBuilder,
     };

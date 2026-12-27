@@ -2,7 +2,7 @@
 -- in the `on_test_last` callback
 local ScriptAttachment = import_namespace("bms").ScriptAttachment
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 
 local runs = {}
 

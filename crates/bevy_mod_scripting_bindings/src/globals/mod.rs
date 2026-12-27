@@ -1,6 +1,6 @@
 //! What scripts reach without going through a type: the namespaces they import (see [`catalogue`]), and the functions and values registered into those namespaces from Rust.
 //!
-//! The only globals are the builtins in [`crate::builtins`] (i.e. `import_namespace`), `world` is the `bms.world` namespace value.
+//! The only globals are the builtins in [`crate::builtins`] (i.e. `import_namespace`), the world's functions are the `bms.world` namespace.
 
 use crate::{CallError, FunctionCallContext, ScriptTypeDescriptor, ScriptValue};
 use bevy_ecs::resource::Resource;

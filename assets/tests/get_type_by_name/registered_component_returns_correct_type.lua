@@ -1,4 +1,4 @@
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 local type = world.get_type_by_name('test_utils::test_data::TestComponent')
 
 local expected = {
@@ -17,10 +17,8 @@ assert(received.type_name == expected.type_name,
 assert(received.short_name == expected.short_name,
     'short_name mismatch, expected: ' .. expected.short_name .. ', got: ' .. received.short_name)
 
-local type_ref = type:display()
---  check contains ScriptComponentRegistration
-assert(string.find(type_ref, "ScriptComponentRegistration") ~= nil,
-    "ScriptComponentRegistration not found in type_ref. got: " .. type_ref)
+-- components are passed as the type itself
+assert(type == import_namespace("test_utils").TestComponent, "expected the TestComponent type")
 
 -- registrations are opaque, scripts cannot forge their component ids
 ---@diagnostic disable-next-line: inject-field

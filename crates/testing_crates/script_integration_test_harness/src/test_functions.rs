@@ -7,21 +7,19 @@ use ::{
     bevy_app::App,
     bevy_asset::Assets,
     bevy_ecs::{
-        change_detection::Mut, component::ComponentId, entity::Entity, schedule::Schedules,
+        change_detection::Mut,
+        component::Component,
+        entity::Entity,
+        reflect::ReflectComponent,
+        resource::Resource,
+        schedule::Schedules,
         world::World,
     },
-    bevy_reflect::{Reflect, TypeRegistration},
+    bevy_reflect::Reflect,
 };
-use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_bindings::{
-    DynamicScriptFunction, NamespaceMembers, ReflectReference, ScriptComponentRegistration,
-    ScriptResourceRegistration, ScriptTypeRegistration, ScriptValue, WorldExtensions,
-    conversions::from::{R, V},
-    error::InteropError,
-    function::{
-        namespace::NamespaceBuilder,
-        script_function::{DynamicScriptFunctionMut, FunctionCallContext},
-    },
+    Arg, CallError, Callable, FunctionCallContext, R, Reference, ScriptValue, TypeIndex, V,
+    WorldExtensions, function::namespace::NamespaceBuilder, globals::core::WORLD_NAMESPACE,
 };
 use bevy_system_reflection::{ReflectSchedule, ReflectSystemGraph};
 use rand::{Rng, SeedableRng};
@@ -36,33 +34,42 @@ pub static RNG: std::sync::LazyLock<Mutex<ChaCha12Rng>> = std::sync::LazyLock::n
 
 pub use rand;
 
-pub fn register_test_functions(world: &mut App) {
-    let world = world.world_mut();
-    NamespaceBuilder::<World>::new_unregistered(world)
-        .register("_get_mock_type", |_s: FunctionCallContext| {
-            #[derive(Reflect)]
-            struct Dummy;
-            V(ScriptTypeRegistration::new(Arc::new(
-                TypeRegistration::of::<Dummy>(),
-            )))
-        })
-        .register("_get_mock_component_type", |_s: FunctionCallContext| {
-            #[derive(Reflect)]
-            struct Dummy;
-            let reg = ScriptTypeRegistration::new(Arc::new(TypeRegistration::of::<Dummy>()));
-            // Safety: the id is never registered in any world
-            V(unsafe { ScriptComponentRegistration::new(reg, ComponentId::new(999999999999999)) })
-        })
-        .register("_get_mock_resource_type", |_s: FunctionCallContext| {
-            #[derive(Reflect)]
-            struct Dummy;
-            let reg = ScriptTypeRegistration::new(Arc::new(TypeRegistration::of::<Dummy>()));
-            // Safety: the id is never registered in any world
-            V(unsafe { ScriptResourceRegistration::new(reg, ComponentId::new(999999999999999)) })
-        })
+/// A reflected type which is neither a component nor a resource.
+#[derive(Reflect)]
+struct MockType;
+
+/// A component no entity ever has.
+#[derive(Reflect, Component)]
+#[reflect(Component)]
+struct MockComponent;
+
+/// A resource never inserted, without `ReflectResource`.
+#[derive(Reflect, Resource)]
+struct MockResource;
+
+/// Marks the functions of the `test_utils` namespace.
+enum TestUtils {}
+
+/// The type index of `T`.
+fn type_index<T: 'static>(ctxt: FunctionCallContext) -> Result<TypeIndex, CallError> {
+    ctxt.schema()?
+        .type_index_of(std::any::TypeId::of::<T>())
+        .ok_or(CallError::NoTypeTable(std::any::type_name::<T>()))
+}
+
+pub fn register_test_functions(app: &mut App) {
+    app.register_type::<MockType>()
+        .register_type::<MockComponent>()
+        .register_type::<MockResource>();
+    let world = app.world_mut();
+    world.register_component::<MockComponent>();
+    world.register_component::<MockResource>();
+    NamespaceBuilder::<World>::in_namespace(world, WORLD_NAMESPACE)
+        .register("_get_mock_type", type_index::<MockType>)
+        .register("_get_mock_component_type", type_index::<MockComponent>)
+        .register("_get_mock_resource_type", type_index::<MockResource>)
         .register("_sleep", |time: f64| {
             std::thread::sleep(std::time::Duration::from_secs_f64(time));
-            Ok(())
         })
         .register(
             "_get_entity_with_test_component",
@@ -84,7 +91,7 @@ pub fn register_test_functions(world: &mut App) {
                             .map(|entity| entity.archetype().id().index())
                             .ok()
                     })?
-                    .ok_or_else(|| InteropError::string(format!("missing entity: {}", *entity)))
+                    .ok_or_else(|| CallError::string(format!("missing entity: {}", *entity)))
             },
         )
         .register(
@@ -114,22 +121,23 @@ pub fn register_test_functions(world: &mut App) {
         )
         .register(
             "_assert_throws",
-            |_s: FunctionCallContext, f: DynamicScriptFunctionMut, reg: String| {
-                let result = f.call(vec![], FunctionCallContext::new(Language::Unknown));
+            |s: FunctionCallContext, f: Arc<dyn Callable>, reg: String| {
+                let no_args: &[Arg] = &[];
+                let result = f.call(s.frame(), &no_args, &mut ScriptValue::Unit);
                 let err = match result {
                     Ok(_) => {
-                        return Err(InteropError::str(
+                        return Err(CallError::str(
                             "Expected function to throw error, but it did not.",
                         ));
                     }
-                    Err(e) => format!("{e:#?}"),
+                    Err(e) => format!("{e}"),
                 };
 
                 let regex = regex::Regex::new(&reg).unwrap();
                 if regex.is_match(&err) {
                     Ok(())
                 } else {
-                    Err(InteropError::string(format!(
+                    Err(CallError::string(format!(
                         "Expected error message to match the regex: \n{}\n\nBut got:\n{}",
                         regex.as_str(),
                         err
@@ -139,7 +147,7 @@ pub fn register_test_functions(world: &mut App) {
         );
 
     // helpers of the script tests, `import_namespace("test_utils").noop()`
-    NamespaceBuilder::<NamespaceMembers>::in_namespace(world, "test_utils")
+    NamespaceBuilder::<TestUtils>::in_namespace(world, "test_utils")
         .register("_make_invalid_entity", |_s: FunctionCallContext| {
             V(Entity::from_raw_u32(u32::MAX - 2).unwrap())
         })
@@ -150,7 +158,7 @@ pub fn register_test_functions(world: &mut App) {
             "_entity_from_index",
             |_s: FunctionCallContext, index: u32| V(Entity::from_raw_u32(index).unwrap()),
         )
-        .register("global_hello_world", || Ok("hi!"))
+        .register("global_hello_world", || String::from("hi!"))
         .register("random", |start: Option<u32>, end: Option<u32>| {
             let start = start.unwrap_or(0);
             let end = end.unwrap_or(1);
@@ -178,7 +186,7 @@ pub fn register_test_functions(world: &mut App) {
             "noop_4_args",
             |_a: ScriptValue, _b: ScriptValue, _c: ScriptValue, _d: ScriptValue| {},
         )
-        .register("into_script_function", |f: DynamicScriptFunction| f)
+        .register("into_script_function", |f: Arc<dyn Callable>| f)
         .register(
             "assert_str_eq",
             |s1: String, s2: String, reason: Option<String>| {
@@ -192,13 +200,13 @@ pub fn register_test_functions(world: &mut App) {
         )
         .register(
             "create_test_asset",
-            |s: FunctionCallContext, value: i32, name: String| {
+            |s: FunctionCallContext, value: i32, name: String| -> Result<Reference, CallError> {
                 let world = s.world()?;
                 let test_asset = TestAsset::new(value, name);
                 let handle = world.with_resource_mut(|mut assets: Mut<Assets<TestAsset>>| {
                     assets.add(test_asset)
                 })?;
-                Ok(ReflectReference::new_allocated(handle))
+                s.allocate(Box::new(handle))
             },
         );
 }
@@ -209,19 +217,18 @@ fn assert_on_schedule_graph(
     schedule: &ReflectSchedule,
     failure_message: String,
     check: impl FnOnce(&ReflectSystemGraph) -> Result<bool, String>,
-) -> Result<(), InteropError> {
+) -> Result<(), CallError> {
     let world = ctx.world()?;
     let holds = world.with_resource(|schedules: &Schedules| {
         let sched = schedules
             .get(*schedule.label())
-            .ok_or_else(|| InteropError::missing_schedule(schedule.identifier()))?;
-        check(&bevy_system_reflection::schedule_to_reflect_graph(sched))
-            .map_err(InteropError::string)
+            .ok_or_else(|| CallError::missing_schedule(schedule.identifier()))?;
+        check(&bevy_system_reflection::schedule_to_reflect_graph(sched)).map_err(CallError::string)
     })??;
     if holds {
         Ok(())
     } else {
-        Err(InteropError::string(format!(
+        Err(CallError::string(format!(
             "{failure_message} in schedule `{}`",
             schedule.identifier()
         )))

@@ -2,7 +2,7 @@ pub fn main() {
     let SimpleStruct = import_namespace("test_utils").SimpleStruct;
     let SimpleTupleStruct = import_namespace("test_utils").SimpleTupleStruct;
     let bms = import_namespace("bms");
-    let world = bms.world;
+    let world = import_namespace("bms.world");
 
     let constructed = SimpleStruct.new(#{ foo: 123 });
     assert!(constructed.foo == 123, "expected foo to be 123 but got {}", constructed.foo);

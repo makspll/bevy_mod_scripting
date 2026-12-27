@@ -109,7 +109,7 @@ impl<'s> FunctionCallContext<'s> {
             let reflect_handle = type_registry
                 .get_type_data::<ReflectHandle>(handle_type_id)
                 .ok_or_else(|| {
-                    CallError::missing_type_data(handle_type_id, "ReflectHandle".into())
+                    CallError::missing_type_data(value.reflect_type_path(), "ReflectHandle")
                         .with_context(
                             "ensure the asset is registered with `App::register_asset_reflect`",
                         )

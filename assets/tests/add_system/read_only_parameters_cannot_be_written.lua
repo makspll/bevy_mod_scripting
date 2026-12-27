@@ -2,7 +2,7 @@
 -- so the system may read but must not write them
 local ScriptAttachment = import_namespace("bms").ScriptAttachment
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 runs = {}
 local ResourceType = world.get_type_by_name("test_utils::test_data::TestResourceWithVariousFields")
 local ComponentA = world.get_type_by_name("test_utils::test_data::CompWithFromWorldAndComponentData")

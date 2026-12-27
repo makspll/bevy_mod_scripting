@@ -2,7 +2,7 @@
 -- so the script system must not reach `A` on entities without `B`, even though it has access to `A`
 local ScriptAttachment = import_namespace("bms").ScriptAttachment
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 runs = {}
 local ComponentA = world.get_type_by_name("test_utils::test_data::CompWithFromWorldAndComponentData")
 local ComponentB = world.get_type_by_name("test_utils::test_data::CompWithDefaultAndComponentData")

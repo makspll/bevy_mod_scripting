@@ -207,9 +207,11 @@ impl CallError {
         ))
     }
 
-    /// A type has no type data `type_data`.
-    pub fn missing_type_data(type_id: TypeId, type_data: String) -> Self {
-        Self::string(format!("{type_id:?} has no {type_data} type data"))
+    /// The type named `type_path` has no type data `type_data`.
+    pub fn missing_type_data(type_path: impl fmt::Display, type_data: impl fmt::Display) -> Self {
+        Self::string(format!(
+            "Missing type data {type_data} for type: {type_path}"
+        ))
     }
 
     /// An entity doesn't exist.
@@ -273,9 +275,17 @@ impl fmt::Display for CallError {
                 write,
             } => {
                 let access = if *write { "write" } else { "read" };
-                write!(f, "can't claim {access} access to {component_id:?}")
+                write!(f, "Cannot claim access to {component_id:?} for {access}")
             }
-            CallError::MissingEntity(entity) => write!(f, "entity {entity} doesn't exist"),
+            CallError::MissingEntity(entity)
+                if *entity == Entity::PLACEHOLDER || entity.index().index() == 0 =>
+            {
+                write!(
+                    f,
+                    "Invalid entity: {entity}. Are you trying to use an entity in a callback in which it's unavailable?"
+                )
+            }
+            CallError::MissingEntity(entity) => write!(f, "Missing or invalid entity: {entity}"),
             CallError::MissingResource {
                 type_id,
                 registered: true,

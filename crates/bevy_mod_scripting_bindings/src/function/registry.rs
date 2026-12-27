@@ -14,6 +14,7 @@ use bevy_mod_scripting_call::{
 use bevy_mod_scripting_schema::{Schema, sources::reflection::insert_registered_types};
 use bevy_mod_scripting_value::ScriptValue;
 use bevy_mod_scripting_world::{CachedRegistry, WorldGuard};
+use bevy_reflect::{Reflect, ReflectFromPtr, TypeRegistry};
 use std::{any::TypeId, sync::Arc};
 
 use crate::{ScriptTypeCatalogue, ScriptTypeFilter};
@@ -75,13 +76,13 @@ impl ScriptSchema {
             return Vec::new();
         }
         let type_registry = world.get_resource_or_init::<AppTypeRegistry>().clone();
+        insert_missing_reflect_from_ptr(&mut type_registry.write());
         let type_registry = type_registry.read();
         let mut schema = Schema::default();
         let mut errors: Vec<String> = insert_registered_types(&mut schema, &type_registry, world)
             .into_iter()
             .map(|error| error.to_string())
-            .collect();
-        let registry =
+            .collect();        let registry =
             std::mem::take(&mut world.get_resource_or_init::<AppScriptFunctionRegistry>().0);
         let (functions, function_errors) = registry.freeze(&mut schema, &type_registry);
         errors.extend(function_errors.into_iter().map(|error| error.to_string()));
@@ -135,6 +136,34 @@ impl ScriptSchema {
             .register_group(marker, group);
         Ok(())
     }
+}
+
+/// Gives the registered tuples and arrays of common primitives the `ReflectFromPtr` Bevy doesn't, so they're reached by
+/// offset, and can be the root of a reference. Others in a field are reached by reflection.
+///
+/// Remove once this is fixed: <https://github.com/bevyengine/bevy/issues/27001>
+fn insert_missing_reflect_from_ptr(type_registry: &mut TypeRegistry) {
+    fn insert<T: Reflect>(type_registry: &mut TypeRegistry) {
+        // only what the app registered: registering all of them would add their tables to every schema
+        if let Some(registration) = type_registry.get_mut(TypeId::of::<T>())
+            && !registration.contains::<ReflectFromPtr>()
+        {
+            registration.register_type_data::<ReflectFromPtr, T>();
+        }
+    }
+    macro_rules! insert_for {
+        ($($primitive:ty),*) => {$(
+            insert::<($primitive, $primitive)>(type_registry);
+            insert::<($primitive, $primitive, $primitive)>(type_registry);
+            insert::<($primitive, $primitive, $primitive, $primitive)>(type_registry);
+            insert::<[$primitive; 2]>(type_registry);
+            insert::<[$primitive; 3]>(type_registry);
+            insert::<[$primitive; 4]>(type_registry);
+        )*};
+    }
+    insert_for!(
+        bool, u8, u16, u32, u64, usize, i8, i16, i32, i64, isize, f32, f64, String
+    );
 }
 
 /// Cached in the world guard once frozen, see [`crate::WorldExtensions::script_schema`].

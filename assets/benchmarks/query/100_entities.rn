@@ -11,7 +11,7 @@ fn types(world) {
 
 // spawns 100 entities with random components, once
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let test_utils = import_namespace("test_utils");
     let t = types(world);
     let components = [t.with_default, t.with_from_world, t.tuple_struct, t.simple_enum];
@@ -30,7 +30,7 @@ pub fn main() {
 }
 
 pub fn pre_bench() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     types(world)
 }
 

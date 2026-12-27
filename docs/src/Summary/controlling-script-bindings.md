@@ -19,15 +19,18 @@ These wrappers enable us to safely interact with bevy, and claim any necessary a
 Registering functions can be done via the `NamespaceBuilder` like below:
 
 ```rust,ignore
-    NamespaceBuilder::<ReflectReference>::new(&mut world)
+    NamespaceBuilder::<MyType>::new(&mut world)
         .register(
             "hello_world",
-            |_self: ReflectReference, s: String| {
+            |_self: R<MyType>, s: String| {
                 println!("{s}")
             },
         );
 
-    NamespaceBuilder::in_namespace(&mut world, "my_game")
+    // names the functions, see "where functions can live"
+    pub enum MyGameFunctions {}
+
+    NamespaceBuilder::<MyGameFunctions>::in_namespace(&mut world, "my_game")
         .register(
             "hello_world2",
             |s: String| {
@@ -39,11 +42,11 @@ Registering functions can be done via the `NamespaceBuilder` like below:
 This will allow you to call this function within Lua like so:
 
 ```lua
-some_value:hello_world("hi from method!")
+my_type:hello_world("hi from method!")
 import_namespace("my_game").hello_world2("hi from my_game!")
 ```
 
-`new` also registers the type in the type registry. Functions on `ReflectReference` are available on every value, and receive it as their first argument, see [where functions can live](#where-functions-can-live).
+`new` also registers the type in the type registry. Functions can also be shared by many types, see [function groups](#function-groups).
 
 ## Macros
 
@@ -109,14 +112,14 @@ It also allows you to retrieve the world via `FunctionCallContext::world()`.
 You can use this as follows:
 
 ```rust,ignore
-    NamespaceBuilder::<ReflectReference>::new(&mut world)
+    NamespaceBuilder::<MyType>::new(&mut world)
         .register(
             "hello_world",
-            |ctx: FunctionCallContext, _self: ReflectReference, s: String| {
+            |ctx: FunctionCallContext, _self: R<MyType>, s: String| {
                 let world = ctx.world()?;
                 let should_use_0_indexing = ctx.convert_to_0_indexed();
                 println!("{should_use_0_indexing} {s}");
-                Ok(())
+                Ok::<_, CallError>(())
             },
         );
 ```
@@ -126,7 +129,7 @@ You can use this as follows:
 To accept any kind of value, i.e. numbers or strings alike, take `ScriptValue` arguments:
 
 ```rust,ignore
-    NamespaceBuilder::<ReflectReference>::new(&mut world)
+    NamespaceBuilder::<MyGameFunctions>::in_namespace(&mut world, "my_game")
         .register(
             "is_integer",
             |s: ScriptValue| {
@@ -163,7 +166,7 @@ enum Speed {
 
 #[script_bindings(in_namespace = "game")]
 impl GameFunctions {
-    fn spawn(ctxt: FunctionCallContext, options: SpawnOptions) -> Result<V<Entity>, InteropError> { .. }
+    fn spawn(ctxt: FunctionCallContext, options: SpawnOptions) -> Result<V<Entity>, CallError> { .. }
 }
 ```
 
@@ -174,7 +177,7 @@ game.spawn({ name = "goblin", sped = 2 })      -- flagged by the language server
 
 | | scripts pass | documented as |
 |---|---|---|
-| `FunctionOf<(A, B), R>` | a function, which is a `DynamicScriptFunction` in Rust | `fun(arg1: A, arg2: B): R` |
+| `FunctionOf<(A, B), R>` | a function, which is an `Arc<dyn Callable>` in Rust | `fun(arg1: A, arg2: B): R` |
 | `ByName<E>` | a unit variant of the reflected enum `E` by its name as in Rust, or a reference to an `E` | `"Slow" \| "Fast"` |
 | `#[derive(ScriptData)]` struct | a map of its fields: a table in Lua, an object in Rune | the class of its fields, a data type in the book |
 | `#[derive(ScriptData)]` enum | the value of any variant, each holding one value: the first variant whose type converts it | an alias of the union of the variants' types (`game.Speed`), a data type in the book |
@@ -185,7 +188,7 @@ Each field converts like a function argument of its type. A missing field takes 
 
 An enum's variants are tried in order, so put the more specific of two types taking the same kind of value first, i.e. `ByName` before `String`.
 
-Unions only try the types which could convert a value, as told by `FromScript::could_convert`. When implementing `FromScript` by hand, override it to rule out the kinds of values your type never converts.
+`Union<A, B>` tries its types in order too. It is a whole parameter, so it may borrow: `Union<R<Quat>, R<Vec3>>`. Inside other types and in return values use `UnionV<A, B>`, which holds values.
 
 ## Generics
 
@@ -198,7 +201,7 @@ Reflection only knows concrete types (`Handle<Image>`, `Time<Virtual>`), so gene
 
 Two wrappers carry the markers in signatures:
 
-- `ValueOf<T, R>`: a value converted as `R`, a `ReflectReference` unless given, documented as a `T`.
+- `ValueOf<T, R>`: a value converted as `R`, a `Reference` unless given, documented as a `T`.
 - `TypeOf<R, A>`: a type argument converted as `R`, documented as the parameter `A`.
 
 Scripts pass types as themselves (`Transform`, as `import_namespace` gives it). Take them as:
@@ -217,14 +220,15 @@ fn get_component(
     ctxt: FunctionCallContext,
     entity: V<Entity>,
     registration: TypeOf<ComponentType, A>,
-) -> Result<Option<ValueOf<A>>, InteropError>
+) -> Result<Option<ValueOf<A>>, CallError>
 ```
 
 ```lua
 local bms = import_namespace("bms")
+local world = import_namespace("bms.world")
 local Transform = import_namespace("transform").Transform
 
-local transform = bms.world.get_component(assert(bms.current_entity()), Transform) -- typed as a Transform
+local transform = world.get_component(assert(bms.current_entity()), Transform) -- typed as a Transform
 print(transform)
 ```
 
@@ -262,9 +266,7 @@ app.register_type::<M>()
 
 ## Fallible functions
 
-Your script functions can return errors either by:
-- Returning `Result<T: IntoScript, InteropError>`
-- Returning `ScriptValue` and manually creating the `ScriptValue::Error(into_interop_error.into())` variant.
+Functions return `Result<T, CallError>` to raise an error in the script. `CallError::str` and `CallError::string` make one from a message, `CallError::external` wraps any other error.
 
 ## Reserved Functions
 
@@ -367,6 +369,6 @@ my_game.spawn_enemy(5.0)
 
 Values are registered per namespace with `AppScriptNamespaceMembers::register_value`, and are made each time the namespace is imported.
 
-The only globals are the builtins: `import_namespace`, `export_namespace` and `register_callback`. `world` is in the `bms` namespace: `import_namespace("bms").world`.
+The only globals are the builtins: `import_namespace`, `export_namespace` and `register_callback`. The world's functions are a namespace: `import_namespace("bms.world")`.
 
 Types are not globals, which keeps types with the same name from shadowing each other. Use the `filter` of `CoreScriptGlobalsPlugin` to choose which types scripts can look up by name.

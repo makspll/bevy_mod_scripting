@@ -1725,7 +1725,7 @@ mod test {
         let type_index = schema
             .type_index_of(std::any::TypeId::of::<AccessTestResource>())
             .unwrap();
-        ResourceType::of(&schema, &world.resource::<AppTypeRegistry>().read(), type_index).unwrap()
+        ResourceType::of(&schema, type_index).unwrap()
     }
 
     fn access_of(world: &mut World, f: impl FnOnce(&mut ScriptSystemBuilder)) -> FilteredAccessSet {

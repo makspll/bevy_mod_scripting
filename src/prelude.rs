@@ -17,11 +17,10 @@ pub use bevy_mod_scripting_asset::*;
 
 pub use bevy_mod_scripting_core::commands::*;
 
-// out until the language glue is ported to the call protocol
-// #[cfg(feature = "lua")]
-// pub use bevy_mod_scripting_lua::LuaScriptingPlugin;
-// #[cfg(feature = "rune")]
-// pub use bevy_mod_scripting_rune::RuneScriptingPlugin;
+#[cfg(feature = "lua")]
+pub use bevy_mod_scripting_lua::LuaScriptingPlugin;
+#[cfg(feature = "rune")]
+pub use bevy_mod_scripting_rune::RuneScriptingPlugin;
 
 pub use crate::{BMSPlugin, ScriptFunctionsPlugin};
 

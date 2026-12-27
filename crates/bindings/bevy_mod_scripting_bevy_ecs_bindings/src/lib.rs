@@ -1,6 +1,6 @@
 //! Script bindings for the bevy ECS: entities, names and hierarchy.
 //!
-//! Most of the ECS is available through `import_namespace("bms").world`, see the core bindings.
+//! Most of the ECS is available through `import_namespace("bms.world")`, see the core bindings.
 
 use bevy_app::{App, Plugin};
 // `script_bindings` expects these in scope
@@ -139,7 +139,7 @@ impl ChildOf {
     remote,
     name = "world_ecs_functions",
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    unregistered
+    in_namespace = "bms.world"
 )]
 impl World {
     /// The first entity with the given [`Name`](bevy_ecs::name::Name), or nil if there is none.

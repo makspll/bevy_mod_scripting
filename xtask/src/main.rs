@@ -607,8 +607,8 @@ enum Xtasks {
         #[clap(long)]
         lang: Option<BenchLanguage>,
     },
-    /// Runs the tests of typed calls and of the ffi overlays under Miri, with a nightly toolchain (installing the `miri`
-    /// component). Lua is C, so only the language agnostic paths can run under Miri.
+    /// Runs the tests of the schema, references, calls and ffi overlays under Miri, with a nightly toolchain (installing
+    /// the `miri` component). Lua is C, so only the language agnostic paths can run under Miri.
     Miri,
     /// Checks the FFI overlays: runs their C round trips (`bevy_mod_scripting_ffi_c_tests`) under valgrind memcheck,
     /// which sees both the Rust and the C side, and the overlay tests with glam's `scalar-math` layouts. Linux only,
@@ -1484,7 +1484,25 @@ impl Xtasks {
                 "miri,rust-src",
             ],
         )?;
-        // the tests of typed calls, in the bindings crate (Miri can't run the languages' C code)
+        // type tables, places, references and calls (Miri can't run the languages' C code)
+        run(
+            "cargo",
+            &[
+                "+nightly",
+                "miri",
+                "test",
+                "-p",
+                "bevy_mod_scripting_schema",
+                "-p",
+                "bevy_mod_scripting_reference",
+                "-p",
+                "bevy_mod_scripting_call",
+                "-p",
+                "bevy_mod_scripting_value",
+                "--lib",
+            ],
+        )?;
+        // member lookup, script components and conflicting access. All of the crate's tests pass, but take minutes
         run(
             "cargo",
             &[
@@ -1494,7 +1512,10 @@ impl Xtasks {
                 "-p",
                 "bevy_mod_scripting_bindings",
                 "--lib",
-                "native::",
+                "--",
+                "lookup_",
+                "script_component",
+                "with_",
             ],
         )?;
         // the overlay tests: reading foreign types through their C overlays and back
@@ -2258,7 +2279,7 @@ impl Xtasks {
             subcmd: Xtasks::CheckLuaTypes,
         });
 
-        // the unsafe native value paths, under Miri
+        // the unsafe schema, reference and call paths, under Miri
         output.push(App {
             global_args: default_args.clone(),
             subcmd: Xtasks::Miri,

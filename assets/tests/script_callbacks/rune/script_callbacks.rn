@@ -6,7 +6,7 @@ fn attachment_of(e) {
 // the other entity running this script
 fn other_entity() {
     let bms = import_namespace("bms");
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     let script_component = world.get_type_by_name("bevy_mod_scripting_core::script::ScriptComponent");
     for result in world.query().component(script_component).build() {
         let e = result[0];
@@ -31,17 +31,18 @@ pub fn bounce(back_to) {
 
 pub fn record(value) {
     let bms = import_namespace("bms");
+    let world = import_namespace("bms.world");
     let TestComponent = import_namespace("test_utils").TestComponent;
-    bms.world.insert_component(
+    world.insert_component(
         bms.current_entity(),
-        bms.world.get_type_by_name("test_utils::test_data::TestComponent"),
+        world.get_type_by_name("test_utils::test_data::TestComponent"),
         TestComponent.new(#{ strings: [value] })
     );
 }
 
 pub fn on_test() {
     let bms = import_namespace("bms");
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     let Recipients = bms.Recipients;
     let other = other_entity();
 
@@ -74,5 +75,6 @@ pub fn on_test() {
 
 pub fn on_test_post_update() {
     let bms = import_namespace("bms");
-    bms.world.get_component(bms.current_entity(), bms.world.get_type_by_name("test_utils::test_data::TestComponent")).strings[0]
+    let world = import_namespace("bms.world");
+    world.get_component(bms.current_entity(), world.get_type_by_name("test_utils::test_data::TestComponent")).strings[0]
 }

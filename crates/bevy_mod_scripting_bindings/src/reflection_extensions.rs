@@ -245,7 +245,7 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
 
         let from_reflect_type_data: &ReflectFromReflect =
             type_registry.get_type_data(type_id).ok_or_else(|| {
-                CallError::missing_type_data(type_id, "ReflectFromReflect".to_owned())
+                CallError::missing_type_data(type_info.type_path(), "ReflectFromReflect")
             })?;
         from_reflect_type_data.from_reflect(reflect).ok_or_else(|| {
             CallError::failed_from_reflect(Some(type_id), "from_reflect returned None".to_owned())

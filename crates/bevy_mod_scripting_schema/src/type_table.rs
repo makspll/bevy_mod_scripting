@@ -1,8 +1,11 @@
 //! What dispatch reads: one table per type, telling what each name on the type is and how to reach it.
 
-use std::any::TypeId;
+use std::{any::TypeId, sync::Arc};
 
-use bevy_ecs::component::ComponentId;
+use bevy_ecs::{
+    component::{ComponentId, Components},
+    resource::IS_RESOURCE,
+};
 use bevy_reflect::Reflect;
 
 use crate::{FunctionId, Symbol, TypeIndex, TypeLayout};
@@ -22,13 +25,50 @@ pub struct TypeTable {
     pub members: Box<[(MemberKey, Member)]>,
     /// Present when the type's fields can be reached by offset
     pub layout: Option<TypeLayout>,
-    /// The id of the type as a component (resources are components) in the world the schema was built for: BMS
-    /// assumes one world
-    pub component_id: Option<ComponentId>,
+    /// The type as a component or resource in the world the schema was built for: BMS assumes one world
+    pub component: Option<ComponentKind>,
+    /// The type has `ReflectBundle` type data
+    pub is_bundle: bool,
     /// For asset types, the component id of their `Assets<T>` resource, if it was in the world when the table was built
     pub assets_component_id: Option<ComponentId>,
     /// Finds a key's position in `members`, rebuilt by [`Schema::insert_type_table`](crate::Schema::insert_type_table)
     pub(crate) member_slots: MemberSlots,
+    /// Set true for enums who have a correct layout set in [`Self::layout`], togethere with correct per-member offset data
+    pub(crate) supports_tag_operations: bool
+}
+
+/// What a registered component is. Bevy's resources are components too, but a type is only ever used as one of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComponentKind {
+    /// A component which isn't a resource
+    Component(ComponentId),
+    /// A resource
+    Resource(ComponentId),
+}
+
+impl ComponentKind {
+    /// What `type_id` is registered as in `components`, if it is.
+    pub fn registered(components: &Components, type_id: TypeId) -> Option<Self> {
+        let component_id = components.get_id(type_id)?;
+        // `derive(Resource)` requires `IsResource`
+        let is_resource = components
+            .get_info(component_id)?
+            .required_components()
+            .iter_direct_ids()
+            .any(|required_id| required_id == IS_RESOURCE);
+        Some(if is_resource {
+            Self::Resource(component_id)
+        } else {
+            Self::Component(component_id)
+        })
+    }
+
+    /// The id, whichever it is
+    pub fn id(self) -> ComponentId {
+        match self {
+            Self::Component(component_id) | Self::Resource(component_id) => component_id,
+        }
+    }
 }
 
 /// A perfect hash of a table's member keys: one multiply and shift give the only position a key can be at.
@@ -216,14 +256,14 @@ impl MemberKey {
     }
 }
 
-/// The value of a unit variant (`Option.None`), built once with its table and never freed: it's constant, so read in
-/// place by anything taking the enum by reference, without claims.
-#[derive(Clone, Copy, Debug)]
-pub struct UnitValue(pub &'static dyn Reflect);
+/// The value of a unit variant (`Option.None`), built once with its table and owned by it: it's constant, so read in
+/// place by anything taking the enum by reference, without claims, for as long as the schema is borrowed.
+#[derive(Clone, Debug)]
+pub struct UnitValue(pub Arc<dyn Reflect>);
 
 impl PartialEq for UnitValue {
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::addr_eq(self.0, other.0)
+        std::ptr::addr_eq(Arc::as_ptr(&self.0), Arc::as_ptr(&other.0))
     }
 }
 
@@ -320,10 +360,17 @@ impl TypeTable {
             type_name,
             members: Box::new([]),
             layout: None,
-            component_id: None,
+            component: None,
+            is_bundle: false,
             assets_component_id: None,
             member_slots: MemberSlots::default(),
+            supports_tag_operations: false,
         }
+    }
+
+    /// The id of the type as a component, resources included
+    pub fn component_id(&self) -> Option<ComponentId> {
+        self.component.map(ComponentKind::id)
     }
 
     /// The Rust type, `None` for script-declared types
@@ -340,12 +387,12 @@ impl TypeTable {
 
     /// The value of the unit variant at `variant_index`, `None` for other variants. Searches the members: enum tables
     /// are small, and a variant may be shadowed under its name.
-    pub fn unit_value(&self, variant_index: u32) -> Option<&'static dyn Reflect> {
+    pub fn unit_value(&self, variant_index: u32) -> Option<&dyn Reflect> {
         self.members.iter().find_map(|(_, member)| match member {
             Member::Variant {
                 variant_index: index,
                 unit: Some(unit),
-            } if *index == variant_index => Some(unit.0),
+            } if *index == variant_index => Some(&*unit.0),
             _ => None,
         })
     }
@@ -365,5 +412,11 @@ impl TypeTable {
                 .binary_search_by_key(&key, |(member_key, _)| *member_key)
                 .ok(),
         }
+    }
+
+    /// True for enums which have correct layout information set and can have its tag bytes read/written using this information safely
+    #[inline]
+    pub fn supports_tag_operations(&self) -> bool {
+        self.supports_tag_operations
     }
 }

@@ -1,5 +1,5 @@
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 local type = world.get_type_by_name("test_utils::test_data::SimpleEnum")
 
 -- Struct Variant

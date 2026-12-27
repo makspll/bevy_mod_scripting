@@ -1,35 +1,75 @@
-use std::collections::VecDeque;
+use std::sync::Arc;
 
-use bevy::reflect::Reflect;
-use bevy_mod_scripting_bindings::{FromScript, IntoScript, M, R, ReflectReference, ScriptValue, V};
-use bevy_platform::collections::HashMap;
+use bevy_mod_scripting::asset::Language;
+use bevy_mod_scripting_bindings::{
+    Arg, CallError, Callable, FromArg, IntoCallable, IntoSink, M, R, Reference, ScriptValue, V,
+    WorldAccessGuard, WorldExtensions,
+};
 use criterion::{BatchSize, Criterion};
 use script_integration_test_harness::{
     perform_benchmark_with_generator, test_functions::rand::Rng,
 };
+use test_utils::test_data::SimpleStruct;
 
 use crate::LUA;
+
+/// Writes `value` as a script value, as functions return values.
+fn write(world: &WorldAccessGuard, value: impl IntoSink) -> ScriptValue {
+    let script_schema = world.script_schema().unwrap();
+    let frame = script_schema.frame(world.clone(), Language::Lua).unwrap();
+    let mut written = ScriptValue::Unit;
+    value.write(&mut written, &frame).unwrap();
+    written
+}
+
+/// Reads `value` as `T`, as functions take arguments.
+fn read<T: FromArg>(world: &WorldAccessGuard, value: &ScriptValue) -> T {
+    let script_schema = world.script_schema().unwrap();
+    let frame = script_schema.frame(world.clone(), Language::Lua).unwrap();
+    let mut read = None;
+    value
+        .with_arg(&mut |arg: Arg<'_>| {
+            read = Some(T::read(arg, &frame));
+            Ok::<_, CallError>(())
+        })
+        .unwrap();
+    read.unwrap().unwrap()
+}
+
+/// Calls `function` with `value`: `R<T>`/`M<T>` are only parameters, read as a call reads them.
+fn call(world: &WorldAccessGuard, function: &dyn Callable, value: &ScriptValue) {
+    let script_schema = world.script_schema().unwrap();
+    let frame = script_schema.frame(world.clone(), Language::Lua).unwrap();
+    value
+        .with_arg(&mut |arg: Arg<'_>| {
+            function.call(&frame, &[arg].as_slice(), &mut ScriptValue::Unit)
+        })
+        .unwrap();
+}
+
+/// `function` resolved against the schema of `world`.
+fn resolved(world: &WorldAccessGuard, function: Arc<dyn Callable>) -> Arc<dyn Callable> {
+    function
+        .resolve(&world.script_schema().unwrap().schema)
+        .unwrap();
+    function
+}
 
 /// benchmarks measuring conversion time for script values and other things, named after the Lua dialect of the build
 /// since `cargo xtask bench` runs them in every build
 pub fn conversion_benchmarks(criterion: &mut Criterion) {
     let mut group = criterion.benchmark_group("conversions");
 
-    #[derive(Reflect)]
-    struct ReflectyVal(pub u32);
-
     perform_benchmark_with_generator(
         &format!("ScriptValue::List {LUA}"),
         &|rng, _| {
-            let mut array = VecDeque::new();
-            for _ in 0..10 {
-                array.push_back(ScriptValue::Integer(rng.random()));
-            }
-            ScriptValue::List(array)
+            (0..10)
+                .map(|_| ScriptValue::Integer(rng.random()))
+                .collect::<Vec<_>>()
         },
         &|w, i| {
-            let i = i.into_script(w.clone()).unwrap();
-            let _ = w.with_call_scope(|s| Vec::<ScriptValue>::from_script(i, s).unwrap());
+            let i = write(&w, i);
+            let _ = read::<Vec<ScriptValue>>(&w, &i);
         },
         &mut group,
         BatchSize::SmallInput,
@@ -38,19 +78,18 @@ pub fn conversion_benchmarks(criterion: &mut Criterion) {
     perform_benchmark_with_generator(
         &format!("ScriptValue::Map {LUA}"),
         &|rng, _| {
-            let mut map = HashMap::default();
-            for _ in 0..10 {
-                map.insert(
-                    rng.random::<u32>().to_string(),
-                    ScriptValue::Integer(rng.random()),
-                );
-            }
-            ScriptValue::Map(map)
+            (0..10)
+                .map(|_| {
+                    (
+                        rng.random::<u32>().to_string(),
+                        ScriptValue::Integer(rng.random()),
+                    )
+                })
+                .collect::<bevy_platform::collections::HashMap<_, _>>()
         },
         &|w, i| {
-            let i = i.into_script(w.clone()).unwrap();
-            let _ =
-                w.with_call_scope(|s| HashMap::<String, ScriptValue>::from_script(i, s).unwrap());
+            let i = write(&w, i);
+            let _ = read::<bevy_platform::collections::HashMap<String, ScriptValue>>(&w, &i);
         },
         &mut group,
         BatchSize::SmallInput,
@@ -58,10 +97,19 @@ pub fn conversion_benchmarks(criterion: &mut Criterion) {
 
     perform_benchmark_with_generator(
         &format!("ScriptValue::Reference::from_into {LUA}"),
-        &|rng, _world| ReflectReference::new_allocated(ReflectyVal(rng.random())),
+        &|rng, w| {
+            let script_schema = w.script_schema().unwrap();
+            Reference::allocated(
+                SimpleStruct {
+                    foo: rng.random::<u32>() as usize,
+                },
+                &script_schema.schema,
+            )
+            .unwrap()
+        },
         &|w, i| {
-            let i = i.into_script(w.clone()).unwrap();
-            let _ = w.with_call_scope(|s| ReflectReference::from_script(i, s).unwrap());
+            let i = write(&w, i);
+            let _ = read::<Reference>(&w, &i);
         },
         &mut group,
         BatchSize::SmallInput,
@@ -69,43 +117,49 @@ pub fn conversion_benchmarks(criterion: &mut Criterion) {
 
     perform_benchmark_with_generator(
         &format!("Val<T>::from_into {LUA}"),
-        &|rng, _| V::new(ReflectyVal(rng.random::<u32>())),
+        &|rng, _| {
+            V(SimpleStruct {
+                foo: rng.random::<u32>() as usize,
+            })
+        },
         &|w, i| {
-            let v = i.into_script(w.clone()).unwrap();
-            w.with_call_scope(|s| V::<ReflectyVal>::from_script(v, s).unwrap());
+            let v = write(&w, i);
+            let _ = read::<V<SimpleStruct>>(&w, &v);
         },
         &mut group,
         BatchSize::SmallInput,
     );
 
+    let by_ref = (|_: R<SimpleStruct>| ()).into_callable();
     perform_benchmark_with_generator(
         &format!("Ref<T>::from {LUA}"),
         &|rng, w| {
-            V::new(ReflectyVal(rng.random::<u32>()))
-                .into_script(w)
-                .unwrap()
+            let value = write(
+                &w,
+                V(SimpleStruct {
+                    foo: rng.random::<u32>() as usize,
+                }),
+            );
+            (value, resolved(&w, by_ref.clone()))
         },
-        &|w, i| {
-            w.with_call_scope(|s| {
-                R::<ReflectyVal>::from_script(i, s).unwrap();
-            });
-        },
+        &|w, (value, function)| call(&w, &*function, &value),
         &mut group,
         BatchSize::SmallInput,
     );
 
+    let by_mut = (|_: M<SimpleStruct>| ()).into_callable();
     perform_benchmark_with_generator(
         &format!("Mut<T>::from {LUA}"),
         &|rng, w| {
-            V::new(ReflectyVal(rng.random::<u32>()))
-                .into_script(w)
-                .unwrap()
+            let value = write(
+                &w,
+                V(SimpleStruct {
+                    foo: rng.random::<u32>() as usize,
+                }),
+            );
+            (value, resolved(&w, by_mut.clone()))
         },
-        &|w, i| {
-            w.with_call_scope(|s| {
-                M::<ReflectyVal>::from_script(i, s).unwrap();
-            });
-        },
+        &|w, (value, function)| call(&w, &*function, &value),
         &mut group,
         BatchSize::SmallInput,
     );

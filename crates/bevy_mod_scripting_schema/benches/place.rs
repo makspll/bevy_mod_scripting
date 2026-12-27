@@ -211,7 +211,7 @@ fn benches(criterion: &mut Criterion) {
                     // SAFETY: the root is the place's root type, borrowed for the walk; the place ends at an f32
                     unsafe {
                         *black_box(&built)
-                            .walk(&schema, black_box(root_ptr))
+                            .walk_to_pointer(&schema, black_box(root_ptr))
                             .unwrap()
                             .deref::<f32>()
                     }
@@ -241,7 +241,7 @@ fn benches(criterion: &mut Criterion) {
                     // SAFETY: as above
                     unsafe {
                         *built
-                            .walk(&schema, black_box(root_ptr))
+                            .walk_to_pointer(&schema, black_box(root_ptr))
                             .unwrap()
                             .deref::<f32>()
                     }

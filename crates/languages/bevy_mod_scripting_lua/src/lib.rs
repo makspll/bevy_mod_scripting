@@ -10,9 +10,7 @@ use bevy_asset::AssetPath;
 use bevy_ecs::world::{Mut, WorldId};
 use bevy_log::trace;
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::{
-    InteropError, WorldExtensions, builtins::builtins, script_value::ScriptValue,
-};
+use bevy_mod_scripting_bindings::{CallError, FunctionScope, ScriptValue, WorldExtensions};
 use bevy_mod_scripting_core::{
     IntoScriptPluginParams, ScriptingPlugin,
     callbacks::ScriptCallbacks,
@@ -23,9 +21,12 @@ use bevy_mod_scripting_core::{
 };
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_world::ThreadWorldContainer;
-use bindings::script_value::LuaScriptValue;
+use bindings::{
+    reference::{in_callback, schema_of, with_frame},
+    script_value::{LuaFunctionCache, from_lua, into_lua, member_function},
+};
 pub use mlua;
-use mlua::{Function, IntoLua, Lua, MultiValue, Variadic};
+use mlua::{Function, Lua, MultiValue, Value};
 
 /// Bindings for lua.
 pub mod bindings;
@@ -115,12 +116,14 @@ fn register_plugin_globals(lua: &mut Lua) -> Result<(), mlua::Error> {
 
                                 let args = args
                                     .into_iter()
-                                    .map(LuaScriptValue)
-                                    .collect::<Variadic<_>>();
+                                    .map(|arg| into_lua(lua, arg))
+                                    .collect::<Result<MultiValue, _>>()?;
 
-                                func.call::<LuaScriptValue>(args)
-                                    .map_err(IntoInteropError::to_bms_error)
-                                    .map(ScriptValue::from)
+                                from_lua(
+                                    &func
+                                        .call::<Value>(args)
+                                        .map_err(IntoInteropError::to_bms_error)?,
+                                )
                             },
                         ),
                     )
@@ -140,12 +143,17 @@ impl Default for LuaScriptingPlugin {
                 supported_extensions: vec!["lua", "luau"],
                 // the builtins are the only globals, everything else is imported from namespaces
                 context_initializers: vec![|_script_id, context| {
-                    for (name, function) in builtins() {
-                        context
-                            .globals()
-                            .set(name, LuaScriptValue::from(ScriptValue::Function(function)))
-                            .map_err(IntoInteropError::to_bms_error)?;
-                    }
+                    with_frame(|_, script_schema| {
+                        let functions = &schema_of(script_schema)?.functions;
+                        for (name, id) in functions.in_scope(&FunctionScope::Builtin) {
+                            let function = member_function(context, functions, id, None)?;
+                            context
+                                .globals()
+                                .set(name.to_string(), function)
+                                .map_err(IntoInteropError::to_bms_error)?;
+                        }
+                        Ok(())
+                    })?;
                     register_plugin_globals(context).map_err(IntoInteropError::to_bms_error)?;
                     Ok(())
                 }],
@@ -175,7 +183,7 @@ fn load_lua_content_into_context(
     context_key: &ScriptAttachment,
     content: &[u8],
     world_id: WorldId,
-) -> Result<(), InteropError> {
+) -> Result<(), CallError> {
     let config = LuaScriptingPlugin::readonly_configuration(world_id);
     let initializers = config.context_initialization_callbacks;
     let pre_handling_initializers = config.pre_handling_callbacks;
@@ -187,10 +195,12 @@ fn load_lua_content_into_context(
         .iter()
         .try_for_each(|init| init(context_key, context))?;
 
-    context
-        .load(content)
-        .exec()
-        .map_err(IntoInteropError::to_bms_error)?;
+    in_callback(|| {
+        context
+            .load(content)
+            .exec()
+            .map_err(IntoInteropError::to_bms_error)
+    })?;
 
     Ok(())
 }
@@ -208,7 +218,7 @@ pub fn lua_context_load(
     context_key: &ScriptAttachment,
     content: &[u8],
     world_id: WorldId,
-) -> Result<LuaContext, InteropError> {
+) -> Result<LuaContext, CallError> {
     #[cfg(feature = "unsafe_lua_modules")]
     let mut context = LuaContext(unsafe { Lua::unsafe_new() });
     #[cfg(not(feature = "unsafe_lua_modules"))]
@@ -217,7 +227,7 @@ pub fn lua_context_load(
     context.set_app_data(LuaContextAppData {
         last_loaded_script_name: context_key.script().path().cloned(),
     });
-    context.set_app_data(bindings::script_value::LuaFunctionCache::default());
+    context.set_app_data(LuaFunctionCache::default());
 
     // some Lua versions seed `math.random` randomly per state, use a fixed seed so scripts are deterministic by default
     context
@@ -238,7 +248,7 @@ pub fn lua_context_reload(
     content: &[u8],
     old_ctxt: &mut LuaContext,
     world_id: WorldId,
-) -> Result<(), InteropError> {
+) -> Result<(), CallError> {
     load_lua_content_into_context(old_ctxt, context_key, content, world_id)?;
     Ok(())
 }
@@ -252,7 +262,7 @@ pub fn lua_handler(
     callback_label: &CallbackLabel,
     context: &mut LuaContext,
     world_id: WorldId,
-) -> Result<ScriptValue, bevy_mod_scripting_bindings::InteropError> {
+) -> Result<ScriptValue, CallError> {
     let config = LuaScriptingPlugin::readonly_configuration(world_id);
 
     config
@@ -273,28 +283,28 @@ pub fn lua_handler(
         }
     };
 
-    let input = MultiValue::from_vec(
-        args.into_iter()
-            .map(|arg| LuaScriptValue::from(arg).into_lua(context))
-            .collect::<Result<_, _>>()
-            .map_err(IntoInteropError::to_bms_error)?,
-    );
+    let input = args
+        .into_iter()
+        .map(|arg| into_lua(context, arg))
+        .collect::<Result<MultiValue, _>>()?;
 
-    let out = handler
-        .call::<LuaScriptValue>(input)
-        .map_err(IntoInteropError::to_bms_error)?;
+    let out = in_callback(|| {
+        handler
+            .call::<Value>(input)
+            .map_err(IntoInteropError::to_bms_error)
+    })?;
 
-    Ok(out.into())
+    from_lua(&out)
 }
 
-/// A trait to convert between mlua::Error and InteropError
+/// A trait to convert between mlua::Error and CallError
 pub trait IntoInteropError {
-    /// Convert into InteropError
-    fn to_bms_error(self) -> InteropError;
+    /// Convert into CallError
+    fn to_bms_error(self) -> CallError;
 }
 
 impl IntoInteropError for mlua::Error {
-    fn to_bms_error(self) -> InteropError {
+    fn to_bms_error(self) -> CallError {
         match self {
             mlua::Error::CallbackError { traceback, cause }
                 if matches!(cause.as_ref(), mlua::Error::ExternalError(_)) =>
@@ -302,26 +312,28 @@ impl IntoInteropError for mlua::Error {
                 let inner = cause.deref().clone();
                 inner.to_bms_error().with_context(traceback)
             }
-            e => {
-                if let Some(inner) = e.downcast_ref::<InteropError>() {
-                    inner.clone()
-                } else {
-                    InteropError::external(e)
-                }
+            // a busy context is retried by the caller, which tells it apart by its kind
+            mlua::Error::ExternalError(ref error)
+                if error
+                    .downcast_ref::<CallError>()
+                    .is_some_and(CallError::is_context_busy) =>
+            {
+                CallError::context_busy(error.to_string())
             }
+            e => CallError::external(e),
         }
     }
 }
 
-/// A trait to convert between InteropError and mlua::Error
+/// A trait to convert between CallError and mlua::Error
 pub trait IntoMluaError {
     /// Convert into mlua::Error
     fn to_lua_error(self) -> mlua::Error;
 }
 
-impl<T: Into<InteropError>> IntoMluaError for T {
+impl<T: Into<CallError>> IntoMluaError for T {
     fn to_lua_error(self) -> mlua::Error {
-        let error: InteropError = self.into();
+        let error: CallError = self.into();
         mlua::Error::external(error)
     }
 }
@@ -331,7 +343,6 @@ mod test {
     use ::bevy_asset::Handle;
     use bevy_ecs::entity::Entity;
     use bevy_mod_scripting_asset::LanguageExtensions;
-    use mlua::Value;
 
     use super::*;
 
@@ -404,9 +415,18 @@ mod test {
     /// freeing Lua values held by the allocated value from inside Lua's garbage collector.
     #[test]
     fn allocated_values_holding_lua_values_can_be_freed_by_lua_gc() {
-        use bevy_mod_scripting_bindings::ReflectReference;
-        use bindings::{reference::LuaReflectReference, script_value::LuaScriptValue};
-        use mlua::{FromLua, IntoLua};
+        use bevy_ecs::{reflect::AppTypeRegistry, world::World};
+        use bevy_mod_scripting_bindings::{Reference, ScriptSchema};
+        use bindings::reference::LuaReflectReference;
+        use mlua::IntoLua;
+
+        let mut world = World::default();
+        world
+            .get_resource_or_init::<AppTypeRegistry>()
+            .write()
+            .register::<ScriptValue>();
+        ScriptSchema::freeze(&mut world);
+        let schema = world.resource::<ScriptSchema>().schema.clone();
 
         let lua = Lua::new();
         // dropped with the Lua function, which our value must release first
@@ -417,8 +437,8 @@ mod test {
             let function = lua
                 .create_function(move |_, ()| Ok(std::sync::Arc::strong_count(&captured)))
                 .unwrap();
-            let value = LuaScriptValue::from_lua(Value::Function(function), &lua).unwrap();
-            let reference = ReflectReference::new_allocated(ScriptValue::from(value));
+            let value = from_lua(&Value::Function(function)).unwrap();
+            let reference = Reference::allocated(value, &schema).unwrap();
             let userdata = LuaReflectReference(reference).into_lua(&lua).unwrap();
             lua.globals().set("held", userdata).unwrap();
             lua.globals().set("held", Value::Nil).unwrap();

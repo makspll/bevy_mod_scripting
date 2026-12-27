@@ -153,7 +153,7 @@ impl Time<Fixed> {
     remote,
     name = "world_time_functions",
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    unregistered
+    in_namespace = "bms.world"
 )]
 impl World {
     /// The default clock: in Update it advances by the frame time, in FixedUpdate by the fixed timestep.

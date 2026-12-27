@@ -1,7 +1,7 @@
 //! Script bindings for bevy assets: loading, handles and adding assets.
 //!
-//! Every asset type has `load`, `add_asset` and `get_asset`, i.e. `Image.load(path)`, which are documented with the
-//! type's own handle, i.e. `Handle<Image>`. The same functions exist on `world`, taking the asset type as an argument.
+//! Every asset type has `load`, `add_asset`, `get_asset` and `has_asset`, i.e. `Image.load(path)`, which are documented
+//! with the type's own handle, i.e. `Handle<Image>`. `world` has the functions for any handle, i.e. `is_loaded`.
 
 use std::any::TypeId;
 
@@ -254,7 +254,7 @@ fn typed_handle_reference(
     remote,
     name = "world_asset_functions",
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    unregistered
+    in_namespace = "bms.world"
 )]
 impl World {
     /// Whether the asset and all of its dependencies are loaded.

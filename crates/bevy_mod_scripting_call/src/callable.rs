@@ -1,6 +1,7 @@
 //! Functions callable by scripts.
 
 use crate::{Args, CallError, Reprs, Sink};
+use std::any::Any;
 use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_schema::Schema;
 use bevy_mod_scripting_world::WorldGuard;
@@ -84,5 +85,11 @@ pub trait Callable: Send + Sync + 'static {
     fn resolve(&self, schema: &Schema) -> Result<(), CallError> {
         let _ = schema;
         Ok(())
+    }
+
+    /// The function as [`Any`], for a language to recognise its own functions coming back (a Lua function handed back
+    /// to Lua as itself). `None` by default.
+    fn as_any(&self) -> Option<&dyn Any> {
+        None
     }
 }

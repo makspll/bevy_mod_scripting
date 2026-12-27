@@ -1,4 +1,4 @@
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 function on_test()
     -- bevy types are grouped by category
     local transform = world.get_type_by_name("bevy_transform::components::transform::Transform")
@@ -7,7 +7,7 @@ function on_test()
     assert(entity:namespace() == "ecs", "got: " .. entity:namespace())
 
     -- BMS' own types live in the `bms` namespace
-    assert(world.get_type_by_name("bevy_mod_scripting_bindings::query::ScriptTypeRegistration"):namespace() == "bms")
+    assert(world.get_type_by_name("bevy_mod_scripting_bindings::query::ScriptQueryBuilder"):namespace() == "bms")
     assert(world.get_type_by_name("bevy_mod_scripting_script::ScriptAttachment"):namespace() == "bms")
     assert(world.get_type_by_name("bevy_mod_scripting_bindings::script_component::DynamicComponent"):namespace() == "bms")
 

@@ -1,8 +1,8 @@
-//! Typed calls in Lua, see [`bevy_mod_scripting_bindings::native`].
+//! Calls from Lua into Rust, over the call protocol ([`Callable`]).
 //!
-//! Registered functions are raw C closures ([`native_function`]) reading their arguments straight off the stack
-//! ([`LuaArgs`]): numbers and booleans without mlua, anything else through it. Arguments stay on the stack for the whole call,
-//! so the values borrowed from them can't be collected.
+//! Registered functions are raw C closures ([`native_function`]) lending their arguments straight off the stack
+//! ([`LuaArgs`]): numbers, booleans and strings without mlua, anything else through it. Arguments stay on the stack for
+//! the whole call, so the values borrowed from them can't be collected. Results are written by [`LuaReturn`].
 //!
 //! Lua errors are `longjmp`s (C++ exceptions on Luau), which must not skip Rust destructors. So every Lua API call which can
 //! raise runs while no Rust value with a destructor is alive in the frames it would skip: in protected mode (making
@@ -33,24 +33,26 @@
 #![allow(unsafe_code)]
 
 use std::{
+    cell::OnceCell,
     ffi::c_void,
     mem::ManuallyDrop,
     os::raw::c_int,
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
 };
 
 use bevy_mod_scripting_bindings::{
-    DynamicScriptFunction, InteropError, ScriptValue, dispatch,
-    native::{ArgSource, ReturnSink},
+    Arg, ArgTable, ArgVisitor, Args, Bound, CallError, Callable, ListSink, MapSink, Reference, Sink,
+    TypeIndex, call_bound,
 };
 use bevy_mod_scripting_bindings_domain::ScriptOperatorNames;
-use bevy_mod_scripting_world::ThreadWorldContainer;
-use mlua::{FromLua, IntoLua, IntoLuaMulti, Lua, MultiValue, ffi, state::RawLua};
+use mlua::{FromLua, IntoLua, Lua, MultiValue, ffi, state::RawLua};
 
-use super::script_value::{
-    LUA_CALLER_CONTEXT, LuaFunctionReturn, LuaScriptValue, add_call_location,
+use super::{
+    reference::{LuaReflectReference, schema_of, value_function, with_frame},
+    script_value::{LuaSink, TableDepth, with_value},
 };
-use crate::{IntoInteropError, IntoMluaError};
+use crate::{IntoInteropError, IntoMluaError, LuaContextAppData};
 
 /// Its address keys the metatable of function holders in the registry
 static HOLDER_METATABLE: u8 = 0;
@@ -105,17 +107,6 @@ unsafe fn with_raw<R>(l: *mut ffi::lua_State, f: impl FnOnce(&Lua, &RawLua) -> R
     // Safety: every state BMS calls into is made by mlua, which outlives the call
     let lua = unsafe { Lua::get_or_init_from_ptr(l) };
     lua.exec_raw_lua(|raw| f(lua, raw))
-}
-
-/// The value at `idx` of `l` as a script value through mlua.
-unsafe fn value_at(
-    raw: &RawLua,
-    l: *mut ffi::lua_State,
-    idx: c_int,
-) -> Result<ScriptValue, InteropError> {
-    unsafe { at_index::<LuaScriptValue>(raw, l, idx) }
-        .map(|v| v.0)
-        .map_err(IntoInteropError::to_bms_error)
 }
 
 /// The value at `idx` of `l` converted by mlua, which works on the stack of `raw`'s state. `[-0, +0, m]` on `l`.
@@ -176,7 +167,7 @@ unsafe fn push_with_mlua(
 /// ```text
 /// [.., arg 0 (first), arg 1 (first + 1), .., arg len-1 (first + len - 1)]
 /// ```
-/// Argument `i` (0-based, as [`ArgSource`] counts) is at absolute index `first + i`, see [`LuaArgs::idx`]. Nothing is pushed
+/// Argument `i` (0-based, as [`Args`] counts) is at absolute index `first + i`, see [`LuaArgs::idx`]. Nothing is pushed
 /// or popped below them during the call, so the indices stay valid.
 pub(crate) struct LuaArgs<'a> {
     l: *mut ffi::lua_State,
@@ -194,49 +185,184 @@ impl LuaArgs<'_> {
     }
 }
 
-// Safety: scalars are read from the values on the stack, as they are
-unsafe impl ArgSource for LuaArgs<'_> {
+impl Args for LuaArgs<'_> {
     fn len(&self) -> usize {
         self.len
     }
 
-    fn number(&self, i: usize) -> Option<f64> {
-        // Safety: the index is on the stack
-        unsafe {
-            (ffi::lua_type(self.l, self.idx(i)) == ffi::LUA_TNUMBER)
-                .then(|| ffi::lua_tonumber(self.l, self.idx(i)))
+    fn with_arg(&self, i: usize, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+        if i >= self.len {
+            return Err(CallError::ArgumentCount {
+                expected: i + 1,
+                received: self.len,
+            });
         }
+        // Safety: the index is on the stack
+        unsafe { with_stack_value(self.l, self.idx(i), self.raw, visit) }
     }
+}
 
-    fn integer(&self, i: usize) -> Option<i64> {
-        #[cfg(any(feature = "lua54", feature = "lua53", feature = "luau"))]
-        // Safety: the index is on the stack
-        unsafe {
-            (ffi::lua_isinteger(self.l, self.idx(i)) != 0)
-                .then(|| ffi::lua_tointeger(self.l, self.idx(i)) as i64)
-        }
-        #[cfg(not(any(feature = "lua54", feature = "lua53", feature = "luau")))]
-        {
-            let _ = i;
-            None
-        }
-    }
-
-    fn boolean(&self, i: usize) -> Option<bool> {
-        // Safety: the index is on the stack
-        unsafe {
-            (ffi::lua_type(self.l, self.idx(i)) == ffi::LUA_TBOOLEAN)
-                .then(|| ffi::lua_toboolean(self.l, self.idx(i)) != 0)
-        }
-    }
-
-    fn script_value(&self, i: usize) -> Result<ScriptValue, InteropError> {
-        // Safety: the index is on the stack
-        unsafe {
-            match self.raw {
-                Some(raw) => value_at(raw, self.l, self.idx(i)),
-                None => with_raw(self.l, |_, raw| value_at(raw, self.l, self.idx(i))),
+/// Lends the value at the absolute index `idx` of `l` to `visit`: scalars, strings and tables read in place (no
+/// conversions, which raise), anything else through mlua. `[-0, +0, -]`, nothing which raises.
+#[allow(
+    clippy::unnecessary_cast,
+    reason = "Lua's integer type differs between Lua versions"
+)]
+unsafe fn with_stack_value(
+    l: *mut ffi::lua_State,
+    idx: c_int,
+    raw: Option<&RawLua>,
+    visit: &mut ArgVisitor<'_>,
+) -> Result<(), CallError> {
+    unsafe {
+        match ffi::lua_type(l, idx) {
+            ffi::LUA_TNIL | ffi::LUA_TNONE => visit(Arg::Unit),
+            ffi::LUA_TBOOLEAN => visit(Arg::Bool(ffi::lua_toboolean(l, idx) != 0)),
+            #[cfg(any(feature = "lua54", feature = "lua53", feature = "luau"))]
+            ffi::LUA_TNUMBER if ffi::lua_isinteger(l, idx) != 0 => {
+                visit(Arg::Integer(ffi::lua_tointeger(l, idx) as i64))
             }
+            ffi::LUA_TNUMBER => visit(Arg::Float(ffi::lua_tonumber(l, idx))),
+            ffi::LUA_TSTRING => {
+                let mut len = 0;
+                let data = ffi::lua_tolstring(l, idx, &mut len);
+                let bytes = std::slice::from_raw_parts(data as *const u8, len);
+                let string = std::str::from_utf8(bytes)
+                    .map_err(|_| CallError::str("a Lua string isn't valid UTF-8"))?;
+                visit(Arg::Str(string))
+            }
+            ffi::LUA_TTABLE => {
+                // released once the table, and what's nested in it, is read
+                let _depth = TableDepth::enter()?;
+                visit(Arg::Table(&StackTable {
+                    l,
+                    idx,
+                    raw,
+                    table: OnceCell::new(),
+                }))
+            }
+            _ => {
+                let value = |raw: &RawLua| {
+                    at_index::<mlua::Value>(raw, l, idx).map_err(IntoInteropError::to_bms_error)
+                };
+                let value = match raw {
+                    Some(raw) => value(raw),
+                    None => with_raw(l, |_, raw| value(raw)),
+                }?;
+                with_value(&value, visit)
+            }
+        }
+    }
+}
+
+/// A table argument read in place on the stack, at the absolute index `idx`, with raw accesses (no metamethods).
+/// Elements are pushed above everything else for the visit and popped after it.
+struct StackTable<'a> {
+    l: *mut ffi::lua_State,
+    idx: c_int,
+    raw: Option<&'a RawLua>,
+    /// the table as mlua's, made on the first string key (see [`ArgTable::with_key`])
+    table: OnceCell<mlua::Table>,
+}
+
+impl StackTable<'_> {
+    /// Visits the value on the top unless it's nil, then pops it: `[.., v] -> [..]`.
+    unsafe fn visit_top(&self, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            let result = match ffi::lua_type(self.l, top) {
+                ffi::LUA_TNIL => Ok(false),
+                _ => with_stack_value(self.l, top, self.raw, visit).map(|()| true),
+            };
+            ffi::lua_pop(self.l, 1);
+            result
+        }
+    }
+}
+
+impl ArgTable for StackTable<'_> {
+    fn len(&self) -> usize {
+        // Safety: a table, the raw length doesn't raise
+        unsafe { ffi::lua_rawlen(self.l, self.idx) }
+    }
+
+    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+        // Safety: raw gets don't raise; the element is popped by `visit_top`
+        unsafe {
+            if ffi::lua_checkstack(self.l, 1) == 0 {
+                return Err(CallError::str("stack overflow"));
+            }
+            ffi::lua_rawgeti(self.l, self.idx, index as ffi::lua_Integer + 1);
+            self.visit_top(visit)
+        }
+    }
+
+    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+        // Safety: pushing scalars and raw gets don't raise; the element is popped by `visit_top`
+        unsafe {
+            if ffi::lua_checkstack(self.l, 2) == 0 {
+                return Err(CallError::str("stack overflow"));
+            }
+            match key {
+                Arg::Integer(key) => ffi::lua_pushinteger(self.l, key as ffi::lua_Integer),
+                Arg::Float(key) => ffi::lua_pushnumber(self.l, key),
+                Arg::Bool(key) => ffi::lua_pushboolean(self.l, key as c_int),
+                // pushing a string allocates, which raises: through mlua, in protected mode
+                Arg::Str(key) => {
+                    let value = |raw: &RawLua| {
+                        let table = match self.table.get() {
+                            Some(table) => table,
+                            None => {
+                                let table = at_index::<mlua::Table>(raw, self.l, self.idx)
+                                    .map_err(IntoInteropError::to_bms_error)?;
+                                self.table.get_or_init(|| table)
+                            }
+                        };
+                        table
+                            .raw_get::<mlua::Value>(key)
+                            .map_err(IntoInteropError::to_bms_error)
+                    };
+                    let value = match self.raw {
+                        Some(raw) => value(raw),
+                        None => with_raw(self.l, |_, raw| value(raw)),
+                    }?;
+                    return match value {
+                        mlua::Value::Nil => Ok(false),
+                        value => with_value(&value, visit).map(|()| true),
+                    };
+                }
+                _ => return Ok(false),
+            }
+            ffi::lua_rawget(self.l, self.idx);
+            self.visit_top(visit)
+        }
+    }
+
+    fn for_each(
+        &self,
+        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
+    ) -> Result<(), CallError> {
+        // Safety: `lua_next` only raises on keys not in the table, the visits don't change it; keys are only read in
+        // place (never converted, which would confuse `lua_next`)
+        unsafe {
+            if ffi::lua_checkstack(self.l, 3) == 0 {
+                return Err(CallError::str("stack overflow"));
+            }
+            // [.., nil] -> lua_next -> [.., key, value]
+            ffi::lua_pushnil(self.l);
+            while ffi::lua_next(self.l, self.idx) != 0 {
+                let top = ffi::lua_gettop(self.l);
+                let result = with_stack_value(self.l, top - 1, self.raw, &mut |key| {
+                    with_stack_value(self.l, top, self.raw, &mut |value| visit(key, value))
+                });
+                if let Err(error) = result {
+                    ffi::lua_pop(self.l, 2);
+                    return Err(error);
+                }
+                // keeps the key for the next step: [.., key, value] -> [.., key]
+                ffi::lua_pop(self.l, 1);
+            }
+            Ok(())
         }
     }
 }
@@ -248,79 +374,127 @@ enum Pending {
     Number(f64),
     Integer(i64),
     Boolean(bool),
-    Value(ScriptValue),
+    Value(mlua::Value),
+    Values(MultiValue),
 }
 
-/// The result of a typed call, kept until the call is over, see [`LuaReturn::prepare`].
-pub(crate) struct LuaReturn {
+/// The result of a call, kept until the call is over: scalars as they are, anything else made a Lua value right away
+/// (by mlua, which raises nothing). See [`LuaReturn::finish`].
+pub(crate) struct LuaReturn<'lua> {
+    lua: &'lua Lua,
     pending: Pending,
+    error: Option<CallError>,
 }
 
-impl LuaReturn {
-    fn new() -> Self {
+impl<'lua> LuaReturn<'lua> {
+    fn new(lua: &'lua Lua) -> Self {
         Self {
+            lua,
             pending: Pending::Nothing,
+            error: None,
         }
     }
 
-    /// Makes what pushing the result needs (mlua values), while Rust values may still be around. `[-0, +0, -]`.
-    unsafe fn prepare(self, l: *mut ffi::lua_State) -> Result<Ready, InteropError> {
-        // Safety: `l` is the state of the call
-        match self.pending {
-            // only script values need mlua
-            Pending::Value(_) => unsafe { with_raw(l, |lua, _| self.prepare_with(lua)) },
-            _ => self.prepare_plain(),
+    /// The result, ready to be pushed once every other Rust value of the call is gone.
+    fn finish(self) -> Result<Ready, CallError> {
+        if let Some(error) = self.error {
+            return Err(error);
         }
-    }
-
-    /// [`Self::prepare`] of results which aren't script values: no mlua needed.
-    fn prepare_plain(self) -> Result<Ready, InteropError> {
         Ok(match self.pending {
-            Pending::Nothing | Pending::Value(_) => Ready::Nothing,
+            Pending::Nothing => Ready::Nothing,
             Pending::Number(n) => Ready::Number(n),
             Pending::Integer(i) => Ready::Integer(i),
             Pending::Boolean(b) => Ready::Boolean(b),
+            Pending::Value(value) => Ready::Value(value),
+            Pending::Values(values) => Ready::Values(values),
         })
     }
 
-    /// [`Self::prepare`] with mlua already at hand.
-    fn prepare_with(self, lua: &Lua) -> Result<Ready, InteropError> {
-        Ok(match self.pending {
-            // a tuple is several values, anything else one, without a `MultiValue`
-            Pending::Value(value @ ScriptValue::Tuple(_)) => Ready::Values(
-                LuaFunctionReturn(value)
-                    .into_lua_multi(lua)
-                    .map_err(IntoInteropError::to_bms_error)?,
-            ),
-            Pending::Value(value) => Ready::Value(
-                LuaScriptValue(value)
-                    .into_lua(lua)
-                    .map_err(IntoInteropError::to_bms_error)?,
-            ),
-            _ => return self.prepare_plain(),
-        })
+    /// Writes the result through a [`LuaSink`] of results.
+    fn values(
+        &mut self,
+        write: impl FnOnce(&mut LuaSink<'lua>) -> Result<(), CallError>,
+    ) -> Result<(), CallError> {
+        let mut sink = LuaSink::results(self.lua);
+        write(&mut sink)?;
+        // one value without a `MultiValue`, which allocates
+        self.pending = match sink.is_single() {
+            true => Pending::Value(sink.into_value()?),
+            false => Pending::Values(sink.into_values()?),
+        };
+        Ok(())
+    }
+
+    /// [`Self::values`] of writes which can't fail in the protocol: the error is returned by [`Self::finish`].
+    fn value(&mut self, write: impl FnOnce(&mut LuaSink<'lua>)) {
+        if let Err(error) = self.values(|sink| {
+            write(sink);
+            Ok(())
+        }) {
+            self.error.get_or_insert(error);
+        }
     }
 }
 
-// Safety: keeps exactly the value it's given, until it's pushed
-unsafe impl ReturnSink for LuaReturn {
-    fn unit(&mut self) {}
-
-    fn number(&mut self, n: f64) {
-        self.pending = Pending::Number(n);
+impl Sink for LuaReturn<'_> {
+    fn unit(&mut self) {
+        self.pending = Pending::Nothing;
     }
 
-    fn integer(&mut self, i: i64) {
-        self.pending = Pending::Integer(i);
+    fn bool(&mut self, value: bool) {
+        self.pending = Pending::Boolean(value);
     }
 
-    fn boolean(&mut self, b: bool) {
-        self.pending = Pending::Boolean(b);
+    fn integer(&mut self, value: i64) {
+        self.pending = Pending::Integer(value);
     }
 
-    fn script_value(&mut self, value: ScriptValue) -> Result<(), InteropError> {
-        self.pending = Pending::Value(value);
-        Ok(())
+    fn float(&mut self, value: f64) {
+        self.pending = Pending::Number(value);
+    }
+
+    fn str(&mut self, value: &str) {
+        self.value(|sink| sink.str(value));
+    }
+
+    fn reference(&mut self, reference: Reference) {
+        self.value(|sink| sink.reference(reference));
+    }
+
+    fn type_index(&mut self, type_index: TypeIndex) {
+        self.value(|sink| sink.type_index(type_index));
+    }
+
+    fn variant(&mut self, type_index: TypeIndex, variant_index: u32) {
+        self.value(|sink| sink.variant(type_index, variant_index));
+    }
+
+    fn function(&mut self, function: Arc<dyn Callable>) {
+        self.value(|sink| sink.function(function));
+    }
+
+    fn list(
+        &mut self,
+        size_hint: usize,
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
+    ) -> Result<(), CallError> {
+        self.values(|sink| sink.list(size_hint, fill))
+    }
+
+    fn map(
+        &mut self,
+        size_hint: usize,
+        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
+    ) -> Result<(), CallError> {
+        self.values(|sink| sink.map(size_hint, fill))
+    }
+
+    fn multiple(
+        &mut self,
+        size_hint: usize,
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
+    ) -> Result<(), CallError> {
+        self.values(|sink| sink.multiple(size_hint, fill))
     }
 }
 
@@ -432,15 +606,18 @@ unsafe extern "C-unwind" fn holder_gc(l: *mut ffi::lua_State) -> c_int {
 const HOLDER_ALIVE: usize = 0;
 const HOLDER_DEAD: usize = 1;
 
+/// A function and what it's bound to (passed as its first argument), see [`call_bound`].
+type HeldFunction = (Arc<dyn Callable>, Option<Bound>);
+
 /// Function holders: a function and whether it was collected already.
 #[repr(C)]
 struct Holder {
     state: usize,
-    function: ManuallyDrop<DynamicScriptFunction>,
+    function: ManuallyDrop<HeldFunction>,
 }
 
 /// The function of a holder, `None` once it was collected.
-unsafe fn holder_function<'a>(block: *mut c_void) -> Option<&'a DynamicScriptFunction> {
+unsafe fn holder_function<'a>(block: *mut c_void) -> Option<&'a HeldFunction> {
     // Safety: holders are `Holder`s, initialised when they're made
     let holder = unsafe { &*(align_up(block as *mut u8) as *const Holder) };
     (holder.state == HOLDER_ALIVE).then(|| &*holder.function)
@@ -461,7 +638,7 @@ unsafe fn drop_holder(base: *mut u8) {
 /// Pushes a holder of a clone of the function. `[-0, +1, m]`: protected mode only.
 ///
 /// Callers keep their Rust values outside of protected mode: a raise skips the destructors of this frame and its callers'.
-unsafe fn push_holder(l: *mut ffi::lua_State, function: &DynamicScriptFunction) {
+unsafe fn push_holder(l: *mut ffi::lua_State, function: &HeldFunction) {
     unsafe {
         // [.., h]
         let block = new_holder_userdata(l, size_of::<Holder>() + ALIGN - 1);
@@ -491,12 +668,14 @@ unsafe fn push_holder(l: *mut ffi::lua_State, function: &DynamicScriptFunction) 
     }
 }
 
-/// A Lua function calling the typed entry of `function`, see the [module docs](self): a C closure of [`native_entry`] whose
-/// upvalue 1 is the holder of `function`.
+/// A Lua function calling `function` (with `bound` first, if given), see the [module docs](self): a C closure of
+/// [`native_entry`] whose upvalue 1 is the holder of `function`.
 pub(crate) fn native_function(
     lua: &Lua,
-    function: DynamicScriptFunction,
+    function: Arc<dyn Callable>,
+    bound: Option<Bound>,
 ) -> mlua::Result<mlua::Function> {
+    let function: HeldFunction = (function, bound);
     // Safety: protected mode, the stack guard of `exec_raw` keeps the stack balanced, `function` is dropped outside of it
     unsafe {
         lua.exec_raw((), |l| {
@@ -517,28 +696,14 @@ unsafe extern "C-unwind" fn native_entry(l: *mut ffi::lua_State) -> c_int {
         };
         // the index of the top is the number of values
         let len = ffi::lua_gettop(l) as usize;
-        call_holder(l, function, 1, len)
+        let (function, bound) = function;
+        run(l, || call(l, &**function, *bound, 1, len))
     }
 }
 
-/// Calls `function` with the `len` values from the absolute index `first` up as arguments, pushes its results and returns
-/// how many, raises its errors. `[-0, +n, e]`, for C functions to return directly: Lua takes the top `n` values as results.
-///
-/// ```text
-/// [.., a1 (first), .., alen]  ->  [.., a1, .., alen, r1 .. rn]
-/// ```
-unsafe fn call_holder(
-    l: *mut ffi::lua_State,
-    function: &DynamicScriptFunction,
-    first: c_int,
-    len: usize,
-) -> c_int {
-    // Safety: the arguments are on the stack
-    unsafe { run(l, || call(l, function, first, len)) }
-}
-
-/// Runs `f`, then pushes its result or raises its error, once nothing of it is left to drop. `[-0, +n, e]`, returns `n`.
-unsafe fn run(l: *mut ffi::lua_State, f: impl FnOnce() -> Result<Ready, InteropError>) -> c_int {
+/// Runs `f`, then pushes its result or raises its error, once nothing of it is left to drop. `[-0, +n, e]`, returns `n`,
+/// for C functions to return directly: Lua takes the top `n` values as results.
+unsafe fn run(l: *mut ffi::lua_State, f: impl FnOnce() -> Result<Ready, CallError>) -> c_int {
     let ready = match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(ready)) => ready,
         // Safety: the error is moved into the raised value
@@ -582,47 +747,92 @@ unsafe fn resume_panic(l: *mut ffi::lua_State, payload: Box<dyn std::any::Any + 
     }
 }
 
-/// Calls `function` with the `len` values from the absolute index `first` up as arguments (see [`LuaArgs`]).
+/// Calls `function` (with `bound` first, if given) with the `len` values from the absolute index `first` up as
+/// arguments (see [`LuaArgs`]), in a frame of the running script's world.
 ///
 /// `[-0, +0, -]`: returns the result to push. The arguments stay where they are.
 unsafe fn call(
     l: *mut ffi::lua_State,
-    function: &DynamicScriptFunction,
+    function: &dyn Callable,
+    bound: Option<Bound>,
     first: c_int,
     len: usize,
-) -> Result<Ready, InteropError> {
-    // whether an argument goes the slow way (anything but numbers, booleans and nil): mlua is then locked once for the
-    // whole call instead of once per argument (the lock is reentrant, callbacks into Lua lock it again)
+) -> Result<Ready, CallError> {
+    // whether an argument goes the slow way (anything but numbers, booleans, strings and nil): mlua is then locked once
+    // for the whole call instead of once per argument (the lock is reentrant, callbacks into Lua lock it again)
     let needs_mlua = (0..len).any(|i| {
         // Safety: the index is on the stack
         !matches!(
             unsafe { ffi::lua_type(l, first + i as c_int) },
-            ffi::LUA_TNUMBER | ffi::LUA_TBOOLEAN | ffi::LUA_TNIL
+            ffi::LUA_TNUMBER | ffi::LUA_TBOOLEAN | ffi::LUA_TNIL | ffi::LUA_TSTRING
         )
     });
-    let run = |lua: Option<&Lua>, raw: Option<&RawLua>| {
-        let args = LuaArgs { l, first, len, raw };
-        let mut ret = LuaReturn::new();
-        function.call_with(&args, &mut ret, LUA_CALLER_CONTEXT)?;
-        match lua {
-            Some(lua) => ret.prepare_with(lua),
-            // Safety: `l` is the state of the call
-            None => unsafe { ret.prepare(l) },
-        }
+    // Safety: every state BMS calls into is made by mlua, which outlives the call
+    let lua = unsafe { Lua::get_or_init_from_ptr(l) };
+    let run = |raw: Option<&RawLua>| {
+        with_frame(|frame, _| {
+            let mut args = LuaArgs { l, first, len, raw };
+            // `SimpleEnum.Struct:new{..}` passes the variant the function is bound to again, as `self`
+            if let Some(bound) = bound
+                && len > 0
+                && is_bound_itself(&args, bound)?
+            {
+                args.first += 1;
+                args.len -= 1;
+            }
+            let mut ret = LuaReturn::new(lua);
+            match bound {
+                Some(bound) => call_bound(function, frame, bound, &args, &mut ret)?,
+                None => function.call(frame, &args, &mut ret)?,
+            }
+            ret.finish()
+        })
     };
     match needs_mlua {
         // Safety: `l` is the state of the call
-        true => unsafe { with_raw(l, |lua, raw| run(Some(lua), Some(raw))) },
-        false => run(None, None),
+        true => unsafe { with_raw(l, |_, raw| run(Some(raw))) },
+        false => run(None),
     }
 }
 
-/// Raises `error` as a Lua error. `[-0, +1, e]`, never returns: `[..] -> [.., error]`, raised.
-unsafe fn raise(l: *mut ffi::lua_State, mut error: InteropError) -> ! {
+/// Whether the first argument is the type or variant `bound` itself, as a call with `:` passes it.
+fn is_bound_itself(args: &LuaArgs<'_>, bound: Bound) -> Result<bool, CallError> {
+    let mut is_bound = false;
+    args.with_arg(0, &mut |arg| {
+        is_bound = match (arg, bound) {
+            (Arg::Type(type_index), Bound::Type(bound)) => type_index == bound,
+            (Arg::Variant(type_index, variant_index), Bound::Variant(bound)) => {
+                type_index == bound.type_index && variant_index == bound.variant_index
+            }
+            _ => false,
+        };
+        Ok(())
+    })?;
+    Ok(is_bound)
+}
+
+/// Raises `error` as a Lua error, with where in the script the call failed. `[-0, +1, e]`, never returns:
+/// `[..] -> [.., error]`, raised.
+unsafe fn raise(l: *mut ffi::lua_State, error: CallError) -> ! {
     unsafe {
         let line = caller_line(l);
         let failed = push_with_mlua(l, move |lua, raw| {
-            add_call_location(lua, &mut error, || line);
+            let error = match line {
+                Some(line) => {
+                    let script = lua.app_data_ref::<LuaContextAppData>().and_then(|data| {
+                        data.last_loaded_script_name
+                            .as_ref()
+                            .map(|name| name.to_string())
+                    });
+                    error.with_context(match script {
+                        Some(script) => {
+                            format!("in language: Lua, in script: {script}, at line: {line}")
+                        }
+                        None => format!("in language: Lua, at line: {line}"),
+                    })
+                }
+                None => error,
+            };
             error.to_lua_error().push_into_stack(raw)?;
             Ok(1)
         })
@@ -683,8 +893,9 @@ pub(crate) fn reference_operator_function(operator: ScriptOperatorNames) -> ffi:
     )
 }
 
-/// Operators of references, i.e. `t.translation + v` or `-t.translation`: the operator's function of the reference operand
-/// (see [`dispatch::binary_function`]) is called with the operands as they are on the stack, the reference first.
+/// Operators of references, i.e. `t.translation + v` or `-t.translation`: the operator's function of the reference
+/// operand's type (`add`, or the reflected `rsub` for `2 - v`, see [`ScriptOperatorNames`]) is called with the operands
+/// as they are on the stack, the reference first.
 ///
 /// Called with `[a (1), b (2)]` for binary operators, `[b, a]` when the reference is `b`; `[a (1), ..]` for unary ones.
 /// Also called by [`comparison`] on its own stack.
@@ -701,44 +912,42 @@ unsafe extern "C-unwind" fn reference_operator<const OPERATOR: ffi::lua_Integer>
         ffi::lua_settop(l, len);
         run(l, || {
             let operator = operator_from_index(OPERATOR)?;
-            let world = ThreadWorldContainer::try_get_context()?.world;
             let (function, on_left) = with_raw(l, |_, raw| {
                 let reference = |idx| {
-                    at_index::<mlua::UserDataRef<super::reference::LuaReflectReference>>(
-                        raw, l, idx,
-                    )
-                    .ok()
+                    at_index::<mlua::UserDataRef<LuaReflectReference>>(raw, l, idx)
+                        .ok()
+                        .map(|reference| reference.0.place().end_type())
                 };
-                if unary {
-                    let receiver =
-                        reference(1).ok_or_else(|| InteropError::str("expected a reference"))?;
-                    return dispatch::unary_function(
-                        world,
-                        operator,
-                        &receiver.0,
-                        LUA_CALLER_CONTEXT,
-                    )
-                    .map(|function| (function, true));
-                }
-                let (receiver, on_left) = match reference(1) {
-                    Some(receiver) => (receiver, true),
-                    None => match reference(2) {
+                let (receiver, on_left) = match (reference(1), unary) {
+                    (Some(receiver), _) => (receiver, true),
+                    (None, true) => return Err(CallError::str("expected a reference")),
+                    (None, false) => match reference(2) {
                         Some(receiver) => (receiver, false),
                         None => {
-                            return Err(InteropError::str(
+                            return Err(CallError::str(
                                 "neither operand of this operator is a value",
                             ));
                         }
                     },
                 };
-                dispatch::binary_function(world, operator, &receiver.0, on_left, LUA_CALLER_CONTEXT)
-                    .map(|function| (function, on_left))
+                let name = match on_left {
+                    true => operator.script_function_name(),
+                    false => operator
+                        .reflected_script_function_name()
+                        .ok_or(CallError::str(
+                            "the right operand of this operator can't be a value",
+                        ))?,
+                };
+                with_frame(|_, script_schema| {
+                    value_function(schema_of(script_schema)?, receiver, name)
+                })
+                .map(|function| (function, on_left))
             })?;
             if !on_left {
                 // the reference is the receiver, the first argument: [a, b] -> [b, a]
                 ffi::lua_insert(l, 1);
             }
-            call(l, &function, 1, len as usize)
+            call(l, &*function, None, 1, len as usize)
         })
     }
 }
@@ -817,39 +1026,38 @@ const OPERATORS: [(&std::ffi::CStr, ScriptOperatorNames); 11] = [
     (c"__tostring", ScriptOperatorNames::DisplayPrint),
 ];
 
-fn operator_from_index(index: ffi::lua_Integer) -> Result<ScriptOperatorNames, InteropError> {
+fn operator_from_index(index: ffi::lua_Integer) -> Result<ScriptOperatorNames, CallError> {
     OPERATORS
         .into_iter()
         .map(|(_, op)| op)
         .find(|op| *op as ffi::lua_Integer == index)
-        .ok_or_else(|| InteropError::str("unknown operator"))
+        .ok_or_else(|| CallError::str("unknown operator"))
 }
 
 #[cfg(test)]
 mod test {
     use bevy_ecs::world::World;
-    use bevy_mod_scripting_bindings::{CurrentScriptAttachment, ScriptFunction, WorldExtensions};
+    use bevy_mod_scripting_bindings::{CurrentScriptAttachment, WorldExtensions};
     use bevy_mod_scripting_world::WorldAccessGuard;
 
     use super::*;
 
-    /// A typed function's panic is resumed in Rust, a script's `pcall` catches it: like the panics of mlua's callbacks.
+    /// A function's panic is resumed in Rust, a script's `pcall` catches it: like the panics of mlua's callbacks.
     #[test]
     fn panics_behave_like_mlua_callbacks() {
-        let mut world = World::default();
-        let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
-        WorldAccessGuard::with_static_guard(&mut world, cache, |_| {
-            let lua = Lua::new();
-            let function =
-                (|| -> bool { std::panic::panic_any("boom") }).into_dynamic_script_function();
-            let function = native_function(&lua, function).unwrap();
-            lua.globals().set("f", function).unwrap();
-            let payload = catch_unwind(AssertUnwindSafe(|| lua.load("f()").exec()))
-                .expect_err("the panic is resumed");
-            assert_eq!(payload.downcast_ref::<&str>(), Some(&"boom"));
-            let caught: bool = lua.load("return pcall(f)").eval().unwrap();
-            assert!(!caught, "pcall catches it");
-        });
+        use bevy_mod_scripting_bindings::IntoCallable;
+        let lua = Lua::new();
+        let function = (|| -> bool { std::panic::panic_any("boom") }).into_callable();
+        function
+            .resolve(&bevy_mod_scripting_bindings::Schema::default())
+            .unwrap();
+        let function = native_function(&lua, function, None).unwrap();
+        lua.globals().set("f", function).unwrap();
+        let payload = catch_unwind(AssertUnwindSafe(|| lua.load("f()").exec()))
+            .expect_err("the panic is resumed");
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"boom"));
+        let caught: bool = lua.load("return pcall(f)").eval().unwrap();
+        assert!(!caught, "pcall catches it");
     }
 
     #[derive(bevy_reflect::Reflect, Clone, Default)]
@@ -857,44 +1065,43 @@ mod test {
         x: f32,
     }
 
-    /// Comparisons of references, and a typed function holding a borrowed argument calling back into Lua from a coroutine.
+    /// Comparisons of references, and a function holding a borrowed argument calling back into Lua from a coroutine.
     #[test]
     fn comparisons_and_callbacks() {
         use bevy_mod_scripting_bindings::{
-            FunctionCallContext, R, ReflectReference, function::namespace::NamespaceBuilder,
+            FunctionCallContext, FunctionScope, R, ScriptSchema, ScriptValue,
+            function::namespace::NamespaceBuilder,
         };
         let mut world = World::default();
-        world
-            .get_resource_or_init::<bevy_ecs::reflect::AppTypeRegistry>()
-            .write()
-            .register::<P>();
         NamespaceBuilder::<P>::new(&mut world)
             .register("eq", |a: R<P>, b: R<P>| a.x == b.x)
             .register("lt", |a: R<P>, b: R<P>| a.x < b.x);
+        NamespaceBuilder::<()>::in_namespace(&mut world, "test")
+            .register("reference", |ctxt: FunctionCallContext, x: f32| {
+                ctxt.allocate(Box::new(P { x }))
+            })
+            .register(
+                "call_back",
+                |ctxt: FunctionCallContext,
+                 v: R<P>,
+                 f: Arc<dyn Callable>|
+                 -> Result<f32, CallError> {
+                    let no_args: &[Arg] = &[];
+                    f.call(ctxt.frame(), &no_args, &mut ScriptValue::Unit)?;
+                    Ok(v.x)
+                },
+            );
+        assert_eq!(ScriptSchema::freeze(&mut world), Vec::<String>::new());
         let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
-        WorldAccessGuard::with_static_guard(&mut world, cache, |_| {
+        WorldAccessGuard::with_static_guard(&mut world, cache, |world| {
             let lua = Lua::new();
-            let globals = [
-                (
-                    "reference",
-                    (|x: f32| ReflectReference::new_allocated(P { x }))
-                        .into_dynamic_script_function(),
-                ),
-                (
-                    "call_back",
-                    (|ctx: FunctionCallContext,
-                      v: R<P>,
-                      f: DynamicScriptFunction|
-                     -> Result<f32, InteropError> {
-                        f.call([], ctx)?;
-                        Ok(v.x)
-                    })
-                    .into_dynamic_script_function(),
-                ),
-            ];
-            for (name, function) in globals {
-                let function = native_function(&lua, function).unwrap();
-                lua.globals().set(name, function).unwrap();
+            lua.set_app_data(super::super::script_value::LuaFunctionCache::default());
+            let script_schema = world.script_schema().unwrap();
+            let functions = &script_schema.functions;
+            for (name, id) in functions.in_scope(&FunctionScope::Namespace("test".into())) {
+                let function =
+                    super::super::script_value::member_function(&lua, functions, id, None).unwrap();
+                lua.globals().set(name.to_string(), function).unwrap();
             }
             lua.load(
                 r#"

@@ -627,7 +627,7 @@ impl<'a> Section<'a> {
         vec![
             SectionItem::Markdown {
                 markdown: Box::new(|builder| {
-                    builder.raw("The only globals of scripts. Everything else is imported from a namespace, see the namespace pages under Types, i.e. `import_namespace(\"bms\").world`.");
+                    builder.raw("The only globals of scripts. Everything else is imported from a namespace, see the namespace pages under Types, i.e. `import_namespace(\"bms.world\")`.");
                     builder.append("\n\n");
                 }),
             },

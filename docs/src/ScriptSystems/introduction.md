@@ -17,7 +17,7 @@ Bevy doesn't support reflecting schedules, so BMS rolls its own schedule registr
 Once you've registered your schedule you will be able to interact with it in scripts like below:
 
 ```lua
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 local update_schedule = world.get_schedule_by_name("Update")
 local systems = update_schedule:systems()
 local system_with_name = update_schedule:get_system_by_name("my_system")
@@ -39,7 +39,7 @@ local system = bms.system_builder("my_system", attachment)
 This will let you call `world.add_system` like so:
 
 ```lua
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 world.add_system(update_schedule,system)
 ```
 
@@ -98,7 +98,7 @@ The order in which those functions are called, will define the order in which ar
 For example:
 ```lua
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 bms.system_builder("my_system")
     :query(
         world.query()
@@ -112,7 +112,7 @@ bms.system_builder("my_system")
 
 will create a system which calls the specified callback `my_system` with 2 arguments:
 - The results of the query, each a list of the entity followed by the components in the order they were added: `{entity, a, b}`
-- The `ReflectReference` to `ResourceA`
+- A reference to `ResourceA`
 
 ```lua
 function my_system(results, resource_a)

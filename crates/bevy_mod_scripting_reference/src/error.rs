@@ -47,12 +47,12 @@ impl fmt::Display for ReferenceError {
                     "expected a reference to {expected:?}, received one to {received:?}"
                 )
             }
-            ReferenceError::CannotClaim { write: true } => {
-                f.write_str("the value is already accessed, it can't be written")
-            }
-            ReferenceError::CannotClaim { write: false } => {
-                f.write_str("the value is being written, it can't be read")
-            }
+            ReferenceError::CannotClaim { write: true } => f.write_str(
+                "Cannot claim access to the value: it's already accessed, it can't be written",
+            ),
+            ReferenceError::CannotClaim { write: false } => f.write_str(
+                "Cannot claim access to the value: it's being written, it can't be read",
+            ),
             ReferenceError::Unregistered(type_name) => {
                 write!(f, "{type_name} isn't registered in the world")
             }

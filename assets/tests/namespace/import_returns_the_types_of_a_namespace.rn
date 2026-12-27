@@ -17,7 +17,7 @@ pub fn on_test() {
     assert!(catch(|| transform.Entity).is_err());
 
     let bms = import_namespace("bms");
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     assert!(bms.ScriptAttachment != ());
 
     // imported types are the same ones as looked up by name

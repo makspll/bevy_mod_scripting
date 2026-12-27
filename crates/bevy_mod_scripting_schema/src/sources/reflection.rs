@@ -20,7 +20,10 @@
 use std::any::TypeId;
 
 use bevy_asset::ReflectAsset;
-use bevy_ecs::{reflect::ReflectComponent, world::World};
+use bevy_ecs::{
+    reflect::{ReflectBundle, ReflectComponent},
+    world::World,
+};
 use bevy_reflect::{
     ReflectFromPtr, ReflectFromReflect, Type, TypeInfo, TypeRegistry,
     enums::{DynamicEnum, DynamicVariant, VariantInfo},
@@ -28,7 +31,7 @@ use bevy_reflect::{
 
 use super::layouts::OverlayMismatchReason;
 use crate::{
-    Backing, DeclaredMember, ElementAccess, FieldAccess, Member, MemberKey, ReflectMemberAccess,
+    Backing, ComponentKind, DeclaredMember, ElementAccess, FieldAccess, Member, MemberKey, ReflectMemberAccess,
     Schema, SchemaError, TypeIndex, TypeTable, UnitValue, VariantFieldAccess,
 };
 
@@ -66,7 +69,16 @@ pub fn insert_registered_types(
                 .type_index_of(registration.type_id())
                 .and_then(|type_index| schema.pending_table_mut(type_index))
         {
-            table.component_id = Some(reflect_component.register_component(world));
+            reflect_component.register_component(world);
+            table.component =
+                ComponentKind::registered(world.components(), registration.type_id());
+        }
+        if registration.contains::<ReflectBundle>()
+            && let Some(table) = schema
+                .type_index_of(registration.type_id())
+                .and_then(|type_index| schema.pending_table_mut(type_index))
+        {
+            table.is_bundle = true;
         }
         // `Assets<T>` isn't reflected: its id is kept on the asset's table, if `init_asset` added it already
         if let Some(reflect_asset) = registration.data::<ReflectAsset>()
@@ -80,7 +92,42 @@ pub fn insert_registered_types(
         }
     }
     super::layouts::insert_overlay_layouts(schema, registry, &mut errors);
+    drop_offsets_to_reflection_only_types(schema);
     errors
+}
+
+/// Drops the offsets of fields whose type is [`Backing::ReflectionOnly`]: they lead to a pointer nothing can turn back
+/// into reflection, i.e. to step into a tuple. [`Place`](crate::Place)s step into fields without one by reflection.
+fn drop_offsets_to_reflection_only_types(schema: &mut Schema) {
+    let table_count = schema.next_type_index().0;
+    let reflection_only: Vec<bool> = (0..table_count)
+        .filter_map(|index| schema.type_table(TypeIndex(index)))
+        .map(|table| matches!(table.backing, Backing::ReflectionOnly { .. }))
+        .collect();
+    for index in 0..table_count {
+        // reflection has to start at the type holding the field
+        let Some(type_table) = schema
+            .pending_table_mut(TypeIndex(index))
+            .filter(|table| matches!(table.backing, Backing::Rust { .. }))
+        else {
+            continue;
+        };
+        for (_, member) in type_table.members.iter_mut() {
+            match member {
+                Member::Field(field) if reflection_only[field.field_type.0 as usize] => {
+                    field.offset_in_type = None;
+                }
+                Member::VariantFields(accesses) => {
+                    for access in accesses.iter_mut() {
+                        if reflection_only[access.field_type.0 as usize] {
+                            access.offset_in_type = None;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Type data of a registered type which can't be applied.
@@ -396,7 +443,7 @@ fn members_of(
     members.into()
 }
 
-/// The value of a unit variant, built through the enum's `ReflectFromReflect` and leaked: built once per table.
+/// The value of a unit variant, built through the enum's `ReflectFromReflect`, once per table.
 fn unit_value(
     registry: &TypeRegistry,
     type_info: &'static TypeInfo,
@@ -407,7 +454,7 @@ fn unit_value(
     let mut unit = DynamicEnum::new_with_index(variant_index, name, DynamicVariant::Unit);
     unit.set_represented_type(Some(type_info));
     let value = from_reflect.from_reflect(&unit)?;
-    Some(UnitValue(Box::leak(value)))
+    Some(UnitValue(value.into()))
 }
 
 fn field_access(field_index: usize, field_type: TypeIndex) -> FieldAccess {

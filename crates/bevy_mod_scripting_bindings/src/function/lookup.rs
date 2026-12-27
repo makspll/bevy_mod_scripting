@@ -3,8 +3,13 @@
 //! read. The glue turns the [`ScriptMember`] into its own value (calling [`ScriptMember::Shared`] functions with
 //! [`crate::call_bound`]).
 
-use bevy_mod_scripting_call::{Bound, EnumVariant};
-use bevy_mod_scripting_schema::{FunctionId, Member, MemberKey, Symbol, TypeIndex};
+use std::sync::Arc;
+
+use bevy_mod_scripting_call::{Arg, Bound, CallError, EnumVariant, Frame};
+use bevy_mod_scripting_reference::Reference;
+use bevy_mod_scripting_schema::{
+    ElementKey, FunctionId, Member, MemberKey, Symbol, TypeIndex, TypeTable,
+};
 
 use crate::ScriptSchema;
 
@@ -103,6 +108,67 @@ fn script_member(on: LookupOn, key: MemberKey, member: &Member) -> Option<Script
         }
         _ => None,
     }
+}
+
+/// What indexing a value found, see [`index`].
+pub enum Indexed {
+    /// A method of the value's type, which the language calls on the value: `v:length()`
+    Function(FunctionId),
+    /// A field or an element of the value, read with [`crate::Reprs::get`], written with [`crate::Reprs::set`]
+    Value(Reference),
+}
+
+/// Indexes `reference` with `key` (`v.x`, `v[1]`, `m["k"]`), the same for every language:
+/// - a name is a member of the value's type: a method, else a field or variant, else a key of a map
+/// - an integer is a field of a tuple, else a position in a list (counted from 1 if the frame's language does), else
+///   a key of a map
+/// - anything else is a key of a map
+pub fn index(
+    frame: &Frame<'_>,
+    reference: &Reference,
+    key: Arg<'_>,
+) -> Result<Indexed, CallError> {
+    let schema = frame.schema()?;
+    let table = schema
+        .type_table(reference.place().end_type())
+        .ok_or(CallError::NoTypeTable("an indexed value"))?;
+    let member_key = match key {
+        Arg::Str(name) => schema.symbols().symbol_of(name).map(MemberKey::Name),
+        Arg::Integer(position) => position
+            .checked_sub(frame.one_indexed() as i64)
+            .and_then(|index| u32::try_from(index).ok())
+            .map(MemberKey::Index),
+        _ => None,
+    };
+    let mut reached = reference.clone();
+    match member_key.and_then(|member_key| Some((member_key, table.member(member_key)?))) {
+        Some((_, Member::Method(function))) => return Ok(Indexed::Function(*function)),
+        Some((member_key, _)) => reached.field(schema, member_key)?,
+        None => reached.element(schema, element_key(frame, table, key)?)?,
+    }
+    Ok(Indexed::Value(reached))
+}
+
+/// `key` as a key of the elements of `table`'s type: a position in a list or array, a value of a map's key type.
+fn element_key(frame: &Frame<'_>, table: &TypeTable, key: Arg<'_>) -> Result<ElementKey, CallError> {
+    let Some(Member::Element(access)) = table.member(MemberKey::Element) else {
+        return Err(CallError::string(format!("no member {key:?}")));
+    };
+    let Some(key_type) = access.key_type else {
+        let position = match key {
+            Arg::Integer(position) => position,
+            Arg::Float(position) if position.fract() == 0.0 => position as i64,
+            _ => return Err(CallError::mismatch::<usize>(key.kind())),
+        };
+        let first = frame.one_indexed() as i64;
+        return position
+            .checked_sub(first)
+            .and_then(|position| usize::try_from(position).ok())
+            .map(ElementKey::Position)
+            .ok_or_else(|| CallError::invalid_index(position, format!("positions start at {first}")));
+    };
+    let key = frame.reprs()?.boxed(frame, key_type, key)?;
+    Ok(ElementKey::Key(Arc::from(key)))
 }
 
 impl ScriptSchema {

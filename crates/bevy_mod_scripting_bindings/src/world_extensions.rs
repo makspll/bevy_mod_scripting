@@ -553,6 +553,8 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     }
 
     fn remove_resource(&self, registration: ResourceType) -> Result<(), CallError> {
+        // only types reflected as resources can be removed as one
+        ResourceType::of(&self.script_schema()?.schema, registration.type_index())?;
         //  TODO: this shouldn't need entire world access it feels
         self.with_world_mut(|world| {
             let _ = world.remove_resource_by_id(registration.resource_id());
@@ -1182,12 +1184,12 @@ fn type_data<D: TypeData + Clone>(
     type_id: TypeId,
     name: &str,
 ) -> Result<D, CallError> {
-    world
-        .type_registry()
-        .read()
+    let registry = world.type_registry();
+    let registry = registry.read();
+    registry
         .get_type_data::<D>(type_id)
         .cloned()
-        .ok_or_else(|| CallError::missing_type_data(type_id, name.to_owned()))
+        .ok_or_else(|| crate::query::missing_type_data_in(&registry, type_id, name))
 }
 
 /// Delivers an event to the callback of a script observer through the callback runners.
@@ -1274,9 +1276,10 @@ pub(crate) fn default_instance(world: WorldGuard, type_id: TypeId) -> Result<Box
     } else if let Some(from_world_td) = from_world_td {
         world.with_world_mut(|world| from_world_td.from_world(world))
     } else {
-        Err(CallError::missing_type_data(
+        Err(crate::query::missing_type_data_in(
+            &world.type_registry().read(),
             type_id,
-            "ReflectDefault or ReflectFromWorld".to_owned(),
+            "ReflectDefault or ReflectFromWorld",
         ))
     }
 }
@@ -1427,7 +1430,6 @@ mod test {
     fn res_reg<R: Resource + Reflect>(guard: &WorldAccessGuard<'_>) -> ResourceType {
         ResourceType::of(
             &guard.script_schema().unwrap().schema,
-            &guard.type_registry().read(),
             type_index::<R>(guard),
         )
         .unwrap()
@@ -1689,16 +1691,15 @@ mod test {
 
         let script_schema = guard.script_schema().unwrap();
         let schema = &script_schema.schema;
-        let registry = guard.type_registry();
-        let registry = registry.read();
         let component = type_index::<CompWithDefaultAndComponentData>(&guard);
         let resource = type_index::<TestResource>(&guard);
         assert!(ComponentType::of(schema, component).is_ok());
         assert!(ComponentType::of(schema, type_index::<usize>(&guard)).is_err());
-        assert!(ResourceType::of(schema, &registry, resource).is_ok());
-        assert!(ResourceType::of(schema, &registry, component).is_err());
-        assert!(BundleType::of(schema, &registry, type_index::<TestBundle>(&guard)).is_ok());
-        assert!(BundleType::of(schema, &registry, resource).is_err());
+        assert!(ComponentType::of(schema, resource).is_err());
+        assert!(ResourceType::of(schema, resource).is_ok());
+        assert!(ResourceType::of(schema, component).is_err());
+        assert!(BundleType::of(schema, type_index::<TestBundle>(&guard)).is_ok());
+        assert!(BundleType::of(schema, resource).is_err());
     }
 
     // ── dynamic component registration ────────────────────────────────────────
@@ -2161,7 +2162,6 @@ mod test {
     fn native_bundle_reg(guard: &WorldAccessGuard<'_>) -> BundleType {
         BundleType::of(
             &guard.script_schema().unwrap().schema,
-            &guard.type_registry().read(),
             type_index::<TestBundle>(guard),
         )
         .unwrap()

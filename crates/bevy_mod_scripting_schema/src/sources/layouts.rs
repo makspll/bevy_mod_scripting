@@ -217,6 +217,7 @@ fn overlaid_type_table(
         variant_tags,
         source: LayoutSource::Overlay,
     });
+    type_table.supports_tag_operations = true;
     Ok(type_table)
 }
 

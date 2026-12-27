@@ -179,6 +179,10 @@ pub struct TestResourceWithVariousFields {
     pub string_map: HashMap<String, String>,
     pub string_set: HashSet<String>,
     pub simple_type_map: HashMap<SimpleType, String>,
+    /// No `ReflectFromPtr`: reached by reflection
+    pub mixed_tuple: (u32, String),
+    /// Given a `ReflectFromPtr` when the schema is built
+    pub string_array: [String; 2],
 }
 
 impl TestResourceWithVariousFields {
@@ -214,6 +218,8 @@ impl TestResourceWithVariousFields {
                     String::from("zed"),
                 ),
             ]),
+            mixed_tuple: (1, String::from("one")),
+            string_array: [String::from("foo"), String::from("bar")],
         }
     }
 }

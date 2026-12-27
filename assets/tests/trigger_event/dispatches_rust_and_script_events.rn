@@ -11,7 +11,7 @@ pub fn on_hit(payload) {
 }
 
 pub fn on_test() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     // script events take any payload, or none
     let Hit = world.register_new_event("script.test", "TriggerEventHit");
     world.add_observer(Hit, "on_hit");

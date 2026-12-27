@@ -148,13 +148,13 @@ fn reach<T: 'static>(
             match write {
                 true => base.ptr_mut(&world).and_then(|root| {
                     Ok(place
-                        .walk_mut(schema, root)
+                        .walk_to_pointer_mut(schema, root)
                         .map_err(ReferenceError::from)?
                         .as_ptr())
                 }),
                 false => base.ptr(&world).and_then(|root| {
                     Ok(place
-                        .walk(schema, root)
+                        .walk_to_pointer(schema, root)
                         .map_err(ReferenceError::from)?
                         .as_ptr()
                         .cast_mut())
@@ -195,7 +195,7 @@ impl<T: Typed> CallParam for R<'_, T> {
     ) -> Result<R<'s, T>, CallError> {
         let pointer = reach::<T>(args, position, expected, type_index, frame, scope, false)?;
         // SAFETY: a value of `T` (the place ends at its type index), read-claimed for as long as the scope, or a
-        // constant unit variant, never written
+        // constant unit variant, never written, owned by the schema the frame borrows
         Ok(R(unsafe { &*pointer }))
     }
 
@@ -324,7 +324,7 @@ impl<T: FromReflect + Typed> FromArg for V<T> {
         let value = world
             .with_read_access(base, || {
                 // SAFETY: read-claimed for the closure, the place starts at the root's type and ends at `T`
-                let end = unsafe { place.walk(schema, base.ptr(world)?) };
+                let end = unsafe { place.walk_to_pointer(schema, base.ptr(world)?) };
                 let value = unsafe { end.map_err(ReferenceError::from)?.deref::<T>() };
                 T::from_reflect(value).ok_or(CallError::mismatch::<T>(arg.kind()))
             })
@@ -387,12 +387,24 @@ impl FromArg for Reference {
     }
 }
 
+/// As its type's repr says, as indexing gives it: a value for value types (i.e. the `usize` a `pop` returns), else the
+/// reference itself.
 impl IntoSink for Reference {
     crate::nothing_to_resolve!();
 
-    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
-        sink.reference(self);
-        Ok(())
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        frame: &Frame<'_>,
+    ) -> Result<(), CallError> {
+        match frame.reprs() {
+            Ok(reprs) => reprs.get(frame, &self, sink),
+            Err(_) => {
+                sink.reference(self);
+                Ok(())
+            }
+        }
     }
 
     fn script_type() -> ScriptTypeDescriptor {
@@ -516,7 +528,7 @@ mod test {
         // registered while building the schema, the id kept in the table
         let component_id = world.register_component::<Health>();
         assert_eq!(
-            schema.type_table(health_type).unwrap().component_id,
+            schema.type_table(health_type).unwrap().component_id(),
             Some(component_id)
         );
         world.insert_resource(Difficulty { scale: 2.0 });

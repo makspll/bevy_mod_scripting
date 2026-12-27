@@ -20,7 +20,7 @@ pub fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, Reference
 
 /// A reference to a value in the world, owned: what scripts keep. Its place always starts at the root's type, so
 /// reading it is sound; places only grow through [`Reference::field`] and [`Reference::element`], which keep that.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Reference {
     base: ReflectBase,
     place: Place,
@@ -128,7 +128,7 @@ impl Reference {
         let type_index = type_index_of::<T>(schema)?;
         let component_id = schema
             .type_table(type_index)
-            .and_then(|table| table.component_id)
+            .and_then(|table| table.component_id())
             .ok_or(ReferenceError::Unregistered(std::any::type_name::<T>()))?;
         Ok((type_index, component_id))
     }

@@ -1,5 +1,5 @@
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let CompWithDefaultAndComponentData = import_namespace("test_utils").CompWithDefaultAndComponentData;
     let TestBundle = import_namespace("test_utils").TestBundle;
 

@@ -1,5 +1,4 @@
 use std::{
-    borrow::Cow,
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     time::Instant,
@@ -859,7 +858,7 @@ impl ScenarioStep {
                             );
 
                             if let Some(expected_string) = expect_string_value.as_ref()
-                                && ScriptValue::String(Cow::Owned(expected_string.clone())) != *val
+                                && !matches!(val, ScriptValue::String(s) if s.as_ref() == expected_string.as_str())
                             {
                                 return Err(anyhow!(
                                     "Callback '{label}' for attachment: '{script}' expected: {expected_string}, but got: {val:#?}",

@@ -9,7 +9,8 @@
 use bevy::{prelude::*, reflect::Typed};
 use bevy_mod_scripting::prelude::*;
 use bevy_mod_scripting_bindings::{
-    Arg, CallError, Frame, FromArg, IntoSink, Schema, ScriptTypeDescriptor, ScriptType, Sink, V,
+    AppReprRegistry, Arg, CallError, Frame, FromArg, IntoSink, Reference, Schema, ScriptSchema,
+    ScriptType, ScriptTypeDescriptor, Sink, V,
 };
 
 // `ScriptType` forwards both conversions to `V<Self>`, `from = custom` leaves `FromArg` to us
@@ -92,9 +93,55 @@ impl IntoSink for MyFunkyReturnType {
     }
 }
 
-// these can both participate in bindings now
+// conversions are used for arguments and return values, fields are references by default. Implement both conversions and
+// register the type with `register_value` (see `main`) for scripts to read and write fields of it through them too
 
-#[script_bindings(remote, unregistered)]
+#[derive(Clone, Reflect)]
+pub struct Meters(f32);
+
+impl FromArg for Meters {
+    // value types can't look anything up in the schema
+    type Resolved = ();
+
+    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+        Ok(())
+    }
+
+    unsafe fn from_arg(arg: Arg<'_>, _: (), frame: &Frame<'_>) -> Result<Self, CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { f32::from_arg(arg, (), frame) }.map(Self)
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        <f32 as FromArg>::script_type()
+    }
+}
+
+impl IntoSink for Meters {
+    type Resolved = ();
+
+    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+        Ok(())
+    }
+
+    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError> {
+        // SAFETY: the caller's guarantee
+        unsafe { self.0.into_sink((), sink, frame) }
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        <f32 as IntoSink>::script_type()
+    }
+}
+
+#[derive(Clone, Reflect)]
+pub struct MyFunkyRope {
+    length: Meters,
+}
+
+// these can all participate in bindings now
+
+#[script_bindings(remote, in_namespace = "bms.world")]
 impl World {
     pub fn my_funky_function(a: MyFunkyArgumentType) -> MyFunkyReturnType {
         match a {
@@ -105,6 +152,10 @@ impl World {
             }
         }
     }
+
+    pub fn my_funky_rope() -> V<MyFunkyRope> {
+        V(MyFunkyRope { length: Meters(5.0) })
+    }
 }
 callback_labels!(OnExample => "on_example");
 pub fn main() {
@@ -112,18 +163,36 @@ pub fn main() {
     // required for bindings to actually be visibly
     register_functions(app.world_mut());
 
+    // types scripts get references to have to be registered. `MyFunkyRope` brings the type of its field, `Meters`
+    app.register_type::<MyFunkyArgumentType>()
+        .register_type::<MyFunkyRope>();
+
+    // without this `rope.length` is a reference to a `Meters`. Has to happen before the app starts
+    app.world_mut()
+        .get_resource_or_init::<AppReprRegistry>()
+        .0
+        .register_value::<Meters>();
+
     app.add_plugins(DefaultPlugins)
         .add_plugins(BMSPlugin)
         .add_systems(
             Startup,
             move |mut commands: Commands,
+                  script_schema: Res<ScriptSchema>,
                   mut script_assets: ResMut<Assets<ScriptAsset>>,
                   mut callbacks: MessageWriter<ScriptCallbackMessage>| {
                 let content = r#"
+                    local world = import_namespace("bms.world")
+
                     function on_example(my_funky_argument_payload)
                         print("input:", my_funky_argument_payload)
                         local output = world.my_funky_function(my_funky_argument_payload)
                         print("output:", output)
+
+                        local rope = world.my_funky_rope()
+                        print("length:", rope.length) -- a number, 5.0
+                        rope.length = rope.length * 2
+                        print("doubled:", rope.length)
                         return output
                     end
                 "#;
@@ -132,13 +201,14 @@ pub fn main() {
                 let attachment = ScriptAttachment::StaticScript(handle.clone());
 
                 let reference_payload =
-                    ReflectReference::new_allocated(MyFunkyArgumentType::Number(2));
+                    Reference::allocated(MyFunkyArgumentType::Number(2), &script_schema.schema)
+                        .expect("the type is registered");
 
                 commands.queue(AttachScript::<LuaScriptingPlugin>::new(attachment.clone()));
                 callbacks.write(
                     ScriptCallbackMessage::new_for_static_script(
                         OnExample,
-                        vec![reference_payload.into()],
+                        vec![ScriptValue::Reference(reference_payload)],
                         handle,
                     )
                     .with_response(),

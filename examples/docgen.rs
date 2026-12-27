@@ -3,9 +3,8 @@ use bevy::render::{RenderPlugin, settings::WgpuSettings};
 use bevy::winit::WinitPlugin;
 use bevy::{DefaultPlugins, app::App, ecs::reflect::AppTypeRegistry};
 use bevy_mod_scripting::BMSPlugin;
-use bevy_mod_scripting_bindings::AppScriptNamespaceMembers;
 use bevy_mod_scripting_bindings::function::generics::AppGenericTypes;
-use bevy_mod_scripting_bindings::function::script_function::AppScriptFunctionRegistry;
+use bevy_mod_scripting_bindings::{AppScriptNamespaceMembers, ScriptSchema};
 use ladfile_builder::plugin::{
     LadFileSettingsArc, ScriptingFilesGenerationPlugin, generate_lad_file,
 };
@@ -79,9 +78,13 @@ fn main() -> std::io::Result<()> {
         .get_resource::<AppTypeRegistry>()
         .unwrap()
         .clone();
-    let function_registry = app
+    // the functions and tables, which running the app would freeze in `PreStartup`
+    for error in ScriptSchema::freeze(app.world_mut()) {
+        eprintln!("{error}");
+    }
+    let script_schema = app
         .world()
-        .get_resource::<AppScriptFunctionRegistry>()
+        .get_resource::<ScriptSchema>()
         .unwrap()
         .clone();
     let namespace_registry = app
@@ -104,7 +107,7 @@ fn main() -> std::io::Result<()> {
 
     generate_lad_file(
         &type_registry,
-        &function_registry,
+        &script_schema,
         &namespace_registry,
         &generic_types,
         &settings.0,

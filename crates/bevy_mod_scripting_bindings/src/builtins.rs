@@ -1,7 +1,7 @@
 //! The builtins, the only globals of scripts: `import_namespace`, `export_namespace` and `register_callback`.
 //!
 //! They are not registered anywhere. Languages bind [`builtins`] into every context, and implement `register_callback` themselves.
-//! Everything else is imported from a namespace, i.e. `import_namespace("bms").world`.
+//! Everything else is imported from a namespace, i.e. `import_namespace("bms.world")`.
 
 use bevy_ecs::schedule::SystemSet;
 use bevy_platform::collections::HashMap;
@@ -17,12 +17,13 @@ use bevy_mod_scripting_call::RegisteredFunction;
 const IMPORT_NAMESPACE_DOCS: &str = r#"Imports a namespace, returning a table of the types, functions, values, events, system sets and exports in it by name.
 
 Bevy types with bindings live in a namespace per category (`math`, `ecs`, `transform`, `ui`, ...), BMS' own types and functions in `bms`,
-any other type in the namespace named after the crate defining it. Namespaces defined by scripts start with `script.`.
+the world's functions in `bms.world`, any other type in the namespace named after the crate defining it. Namespaces defined by scripts
+start with `script.`.
 
 ```lua
-local bms = import_namespace("bms")
+local world = import_namespace("bms.world")
 local Vec3 = import_namespace("math").Vec3
-bms.world.spawn()
+world.spawn()
 ```
 
 Fails with a list of similar namespaces if the namespace does not exist.

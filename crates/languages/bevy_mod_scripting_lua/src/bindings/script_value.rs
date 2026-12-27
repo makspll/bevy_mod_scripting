@@ -1,160 +1,43 @@
-use std::{
-    cell::Cell,
-    collections::VecDeque,
-    ops::{Deref, DerefMut},
-    os::raw::c_int,
-    sync::Arc,
-};
+//! Lua values crossing into Rust and back, over the call protocol: Lua values are lent to calls as [`Arg`]s
+//! ([`with_value`]), tables and functions as views, and results are written into Lua values by a [`Sink`] ([`LuaSink`]).
+//! Only values kept past a call (callback arguments, functions retained by Rust) go through a [`ScriptValue`].
 
-use bevy_mod_scripting_asset::Language;
+use std::{any::Any, cell::Cell, sync::Arc};
+
 use bevy_mod_scripting_bindings::{
-    LocationContext, VariadicTuple,
-    error::InteropError,
-    function::script_function::{DynamicScriptFunction, FunctionCallContext},
-    script_value::ScriptValue,
+    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, CallError, Callable, EnumVariant, Frame,
+    FromArg, FunctionId, Functions, ListSink, MapSink, Reference, ScriptValue, Sink, SinkFill,
+    TypeIndex,
 };
 use bevy_platform::collections::HashMap;
-use mlua::{FromLua, FromLuaMulti, IntoLua, IntoLuaMulti, MultiValue, Value, ffi, state::RawLua};
+use mlua::{AnyUserData, Function, Lua, MultiValue, Table, Value};
 
-use crate::LuaContextAppData;
+use super::reference::{LuaReflectReference, LuaTypeRef, LuaVariant};
+use crate::IntoInteropError;
 
-use super::reference::{LuaReflectReference, LuaTypeRef};
-
-/// A wrapper around many [`ScriptValue`]'s, used where the potential to return/receive many values separately arises.
-pub struct MultiLuaScriptValue(pub VecDeque<ScriptValue>);
-
-impl MultiLuaScriptValue {
-    /// Coalesces the many values as interpreted by lua to a single script value from the bms framework
-    pub fn into_script_value(mut self) -> ScriptValue {
-        if self.0.is_empty() {
-            ScriptValue::Unit
-        } else if self.0.len() == 1
-            && let Some(first) = self.0.pop_front()
-        {
-            first
-        } else {
-            ScriptValue::Tuple(VariadicTuple(self.0))
-        }
-    }
-
-    /// Interprets a bms framework value as potentially multiple values in lua
-    pub fn from_script_value(value: ScriptValue) -> Self {
-        if let ScriptValue::Tuple(VariadicTuple(tuple)) = value {
-            Self(tuple)
-        } else {
-            MultiLuaScriptValue(VecDeque::from_iter([value]))
-        }
-    }
-}
-
-impl FromLuaMulti for MultiLuaScriptValue {
-    fn from_lua_multi(values: mlua::MultiValue, lua: &mlua::Lua) -> mlua::Result<Self> {
-        let mut vals = VecDeque::with_capacity(values.len());
-        for val in values {
-            let script_val = LuaScriptValue::from_lua(val, lua)?;
-            vals.push_back(script_val.into());
-        }
-        Ok(MultiLuaScriptValue(vals))
-    }
-
-    /// Converts function arguments straight off the stack, see [`LuaScriptValue::from_stack`].
-    unsafe fn from_stack_multi(nvals: c_int, lua: &RawLua) -> mlua::Result<Self> {
-        let mut vals = VecDeque::with_capacity(nvals.max(0) as usize);
-        for i in 0..nvals {
-            // Safety: the caller guarantees the `nvals` top values are on the stack
-            vals.push_back(unsafe { LuaScriptValue::from_stack(-nvals + i, lua) }?.0);
-        }
-        Ok(MultiLuaScriptValue(vals))
-    }
-}
-
-impl IntoLuaMulti for MultiLuaScriptValue {
-    fn into_lua_multi(self, lua: &mlua::Lua) -> mlua::Result<mlua::MultiValue> {
-        let mut vals = MultiValue::with_capacity(self.0.len());
-        let mut left = self.0.len();
-        for val in self.0 {
-            left -= 1;
-            // tuples can get destructured into many vals if they are the last in the collection
-            match val {
-                ScriptValue::Tuple(VariadicTuple(tuple)) if left == 0 => {
-                    let mut many_vals = MultiLuaScriptValue(tuple).into_lua_multi(lua)?;
-                    vals.append(&mut many_vals);
-                }
-                _ => {
-                    let mlua_val = LuaScriptValue(val).into_lua(lua)?;
-                    vals.push_back(mlua_val);
-                }
-            }
-        }
-        Ok(vals)
-    }
-}
-
-#[derive(Debug, Clone)]
-/// A wrapper around a [`ScriptValue`] that implements [`FromLua`] and [`IntoLua`]
-pub struct LuaScriptValue(pub ScriptValue);
-
-impl Deref for LuaScriptValue {
-    type Target = ScriptValue;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for LuaScriptValue {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl From<ScriptValue> for LuaScriptValue {
-    fn from(value: ScriptValue) -> Self {
-        LuaScriptValue(value)
-    }
-}
-
-impl From<LuaScriptValue> for ScriptValue {
-    fn from(value: LuaScriptValue) -> Self {
-        value.0
-    }
-}
-/// How deeply tables may nest when converted to a [`ScriptValue`], deeper (i.e. cyclic) tables are an error instead of a stack overflow.
+/// How deeply tables may nest when read by a call, deeper (i.e. cyclic) tables are an error instead of a stack
+/// overflow.
 pub const MAX_TABLE_DEPTH: usize = 128;
 
 thread_local! {
     static TABLE_DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Counts a table being converted on this thread, see [`MAX_TABLE_DEPTH`].
-struct TableDepth;
+/// Counts a table being read on this thread, see [`MAX_TABLE_DEPTH`].
+pub(crate) struct TableDepth;
 
 impl TableDepth {
-    fn enter() -> mlua::Result<Self> {
+    pub(crate) fn enter() -> Result<Self, CallError> {
         TABLE_DEPTH.with(|depth| {
             if depth.get() >= MAX_TABLE_DEPTH {
-                return Err(mlua::Error::FromLuaConversionError {
-                    from: "table",
-                    to: "ScriptValue".to_owned(),
-                    message: Some(format!(
-                        "tables nest deeper than {MAX_TABLE_DEPTH} levels, is the table cyclic?"
-                    )),
-                });
+                return Err(CallError::string(format!(
+                    "tables nest deeper than {MAX_TABLE_DEPTH} levels, is the table cyclic?"
+                )));
             }
             depth.set(depth.get() + 1);
             Ok(TableDepth)
         })
     }
-}
-
-/// Moves the values of a table found so far at the keys `1..` into a map, keyed by the keys as strings,
-/// as Lua turns numbers into strings.
-fn slots_into_map(slots: &mut Vec<Option<ScriptValue>>) -> HashMap<String, ScriptValue> {
-    slots
-        .drain(..)
-        .enumerate()
-        .filter_map(|(i, v)| v.map(|v| ((i + 1).to_string(), v)))
-        .collect()
 }
 
 impl Drop for TableDepth {
@@ -163,589 +46,552 @@ impl Drop for TableDepth {
     }
 }
 
-#[profiling::all_functions]
-impl FromLua for LuaScriptValue {
-    fn from_lua(value: mlua::Value, lua: &mlua::Lua) -> mlua::Result<Self> {
-        let Value::Table(table) = value else {
-            return non_table_value(value).map(LuaScriptValue);
-        };
-        // released when the table is converted, nested tables are converted inside `pairs`
-        let _depth = TableDepth::enter()?;
-        // NOTE: lua tables keep integer keys in either an array part (iterated by `pairs` in
-        // key order) or a hash part (iterated in arbitrary order), and `t[i]`/`#t` can't tell
-        // which. Never infer list order from `pairs`, place each value by its key instead.
-        let mut builder = TableBuilder::new(table.raw_len());
-        table.for_each::<Value, LuaScriptValue>(|k, v| {
-            let slot = match &k {
-                Value::Integer(i) => Some(*i),
-                _ => None,
-            };
-            builder.insert(slot, v.0, || String::from_lua(k, lua))
-        })?;
-        Ok(LuaScriptValue(builder.finish()))
+/// Lends `value` to `visit` as an [`Arg`]: tables and functions as views, BMS' userdata as what they hold.
+#[allow(
+    clippy::unnecessary_cast,
+    reason = "Lua's integer type differs between Lua versions"
+)]
+pub(crate) fn with_value(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+    match value {
+        Value::Nil => visit(Arg::Unit),
+        Value::Boolean(value) => visit(Arg::Bool(*value)),
+        Value::Integer(value) => visit(Arg::Integer(*value as i64)),
+        Value::Number(value) => visit(Arg::Float(*value)),
+        Value::String(value) => visit(Arg::Str(
+            &value.to_str().map_err(IntoInteropError::to_bms_error)?,
+        )),
+        Value::Table(table) => {
+            // released once the table, and what's nested in it, is read
+            let _depth = TableDepth::enter()?;
+            visit(Arg::Table(&LuaTable(table)))
+        }
+        Value::Function(function) => visit(Arg::Function(&LuaFunction(function))),
+        Value::UserData(userdata) => with_userdata(userdata, visit),
+        other => Err(CallError::string(format!(
+            "a Lua {} can't be passed to Rust",
+            other.type_name()
+        ))),
+    }
+}
+
+/// Lends a userdata made by BMS as what it holds.
+fn with_userdata(userdata: &AnyUserData, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+    if let Ok(reference) = userdata.borrow::<LuaReflectReference>() {
+        return visit(Arg::reference(&reference.0));
+    }
+    if let Ok(type_ref) = userdata.borrow::<LuaTypeRef>() {
+        return visit(Arg::Type(type_ref.0));
+    }
+    if let Ok(variant) = userdata.borrow::<LuaVariant>() {
+        return visit(Arg::Variant(variant.0.type_index, variant.0.variant_index));
+    }
+    Err(CallError::str("this userdata can't be passed to Rust"))
+}
+
+/// Visits `value` unless it's nil, see [`ArgTable`].
+fn visit_present(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    if value.is_nil() {
+        return Ok(false);
+    }
+    with_value(value, visit).map(|()| true)
+}
+
+/// A table lent to a call: read when the target type asks, with raw accesses (no metamethods).
+struct LuaTable<'a>(&'a Table);
+
+impl ArgTable for LuaTable<'_> {
+    fn len(&self) -> usize {
+        self.0.raw_len()
     }
 
-    /// Reads values straight off the stack: strings and tables are converted without creating Lua references
-    /// for them, which dominated converting tables.
-    unsafe fn from_stack(idx: c_int, lua: &RawLua) -> mlua::Result<Self> {
-        let state = lua.state();
-        // Safety: the caller guarantees `idx` is a valid stack index
-        unsafe {
-            let idx = ffi::lua_absindex(state, idx);
-            match ffi::lua_type(state, idx) {
-                ffi::LUA_TSTRING => Ok(LuaScriptValue(ScriptValue::String(
-                    String::from_stack(idx, lua)?.into(),
-                ))),
-                ffi::LUA_TTABLE => table_from_stack(idx, lua).map(LuaScriptValue),
-                _ => non_table_value(Value::from_stack(idx, lua)?).map(LuaScriptValue),
-            }
+    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+        let value: Value = self
+            .0
+            .raw_get(index as mlua::Integer + 1)
+            .map_err(IntoInteropError::to_bms_error)?;
+        visit_present(&value, visit)
+    }
+
+    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+        let value: Value = match key {
+            Arg::Str(key) => self.0.raw_get(key),
+            Arg::Integer(key) => self.0.raw_get(key as mlua::Integer),
+            Arg::Float(key) => self.0.raw_get(key),
+            Arg::Bool(key) => self.0.raw_get(key),
+            _ => return Ok(false),
+        }
+        .map_err(IntoInteropError::to_bms_error)?;
+        visit_present(&value, visit)
+    }
+
+    fn for_each(
+        &self,
+        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
+    ) -> Result<(), CallError> {
+        for entry in self.0.pairs::<Value, Value>() {
+            let (key, value) = entry.map_err(IntoInteropError::to_bms_error)?;
+            with_value(&key, &mut |key| {
+                with_value(&value, &mut |value| visit(key, value))
+            })?;
+        }
+        Ok(())
+    }
+}
+
+/// A function lent to a call.
+struct LuaFunction<'a>(&'a Function);
+
+impl ArgFunction for LuaFunction<'_> {
+    fn call(
+        &self,
+        frame: &Frame<'_>,
+        args: &dyn Args,
+        sink: &mut dyn Sink,
+    ) -> Result<(), CallError> {
+        call_function(self.0, frame, args, sink)
+    }
+
+    fn retain(&self) -> Arc<dyn Callable> {
+        Arc::new(LuaCallable(self.0.clone()))
+    }
+}
+
+/// A Lua function kept by Rust. Handed back to its own Lua state as itself (see [`function_into_lua`]).
+pub(crate) struct LuaCallable(pub(crate) Function);
+
+impl Callable for LuaCallable {
+    fn call(
+        &self,
+        frame: &Frame<'_>,
+        args: &dyn Args,
+        sink: &mut dyn Sink,
+    ) -> Result<(), CallError> {
+        call_function(&self.0, frame, args, sink)
+    }
+
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+}
+
+/// Calls a Lua function from Rust: the arguments become Lua values, its results are written into `sink` (several as
+/// [`Sink::multiple`]).
+fn call_function(
+    function: &Function,
+    frame: &Frame<'_>,
+    args: &dyn Args,
+    sink: &mut dyn Sink,
+) -> Result<(), CallError> {
+    let lua = function
+        .weak_lua()
+        .try_upgrade()
+        .ok_or(CallError::str("the Lua state of this function was closed"))?;
+    let mut values = MultiValue::with_capacity(args.len());
+    for index in 0..args.len() {
+        args.with_arg(index, &mut |arg| {
+            // SAFETY: `ScriptValue` resolves nothing
+            let value = unsafe { ScriptValue::from_arg(arg, (), frame) }?;
+            values.push_back(into_lua(&lua, value)?);
+            Ok(())
+        })?;
+    }
+    let results: MultiValue = function
+        .call(values)
+        .map_err(IntoInteropError::to_bms_error)?;
+    match results.len() {
+        0 => {
+            sink.unit();
+            Ok(())
+        }
+        1 => write_value(&results[0], frame, sink),
+        len => {
+            let mut results = results.iter();
+            sink.multiple(len, &mut |list| {
+                for value in results.by_ref() {
+                    list.push(&mut |sink| write_value(value, frame, sink))?;
+                }
+                Ok(())
+            })
         }
     }
 }
 
-/// Converts any value but a table.
-fn non_table_value(value: Value) -> mlua::Result<ScriptValue> {
-    Ok(match value {
-        Value::Nil => ScriptValue::Unit,
-        Value::Boolean(b) => ScriptValue::Bool(b),
-        // Value::LightUserData(light_user_data) => todo!(),
-        Value::Integer(i) => ScriptValue::Integer(i),
-        Value::Number(n) => ScriptValue::Float(n),
-        Value::String(s) => ScriptValue::String(s.to_str()?.to_owned().into()),
-        Value::Function(f) => {
-            // kept next to the function calling it, to hand it back to Lua as it is, see `IntoLua`
-            let f = Arc::new(f);
-            let called = f.clone();
-            ScriptValue::Function(
-                DynamicScriptFunction::from(
-                    move |_context: FunctionCallContext, args: VecDeque<ScriptValue>| {
-                        match called.call::<MultiLuaScriptValue>(MultiLuaScriptValue(args)) {
-                            Ok(v) => v.into_script_value(),
-                            Err(e) => ScriptValue::Error(InteropError::external(Box::new(e))),
-                        }
-                    },
-                )
-                .with_script_function(f),
-            )
-        }
-        // Value::Thread(thread) => todo!(),
-        Value::UserData(ud) => {
-            if let Ok(type_ref) = ud.borrow::<LuaTypeRef>() {
-                return Ok(ScriptValue::Type(type_ref.0));
-            }
-            let reference = match ud.borrow::<LuaReflectReference>() {
-                Ok(reference) => reference,
-                Err(e) => {
-                    return Err(mlua::Error::FromLuaConversionError {
-                        from: "UserData",
-                        to: "LuaReflectReference".to_owned(),
-                        message: Some(e.to_string()),
-                    });
-                }
-            };
-            ScriptValue::Reference(reference.clone().into())
-        }
-        _ => {
-            return Err(mlua::Error::FromLuaConversionError {
-                from: value.type_name(),
-                to: "ScriptValue".to_owned(),
-                message: Some("unsupported value type".to_owned()),
-            });
-        }
+/// Writes a Lua value into `sink`, kept as it is (tables copied).
+fn write_value(value: &Value, frame: &Frame<'_>, sink: &mut dyn Sink) -> Result<(), CallError> {
+    with_value(value, &mut |arg| {
+        // SAFETY: `ScriptValue` resolves nothing
+        unsafe { ScriptValue::from_arg(arg, (), frame) }?.write(sink)
     })
 }
 
-/// Builds the script value of a table in one pass: values of the keys `1..=len` go to their slot,
-/// until another key shows the table isn't a sequence, then everything goes to a map.
-struct TableBuilder {
-    len: usize,
-    slots: Vec<Option<ScriptValue>>,
-    map: Option<HashMap<String, ScriptValue>>,
-    count: usize,
+/// A kept value as a Lua value.
+pub(crate) fn into_lua(lua: &Lua, value: ScriptValue) -> Result<Value, CallError> {
+    let mut sink = LuaSink::new(lua);
+    value.write(&mut sink)?;
+    sink.into_value()
 }
 
-impl TableBuilder {
-    fn new(len: usize) -> Self {
+/// A Lua value read as a kept value.
+pub(crate) fn from_lua(value: &Value) -> Result<ScriptValue, CallError> {
+    let mut script_value = ScriptValue::Unit;
+    with_value(value, &mut |arg| {
+        // SAFETY: `ScriptValue` resolves nothing
+        script_value = unsafe { ScriptValue::from_arg(arg, (), &Frame::default()) }?;
+        Ok(())
+    })?;
+    Ok(script_value)
+}
+
+/// Writes values as Lua values: one, or several for [`Sink::multiple`] at the top of a function's results.
+///
+/// Scalar writes can't fail in the protocol, making a Lua value can: the first error is kept, and returned by
+/// [`LuaSink::into_value`] / [`LuaSink::into_values`].
+pub(crate) struct LuaSink<'lua> {
+    lua: &'lua Lua,
+    /// The first value written, kept inline: a sink of one value allocates nothing
+    first: Option<Value>,
+    /// The values written after the first (a function's several results)
+    rest: MultiValue,
+    /// Several values are kept as they are (a function's results), not made a table
+    multiple: bool,
+    error: Option<CallError>,
+}
+
+impl<'lua> LuaSink<'lua> {
+    /// A sink of one value.
+    pub(crate) fn new(lua: &'lua Lua) -> Self {
         Self {
-            len,
-            slots: Vec::new(),
-            map: None,
-            count: 0,
+            lua,
+            first: None,
+            rest: MultiValue::new(),
+            multiple: false,
+            error: None,
         }
     }
 
-    /// Adds an entry, `integer_key` if the key is an integer, `string_key` turns the key into a map key.
+    fn push_value(&mut self, value: Value) {
+        match self.first {
+            None => self.first = Some(value),
+            Some(_) => self.rest.push_back(value),
+        }
+    }
+
+    /// Whether at most one value was written.
+    pub(crate) fn is_single(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    /// A sink of a function's results: several values stay several.
+    pub(crate) fn results(lua: &'lua Lua) -> Self {
+        Self {
+            multiple: true,
+            ..Self::new(lua)
+        }
+    }
+
+    fn push(&mut self, value: mlua::Result<Value>) {
+        match value {
+            Ok(value) => self.push_value(value),
+            Err(error) => {
+                self.error.get_or_insert(error.to_bms_error());
+            }
+        }
+    }
+
+    /// The value written, nil if none was.
+    pub(crate) fn into_value(self) -> Result<Value, CallError> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self.first.unwrap_or(Value::Nil)),
+        }
+    }
+
+    /// The values written.
+    pub(crate) fn into_values(self) -> Result<MultiValue, CallError> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        let mut values = self.rest;
+        if let Some(first) = self.first {
+            values.push_front(first);
+        }
+        Ok(values)
+    }
+}
+
+impl Sink for LuaSink<'_> {
+    fn unit(&mut self) {
+        self.push_value(Value::Nil);
+    }
+
+    fn bool(&mut self, value: bool) {
+        self.push_value(Value::Boolean(value));
+    }
+
+    fn integer(&mut self, value: i64) {
+        self.push_value(Value::Integer(value as mlua::Integer));
+    }
+
+    fn float(&mut self, value: f64) {
+        self.push_value(Value::Number(value));
+    }
+
+    fn str(&mut self, value: &str) {
+        let string = self.lua.create_string(value).map(Value::String);
+        self.push(string);
+    }
+
+    fn reference(&mut self, reference: Reference) {
+        let userdata = self
+            .lua
+            .create_userdata(LuaReflectReference(reference))
+            .map(Value::UserData);
+        self.push(userdata);
+    }
+
+    fn type_index(&mut self, type_index: TypeIndex) {
+        let userdata = self
+            .lua
+            .create_userdata(LuaTypeRef(type_index))
+            .map(Value::UserData);
+        self.push(userdata);
+    }
+
+    fn variant(&mut self, type_index: TypeIndex, variant_index: u32) {
+        let variant = EnumVariant {
+            type_index,
+            variant_index,
+        };
+        let userdata = self
+            .lua
+            .create_userdata(LuaVariant(variant))
+            .map(Value::UserData);
+        self.push(userdata);
+    }
+
+    fn function(&mut self, function: Arc<dyn Callable>) {
+        let function = function_into_lua(self.lua, function);
+        self.push(function);
+    }
+
+    fn list(
+        &mut self,
+        size_hint: usize,
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
+    ) -> Result<(), CallError> {
+        // NOTE: integer keys set in order go to the table's array part, where `pairs` yields them in order
+        let table = self
+            .lua
+            .create_table_with_capacity(size_hint, 0)
+            .map_err(IntoInteropError::to_bms_error)?;
+        fill(&mut TableFill {
+            lua: self.lua,
+            table: &table,
+            next: 1,
+        })?;
+        self.push_value(Value::Table(table));
+        Ok(())
+    }
+
+    fn map(
+        &mut self,
+        size_hint: usize,
+        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
+    ) -> Result<(), CallError> {
+        let table = self
+            .lua
+            .create_table_with_capacity(0, size_hint)
+            .map_err(IntoInteropError::to_bms_error)?;
+        fill(&mut TableFill {
+            lua: self.lua,
+            table: &table,
+            next: 1,
+        })?;
+        self.push_value(Value::Table(table));
+        Ok(())
+    }
+
+    fn multiple(
+        &mut self,
+        size_hint: usize,
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
+    ) -> Result<(), CallError> {
+        if !self.multiple {
+            return self.list(size_hint, fill);
+        }
+        self.rest.reserve(size_hint.saturating_sub(1));
+        fill(&mut Multiple(self))
+    }
+}
+
+/// A table being filled by [`LuaSink::list`] or [`LuaSink::map`].
+struct TableFill<'a> {
+    lua: &'a Lua,
+    table: &'a Table,
+    /// The key of the next element of a list
+    next: mlua::Integer,
+}
+
+impl TableFill<'_> {
+    fn value(&self, fill: &mut SinkFill<'_>) -> Result<Value, CallError> {
+        let mut sink = LuaSink::new(self.lua);
+        fill(&mut sink)?;
+        sink.into_value()
+    }
+}
+
+impl ListSink for TableFill<'_> {
+    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), CallError> {
+        let value = self.value(element)?;
+        self.table
+            .raw_set(self.next, value)
+            .map_err(IntoInteropError::to_bms_error)?;
+        self.next += 1;
+        Ok(())
+    }
+}
+
+impl MapSink for TableFill<'_> {
     fn insert(
         &mut self,
-        integer_key: Option<i64>,
-        value: ScriptValue,
-        string_key: impl FnOnce() -> mlua::Result<String>,
-    ) -> mlua::Result<()> {
-        self.count += 1;
-        let map = match &mut self.map {
-            Some(map) => map,
-            None => match integer_key {
-                Some(i) if (1..=self.len as i64).contains(&i) => {
-                    if self.slots.is_empty() {
-                        self.slots.resize_with(self.len, || None);
-                    }
-                    self.slots[i as usize - 1] = Some(value);
-                    return Ok(());
-                }
-                _ => self.map.insert(slots_into_map(&mut self.slots)),
-            },
-        };
-        map.insert(string_key()?, value);
-        Ok(())
-    }
-
-    fn finish(mut self) -> ScriptValue {
-        match self.map {
-            Some(map) => ScriptValue::Map(map),
-            // a proper sequence has exactly the keys 1..=len
-            None if self.count == self.len => {
-                ScriptValue::List(self.slots.into_iter().flatten().collect())
-            }
-            // only integer keys, but with holes
-            None => ScriptValue::Map(slots_into_map(&mut self.slots)),
-        }
+        key: &mut SinkFill<'_>,
+        value: &mut SinkFill<'_>,
+    ) -> Result<(), CallError> {
+        let (key, value) = (self.value(key)?, self.value(value)?);
+        self.table
+            .raw_set(key, value)
+            .map_err(IntoInteropError::to_bms_error)
     }
 }
 
-/// The value at an absolute stack index, passed to a protected call without creating a Lua reference for it.
-#[cfg(any(feature = "lua51", feature = "luajit"))]
-struct StackValue(c_int);
+/// The results of a function returning several values, each written as one more result.
+struct Multiple<'a, 'lua>(&'a mut LuaSink<'lua>);
 
-#[cfg(any(feature = "lua51", feature = "luajit"))]
-impl IntoLua for StackValue {
-    fn into_lua(self, lua: &mlua::Lua) -> mlua::Result<Value> {
-        // Safety: the index is valid, see `push_into_stack`
-        lua.exec_raw_lua(|lua| unsafe { Value::from_stack(self.0, lua) })
-    }
-
-    unsafe fn push_into_stack(self, lua: &RawLua) -> mlua::Result<()> {
-        // Safety: made with a valid index, the caller guarantees room for the copy
-        unsafe { ffi::lua_pushvalue(lua.state(), self.0) };
+impl ListSink for Multiple<'_, '_> {
+    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), CallError> {
+        let mut sink = LuaSink::new(self.0.lua);
+        element(&mut sink)?;
+        let value = sink.into_value()?;
+        self.0.push_value(value);
         Ok(())
     }
 }
 
-/// Converts the table at the absolute stack index `idx`, iterating it with the raw API.
-///
-/// # Safety
-/// `idx` must be an absolute index of a table on the stack. The stack is left as it was.
-unsafe fn table_from_stack(idx: c_int, lua: &RawLua) -> mlua::Result<ScriptValue> {
-    let _depth = TableDepth::enter()?;
-    let state = lua.state();
-    // Safety: `idx` is a table, every push below is popped before returning
-    unsafe {
-        // the key, the value, and a nested conversion's own key and value
-        if ffi::lua_checkstack(state, 4) == 0 {
-            return Err(mlua::Error::StackError);
-        }
-        let mut builder = TableBuilder::new(ffi::lua_rawlen(state, idx) as usize);
-        // `lua_next` raises an error if the table changed under it, which a finalizer can do: converting
-        // an entry may allocate (i.e. a number key turned into a string) and so run a collection.
-        // Iterating in a protected call keeps that error from jumping over the Rust frames here.
-        #[cfg(not(feature = "luau"))]
-        iterate_protected(idx, &mut builder, lua)?;
-        // as `Table::for_each` does on Luau: `lua_rawiter` pushes each key and value, and raises no errors
-        #[cfg(feature = "luau")]
-        {
-            let mut index = ffi::lua_rawiter(state, idx, 0);
-            while index >= 0 {
-                let entry = entry_from_stack(&mut builder, lua);
-                ffi::lua_pop(state, 2);
-                entry?;
-                index = ffi::lua_rawiter(state, idx, index);
-            }
-        }
-        Ok(builder.finish())
-    }
-}
-
-/// What [`iterate_table`] works on, passed through Lua as a pointer.
-#[cfg(not(feature = "luau"))]
-struct TableIteration<'a> {
-    builder: &'a mut TableBuilder,
-    lua: &'a RawLua,
-    /// The error or panic which stopped the iteration, raised once the protected call has returned
-    stopped: std::thread::Result<mlua::Result<()>>,
-}
-
-/// Adds the entries of the table at index 1 to the [`TableIteration`] at index 2. Only `lua_next` raises errors here.
-#[cfg(not(feature = "luau"))]
-unsafe extern "C-unwind" fn iterate_table(state: *mut ffi::lua_State) -> c_int {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-    // Safety: called by `iterate_protected` only, which passes the table and a live `TableIteration`
-    unsafe {
-        let iteration = ffi::lua_touserdata(state, 2) as *mut TableIteration;
-        ffi::lua_pushnil(state);
-        while ffi::lua_next(state, 1) != 0 {
-            let iteration = &mut *iteration;
-            match catch_unwind(AssertUnwindSafe(|| {
-                entry_from_stack(iteration.builder, iteration.lua)
-            })) {
-                // the value, `lua_next` continues from the key
-                Ok(Ok(())) => ffi::lua_pop(state, 1),
-                stopped => {
-                    iteration.stopped = stopped;
-                    break;
-                }
-            }
-        }
-        0
-    }
-}
-
-/// Adds the entries of the table at the absolute stack index `idx` to the builder, iterating in a protected call.
-///
-/// # Safety
-/// `idx` must be an absolute index of a table on the stack, with room for 3 more values. The stack is left as it was.
-#[cfg(not(feature = "luau"))]
-unsafe fn iterate_protected(
-    idx: c_int,
-    builder: &mut TableBuilder,
-    lua: &RawLua,
-) -> mlua::Result<()> {
-    let state = lua.state();
-    let mut iteration = TableIteration {
-        builder,
-        lua,
-        stopped: Ok(Ok(())),
-    };
-    let iteration_ptr = &mut iteration as *mut TableIteration as *mut std::ffi::c_void;
-    // Safety: forwarded from the caller, `iteration` outlives the call
-    unsafe {
-        // pushing a function allocates on these, which can raise an error too: mlua's protected call handles that
-        #[cfg(any(feature = "lua51", feature = "luajit"))]
-        mlua::Lua::get_or_init_from_ptr(state).exec_raw::<()>(StackValue(idx), |state| {
-            ffi::lua_pushlightuserdata(state, iteration_ptr);
-            iterate_table(state);
-            ffi::lua_settop(state, 0);
-        })?;
-        // a function without upvalues is a plain value here, nothing below allocates
-        #[cfg(not(any(feature = "lua51", feature = "luajit")))]
-        {
-            ffi::lua_pushcfunction(state, iterate_table);
-            ffi::lua_pushvalue(state, idx);
-            ffi::lua_pushlightuserdata(state, iteration_ptr);
-            if ffi::lua_pcall(state, 2, 0, 0) != ffi::LUA_OK {
-                // only strings are read in place
-                let message = if ffi::lua_type(state, -1) == ffi::LUA_TSTRING {
-                    let mut size = 0;
-                    let data = ffi::lua_tolstring(state, -1, &mut size);
-                    let bytes = std::slice::from_raw_parts(data as *const u8, size);
-                    String::from_utf8_lossy(bytes).into_owned()
-                } else {
-                    "error while iterating a table".to_owned()
-                };
-                ffi::lua_pop(state, 1);
-                return Err(mlua::Error::RuntimeError(message));
-            }
-        }
-    }
-    iteration
-        .stopped
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-}
-
-/// Adds the key at -2 and the value at -1 of the stack to the table being converted.
-///
-/// # Safety
-/// The two top stack values must be a table's key and value. They are left on the stack.
-unsafe fn entry_from_stack(builder: &mut TableBuilder, lua: &RawLua) -> mlua::Result<()> {
-    let state = lua.state();
-    // Safety: forwarded from the caller
-    unsafe {
-        let key = ffi::lua_absindex(state, -2);
-        let value = LuaScriptValue::from_stack(-1, lua)?.0;
-        let integer_key = match ffi::lua_type(state, key) {
-            ffi::LUA_TSTRING => None,
-            // numbers are read without references, others are rare
-            _ => match Value::from_stack(key, lua)? {
-                Value::Integer(i) => Some(i),
-                _ => None,
-            },
-        };
-        // strings are read in place, numbers are turned into strings on a copy, so the key the
-        // iteration continues from is never changed
-        builder.insert(integer_key, value, || String::from_stack(key, lua))
-    }
-}
-
-/// The context for calling a function from Lua
-pub const LUA_CALLER_CONTEXT: FunctionCallContext = FunctionCallContext::new(Language::Lua);
-
-/// The value returned by a function called from Lua, a tuple is returned as multiple values.
-pub(crate) struct LuaFunctionReturn(pub(crate) ScriptValue);
-
-impl IntoLuaMulti for LuaFunctionReturn {
-    fn into_lua_multi(self, lua: &mlua::Lua) -> mlua::Result<MultiValue> {
-        match self.0 {
-            ScriptValue::Tuple(VariadicTuple(tuple)) => {
-                MultiLuaScriptValue(tuple).into_lua_multi(lua)
-            }
-            value => LuaScriptValue(value).into_lua_multi(lua),
-        }
-    }
-}
-
-/// Fills in where in the script a function call failed, from the `line` of the call; it's only looked up for errors.
-pub(crate) fn add_call_location(
-    lua: &mlua::Lua,
-    error: &mut InteropError,
-    line: impl FnOnce() -> Option<u32>,
-) {
-    if let InteropError::FunctionInteropError { context, .. } = error
-        && let Some(context) = &mut **context
+/// A function as a Lua function: one of this state's own handed back as itself, any other called through Rust.
+pub(crate) fn function_into_lua(lua: &Lua, function: Arc<dyn Callable>) -> mlua::Result<Value> {
+    if let Some(LuaCallable(own)) = function
+        .as_any()
+        .and_then(|function| function.downcast_ref::<LuaCallable>())
+        && *own.weak_lua() == lua.weak()
     {
-        profiling::scope!("function call context");
-        context.set_location(line().map(|line| {
-            LocationContext {
-                line,
-                col: None,
-                script_name: lua
-                    .app_data_ref::<LuaContextAppData>()
-                    .and_then(|v| v.last_loaded_script_name.as_ref().map(|n| n.to_string())),
-            }
-        }));
+        return Ok(Value::Function(own.clone()));
     }
+    super::native::native_function(lua, function, None).map(Value::Function)
 }
 
-/// The Lua functions created for registered functions, so `v:method()` doesn't create one on every access.
-///
-/// Keeps the function alive with its Lua function, so its [`DynamicScriptFunction::identity`] can't be reused.
+/// The Lua functions made for the schema's functions in a state (`v:length()`, `Vec3.new`), made when first reached.
 #[derive(Default)]
-pub(crate) struct LuaFunctionCache(HashMap<usize, (DynamicScriptFunction, mlua::Function)>);
+pub(crate) struct LuaFunctionCache(HashMap<(FunctionId, Option<Bound>), Function>);
 
-/// Converts a registered function to a Lua function, reusing the one created the last time.
-///
-/// Only for functions which live in the registry, others would fill the cache.
-pub(crate) fn registered_function_into_lua(
-    lua: &mlua::Lua,
-    function: DynamicScriptFunction,
-) -> mlua::Result<Value> {
-    let key = function.identity();
+/// The Lua function of the schema's `function`, bound to `bound` if given, made once per state.
+pub(crate) fn member_function(
+    lua: &Lua,
+    functions: &Functions,
+    function: FunctionId,
+    bound: Option<Bound>,
+) -> Result<Value, CallError> {
     if let Some(cache) = lua.app_data_ref::<LuaFunctionCache>()
-        && let Some((_, lua_function)) = cache.0.get(&key)
+        && let Some(lua_function) = cache.0.get(&(function, bound))
     {
         return Ok(Value::Function(lua_function.clone()));
     }
-    // functions read their arguments off the stack, see `super::native`
-    let lua_function = super::native::native_function(lua, function.clone())?;
+    let callable = functions
+        .get(function)
+        .ok_or(CallError::str("a function of the schema is missing"))?
+        .callable
+        .clone();
+    let lua_function = super::native::native_function(lua, callable, bound)
+        .map_err(IntoInteropError::to_bms_error)?;
     // the cache is created with the context, inserting app data here could panic if any is borrowed
     if let Some(mut cache) = lua.app_data_mut::<LuaFunctionCache>() {
-        cache.0.insert(key, (function, lua_function.clone()));
+        cache.0.insert((function, bound), lua_function.clone());
     }
     Ok(Value::Function(lua_function))
-}
-#[profiling::all_functions]
-impl IntoLua for LuaScriptValue {
-    fn into_lua(self, lua: &mlua::Lua) -> mlua::Result<mlua::Value> {
-        Ok(match self.0 {
-            ScriptValue::Unit => Value::Nil,
-            ScriptValue::Bool(b) => Value::Boolean(b),
-            ScriptValue::Integer(i) => Value::Integer(i),
-            ScriptValue::Float(f) => Value::Number(f),
-            ScriptValue::String(s) => Value::String(lua.create_string(s.as_ref())?),
-            ScriptValue::Reference(r) => LuaReflectReference::from(r).into_lua(lua)?,
-            ScriptValue::Type(type_id) => LuaTypeRef(type_id).into_lua(lua)?,
-            ScriptValue::Error(script_error) => return Err(mlua::Error::external(script_error)),
-            ScriptValue::Function(function) => match function.script_function::<mlua::Function>() {
-                // a function of this Lua state is handed back as it is: the script gets the function it
-                // passed in, and calls it without going through Rust
-                Some(f) if *f.weak_lua() == lua.weak() => Value::Function(f.clone()),
-                // functions read their arguments off the stack, see `super::native`
-                _ => Value::Function(super::native::native_function(lua, function)?),
-            },
-            ScriptValue::FunctionMut(function) => {
-                Value::Function(super::native::native_function(lua, function.into())?)
-            }
-            // when we encounter a tuple here, we can't convert to many args, so just return a table
-            ScriptValue::List(vec) | ScriptValue::Tuple(VariadicTuple(vec)) => {
-                // NOTE: `create_table_from` with integer keys puts them in the table's hash part, where
-                // `pairs` yields them in arbitrary order. `create_sequence_from` fills the array part,
-                // so the list keeps its order when it is later iterated or converted back.
-                let table = lua.create_sequence_from(vec.into_iter().map(LuaScriptValue::from))?;
-                Value::Table(table)
-            }
-            ScriptValue::Map(map) => {
-                // avoid using into_lua of the hashmap type as that requires an intermediate throwaway map
-                Value::Table(lua.create_table_from(
-                    map.into_iter().map(|(k, v)| (k, LuaScriptValue::from(v))),
-                )?)
-            }
-        })
-    }
 }
 
 #[cfg(test)]
 mod test {
-    use std::sync::{Arc, Mutex};
-
     use super::*;
-
-    /// A comparable form of a value: maps sorted by key.
-    fn canonical(value: &ScriptValue) -> String {
-        match value {
-            ScriptValue::Map(map) => {
-                let mut entries = map
-                    .iter()
-                    .map(|(k, v)| format!("{k}={}", canonical(v)))
-                    .collect::<Vec<_>>();
-                entries.sort();
-                format!("map{{{}}}", entries.join(","))
-            }
-            ScriptValue::List(list) => {
-                let items = list.iter().map(canonical).collect::<Vec<_>>();
-                format!("list[{}]", items.join(","))
-            }
-            ScriptValue::Unit => "nil".to_owned(),
-            ScriptValue::Bool(b) => b.to_string(),
-            ScriptValue::Integer(i) => format!("{i}i"),
-            ScriptValue::Float(f) => format!("{f}f"),
-            ScriptValue::String(s) => format!("{s:?}"),
-            other => format!("{other:?}"),
-        }
-    }
-
-    /// A Lua function storing what its arguments convert to, as function arguments are read off the stack.
-    fn capture(lua: &mlua::Lua) -> Arc<Mutex<Vec<mlua::Result<VecDeque<ScriptValue>>>>> {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let store = seen.clone();
-        let function = lua
-            .create_function(move |lua, args: mlua::MultiValue| {
-                // converted like the arguments of registered functions
-                let converted = unsafe {
-                    lua.exec_raw_lua(|raw| {
-                        let n = args.len() as c_int;
-                        for arg in args {
-                            arg.push_into_stack(raw)?;
-                        }
-                        let converted = MultiLuaScriptValue::from_stack_multi(n, raw);
-                        ffi::lua_pop(raw.state(), n);
-                        converted
-                    })
-                };
-                store.lock().unwrap().push(converted.map(|v| v.0));
-                Ok(())
-            })
-            .unwrap();
-        lua.globals().set("capture", function).unwrap();
-        seen
-    }
 
     #[test]
     fn cyclic_and_too_deep_tables_are_errors() {
-        let lua = mlua::Lua::new();
-        let seen = capture(&lua);
-        let (cyclic, deep, ok): (Value, Value, Value) = lua
+        /// Reads its argument as a kept value off the stack (see `native::StackTable`) and returns it
+        struct Echo;
+        impl Callable for Echo {
+            fn call(
+                &self,
+                frame: &Frame<'_>,
+                args: &dyn Args,
+                sink: &mut dyn Sink,
+            ) -> Result<(), CallError> {
+                args.with_arg(0, &mut |arg| {
+                    // SAFETY: `ScriptValue` resolves nothing
+                    unsafe { ScriptValue::from_arg(arg, (), frame) }?.write(sink)
+                })
+            }
+        }
+        let lua = Lua::new();
+        let function = lua
+            .create_function(|_, value: Value| Ok(from_lua(&value).err().map(|e| e.to_string())))
+            .unwrap();
+        lua.globals().set("capture", function).unwrap();
+        let echo = super::super::native::native_function(&lua, Arc::new(Echo), None).unwrap();
+        lua.globals().set("echo", echo).unwrap();
+        let errors: Vec<String> = lua
             .load(
                 r#"
                 local cyclic = {}; cyclic.t = cyclic
                 local function nest(n) local t = {} for _ = 1, n do t = { t } end return t end
-                capture(cyclic); capture(nest(1000)); capture(nest(100))
-                return cyclic, nest(1000), nest(100)
-                "#,
-            )
-            .eval()
-            .unwrap();
-        for table in [cyclic, deep] {
-            let err = LuaScriptValue::from_lua(table, &lua).unwrap_err();
-            assert!(err.to_string().contains("is the table cyclic?"), "{err}");
-        }
-        assert!(LuaScriptValue::from_lua(ok, &lua).is_ok());
-        // the same read off the stack
-        {
-            let seen = seen.lock().unwrap();
-            for result in &seen[..2] {
-                let err = result.as_ref().unwrap_err();
-                assert!(err.to_string().contains("is the table cyclic?"), "{err}");
-            }
-            assert!(seen[2].is_ok());
-        }
-        // a finalizer changing the table while it is converted is an error too, never a jump over the conversion
-        let changed: bool = lua
-            .load(
-                r#"
-                local t = {}
-                for i = 1, 20000 do t[i + 0.5] = i end
-                local armed, changed, stop = false, false, false
-                -- a finalizer which runs again in every collection until it changed the table
-                local function arm()
-                    local function finalizer()
-                        if armed then
-                            armed, changed = false, true
-                            for k in pairs(t) do t[k] = nil end
-                            for i = 1, 60000 do t[i + 100000.5] = i end
-                        elseif not stop then
-                            arm()
-                        end
-                    end
-                    if newproxy then
-                        getmetatable(newproxy(true)).__gc = finalizer
-                    else
-                        setmetatable({}, { __gc = finalizer })
-                    end
+                local errors = {}
+                for _, t in ipairs({ cyclic, nest(1000), nest(100) }) do
+                    table.insert(errors, capture(t) or "")
+                    local ok, e = pcall(echo, t)
+                    table.insert(errors, ok and "" or tostring(e))
                 end
-                arm()
-                -- collect all the time, number keys allocate strings
-                pcall(collectgarbage, "setpause", 1)
-                pcall(collectgarbage, "setstepmul", 1000)
-                armed = true
-                capture(t)
-                armed, stop = false, true
-                return changed
+                -- read in place: lists by index, maps by `next`, nested tables too
+                local list = echo({ 1, "a", { 2.5, true } })
+                assert(list[1] == 1 and list[2] == "a" and list[3][1] == 2.5 and list[3][2] == true)
+                local map = echo({ a = 1, b = { c = "d" } })
+                assert(map.a == 1 and map.b.c == "d")
+                return errors
                 "#,
             )
             .eval()
             .unwrap();
-        // Luau has no finalizers
-        assert_eq!(changed, cfg!(not(feature = "luau")));
-        if changed {
-            let seen = seen.lock().unwrap();
-            let err = seen[3].as_ref().unwrap_err();
-            assert!(err.to_string().contains("invalid key to 'next'"), "{err}");
+        for error in &errors[..4] {
+            assert!(error.contains("is the table cyclic?"), "{error}");
         }
+        assert_eq!(errors[4..], ["", ""]);
         // the depth is released after errors as well
         assert_eq!(TABLE_DEPTH.with(Cell::get), 0);
     }
 
     #[test]
-    fn values_convert_the_same_off_the_stack() {
-        let lua = mlua::Lua::new();
-        let seen = capture(&lua);
+    fn values_round_trip() {
+        let lua = Lua::new();
         let values: Vec<Value> = lua
-            .load(
-                r#"
-                local values = {
-                    1, 2.5, "text", true,
-                    {}, { 1, 2, 3 }, { a = 1, b = "x" }, { 1, 2, nil, 4 }, { [1] = "a", b = 2 },
-                    { [2.5] = "f", [3] = "i", [-1] = "n" }, { { 1 }, { k = { 2, "deep" } } },
-                    { [3] = "c", [1] = "a", [2] = "b" },
-                }
-                for _, v in ipairs(values) do capture(v) end
-                return values
-                "#,
-            )
+            .load(r#"return { 1, 2.5, "text", true, { 1, 2, 3 }, { a = 1 }, function() end }"#)
             .eval()
             .unwrap();
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), values.len());
-        for (value, from_stack) in values.into_iter().zip(seen.iter()) {
-            let from_value = LuaScriptValue::from_lua(value, &lua).unwrap().0;
-            let from_stack = from_stack.as_ref().unwrap();
-            assert_eq!(from_stack.len(), 1);
-            assert_eq!(canonical(&from_stack[0]), canonical(&from_value));
+        for value in values {
+            let back = into_lua(&lua, from_lua(&value).unwrap()).unwrap();
+            match (&value, &back) {
+                (Value::Table(table), Value::Table(back)) => {
+                    assert_eq!(table.raw_len(), back.raw_len())
+                }
+                // functions come back to their state as themselves
+                _ => assert_eq!(value, back),
+            }
         }
-        // functions come back to their Lua state as themselves, and wrapped to another
-        let function = Value::Function(lua.create_function(|_, ()| Ok(())).unwrap());
-        let converted = LuaScriptValue::from_lua(function.clone(), &lua).unwrap().0;
-        let back = LuaScriptValue(converted.clone()).into_lua(&lua).unwrap();
-        assert_eq!(back, function);
-        let other = mlua::Lua::new();
-        let wrapped = LuaScriptValue(converted).into_lua(&other).unwrap();
-        assert!(wrapped.is_function());
     }
 }

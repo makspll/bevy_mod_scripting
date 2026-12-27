@@ -1,4 +1,4 @@
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 
 function on_test()
     local startup_schedule = assert(world.get_schedule_by_name("Startup"))

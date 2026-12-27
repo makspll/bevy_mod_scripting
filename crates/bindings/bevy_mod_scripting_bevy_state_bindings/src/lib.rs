@@ -44,7 +44,7 @@ impl Plugin for BevyStateBindingsPlugin {
     remote,
     name = "world_state_functions",
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    unregistered
+    in_namespace = "bms.world"
 )]
 impl World {
     /// The current value of the state of the given type, or nil if the app has no such state.
@@ -108,5 +108,5 @@ fn resource_by_path(
     let Some(Ok(type_index)) = world.get_type_by_name(path)?.map(UnionV::into_left) else {
         return Ok(None);
     };
-    Ok(ResourceType::of(ctxt.schema()?, &world.type_registry().read(), type_index).ok())
+    Ok(ResourceType::of(ctxt.schema()?, type_index).ok())
 }

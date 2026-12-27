@@ -1,13 +1,12 @@
 //! The plugin setting up the namespaces scripts import
 
-use std::{any::TypeId, sync::Arc};
-
 use bevy_app::{App, Plugin};
-use bevy_ecs::world::World;
 use bevy_reflect::TypeRegistration;
 
-use super::{AppScriptNamespaceMembers, NamespaceValue, ScriptTypeFilter};
-use crate::{CallError, ScriptTypeDescriptor, ScriptValue};
+use super::{AppScriptNamespaceMembers, ScriptTypeFilter};
+
+/// The namespace of the world's functions, i.e. `import_namespace("bms.world").spawn()`
+pub const WORLD_NAMESPACE: &str = "bms.world";
 
 /// A plugin setting up the namespaces scripts import, i.e. `import_namespace("math").Vec3`.
 ///
@@ -27,27 +26,7 @@ impl Default for CoreScriptGlobalsPlugin {
 
 impl Plugin for CoreScriptGlobalsPlugin {
     fn build(&self, app: &mut App) {
-        let members = app
-            .world_mut()
-            .get_resource_or_init::<AppScriptNamespaceMembers>()
-            .clone();
-        // the world is a type: scripts call its functions, i.e. `bms.world.spawn()`, it holds no data
-        members.write().register_value(
-            "bms",
-            "world",
-            NamespaceValue {
-                maker: Arc::new(|ctxt| {
-                    ctxt.schema()?
-                        .type_index_of(TypeId::of::<World>())
-                        .map(ScriptValue::Type)
-                        .ok_or(CallError::NoTypeTable("World"))
-                }),
-                type_information: ScriptTypeDescriptor::Type,
-                documentation: Some(
-                    "The ECS world, main point of interaction with the app.".into(),
-                ),
-            },
-        );
+        app.init_resource::<AppScriptNamespaceMembers>();
         for builtin in crate::builtins::builtins() {
             if let Err(error) = crate::ScriptSchema::register_function(app.world_mut(), builtin) {
                 bevy_log::error!("could not register a builtin: {error}");

@@ -1,7 +1,7 @@
 -- adding a system with the same callback label for the same script replaces the old one
 local ScriptAttachment = import_namespace("bms").ScriptAttachment
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 runs = {}
 local ResourceType = world.get_type_by_name("test_utils::test_data::TestResource")
 

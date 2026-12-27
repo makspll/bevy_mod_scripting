@@ -1,6 +1,6 @@
 -- a non-exclusive script system querying two components with an empty callback, measures building and passing the payload
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 local ComponentA = world.get_type_by_name("test_utils::test_data::CompWithFromWorldAndComponentData")
 local ComponentB = world.get_type_by_name("test_utils::test_data::CompWithDefaultAndComponentData")
 

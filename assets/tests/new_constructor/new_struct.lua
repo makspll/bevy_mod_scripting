@@ -1,7 +1,7 @@
 local SimpleStruct = import_namespace("test_utils").SimpleStruct
 local SimpleTupleStruct = import_namespace("test_utils").SimpleTupleStruct
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 
 local constructed = SimpleStruct.new({ foo = 123 })
 assert(constructed.foo == 123, "expected foo to be 123 but got " .. tostring(constructed.foo))
@@ -29,6 +29,6 @@ assert(bms.construct(tuple_type, { 4 })[1] == 4, "expected construct to accept p
 -- types with `ReflectNoTypeFunctions` don't get the shared functions, while the types registrations stand for keep them
 assert_throws(function()
     ---@diagnostic disable-next-line: undefined-field
-    local _ = bms.ScriptTypeRegistration.new
+    local _ = bms.ComponentType.new
 end, "new")
 assert(struct_type.new({ foo = 5 }).foo == 5, "expected a registration to construct the type it stands for")

@@ -1,6 +1,6 @@
 -- S1 Fountain, see benches/engines/README.md
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 local construct = bms.construct
 local DynamicComponent = bms.DynamicComponent
 local Vec3 = import_namespace("math").Vec3

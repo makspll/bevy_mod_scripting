@@ -1,7 +1,7 @@
 // #bench interop reference/field get
 // a vector reached through a component: the reflection path, with world access claims
 pub fn pre_bench() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let Transform = import_namespace("transform").Transform;
     let transform_type = world.get_type_by_name("bevy_transform::components::transform::Transform");
     let entity = world.spawn();

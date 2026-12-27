@@ -5,46 +5,56 @@ In order for a language to be called "implemented" in BMS, it needs to support t
 ## Values
 
 Every `ScriptValue` variant needs a counterpart in the language, in both directions. Two of them are handles rather than data:
-- `ScriptValue::Reference`: a reference to a reflected value, usually a userdata/custom type wrapping `ReflectReference`.
-- `ScriptValue::Type`: a type itself, i.e. what scripts use to reach a type's static members. It carries only a `TypeId` and never allocates.
+- `ScriptValue::Reference`: a reference to a reflected value, usually a userdata/custom type wrapping `Reference`.
+- `ScriptValue::Type` and `ScriptValue::Variant`: a type or a variant of an enum itself, i.e. what scripts use to reach static members. They carry only indices and never allocate.
 
-Every context gets the builtins as globals, nothing else: `bevy_mod_scripting_bindings::builtins::builtins()` (`import_namespace`, `export_namespace`) plus the language's own `register_callback`:
+Every context gets the builtins as globals (`import_namespace`, `export_namespace`), plus the language's own `register_callback`, and nothing else:
 
 ```rust,ignore
-for (name, function) in builtins() {
-    context.globals().set(name, LuaScriptValue::from(ScriptValue::Function(function)))?;
+for (name, function) in script_schema.functions.in_scope(&FunctionScope::Builtin) {
+    // make `function` callable, and set it as the global `name`
 }
 ```
 
 Script handlers, loaders etc. must be implemented such that the `ThreadWorldContainer` is set for every interaction with script contexts, or anywhere else it might be needed.
 
-## Typed calls
+## Calling functions
 
-A language calls every function with `DynamicScriptFunction::call_with` (see `bevy_mod_scripting_bindings::native`), passing:
-- an `ArgSource` over its own values: numbers and booleans as they are, and any argument converted to a `ScriptValue` (the slow path)
-- a `ReturnSink`, which receives numbers, booleans or `ScriptValue`s
+Every function is a `Callable`, called with a frame, a view of its arguments and a sink for what it returns:
 
-`DynamicScriptFunctionMut` converts into a `DynamicScriptFunction` (`.into()`), so both are called the same way.
+```rust,ignore
+function.call(&frame, &args, &mut sink)?;
+```
+
+Make the `Frame` with `ScriptSchema::frame(world, language)`. The language implements the rest over its own values, so nothing is converted to a `ScriptValue` on the way:
+
+| Trait | Implemented for |
+|---|---|
+| `Args` | the arguments of a call, lent one at a time as an `Arg` |
+| `ArgTable` | a table (or list, object) passed as an argument |
+| `ArgFunction` | a function passed as an argument |
+| `Sink` | what a function returns |
+| `Callable` | the language's own functions, when Rust keeps and calls them |
 
 ## Dispatching to Rust
 
-All lookup rules live in `bevy_mod_scripting_bindings::dispatch`; a language maps its operators and metamethods onto it, and converts the values:
+A language maps its operators and metamethods onto these:
 
-| Script operation | `dispatch` function |
+| Script operation | Rust |
 |---|---|
-| `v.name`, `v[key]` | `index`, returns `Member::Method` or `Member::Static` |
-| `v.name = x` | `set_index` |
-| `Type.name` on a `ScriptValue::Type` | `static_index` |
-| `v + x`, `-`, `*`, `/`, `%`, `^`, `==`, `<` | `binary` with the matching `ScriptOperatorNames` (dispatches to `add`, `sub`, `mul`, `div`, `rem`, `pow`, `eq`, `lt`) |
-| `2 * v` (value on the right) | `binary` too, which calls the operator's reflected function (`mul`, `rsub`, ...) |
-| `-v` | `unary` with `Negation` (`neg`) |
-| `#v` | `len` (lists directly, references through `len`) |
-| iteration | `iter`, returns a function to call until it returns `ScriptValue::Unit` |
-| printing | `display` / `debug` |
+| `v.name`, `v[key]` | `index(frame, reference, key)`: an `Indexed::Function` is a method, an `Indexed::Value` is read with `frame.reprs()?.get(..)` |
+| `v.name = x` | `index`, then `frame.reprs()?.set(..)` |
+| `Type.name`, `Type.Variant.name` | `lookup`, see [static members](#static-members) |
+| `v + x`, `-`, `*`, `/`, `%`, `^`, `==`, `<`, `-v`, `#v` | the value's function named by `ScriptOperatorNames::script_function_name` (`add`, `sub`, `mul`, `div`, `rem`, `pow`, `eq`, `lt`, `neg`, `len`) |
+| `2 * v` (value on the right) | the one named by `reflected_script_function_name` (`mul`, `rsub`, ...), called with the operands swapped |
+| iteration | the value's `iter`, which returns a function to call until it returns nothing |
+| printing | the value's `display` / `debug` |
+
+A value's function is found with `lookup(script_schema, LookupOn::Value(type_index), name)`.
 
 ### Receivers
 
-`index` returns functions which are called on the indexed value as `Member::Method`, without the value bound to them. Delivering the receiver is the language's job:
+`index` returns methods without the value bound to them. Delivering the receiver is the language's job:
 - Lua passes it with its colon syntax, `v:length()`, so the function is returned as is.
 - Rune has method syntax, but resolves `v.name` by a table fixed when its context is built, so every identifier in the script is registered when it is compiled (and `v["name"]` always works), see `bevy_mod_scripting_rune::types`. The receiver is passed to the function as the first argument.
 

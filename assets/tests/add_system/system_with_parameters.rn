@@ -3,7 +3,7 @@
 pub fn on_test() {
     let ScriptAttachment = import_namespace("bms").ScriptAttachment;
     let bms = import_namespace("bms");
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     state()["runs"] = [];
     let ResourceTypeA = world.get_type_by_name("test_utils::test_data::TestResource");
     let ResourceTypeB = world.get_type_by_name("test_utils::test_data::TestResourceWithVariousFields");
