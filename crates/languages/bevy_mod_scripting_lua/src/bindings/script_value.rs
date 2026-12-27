@@ -5,9 +5,9 @@
 use std::{any::Any, cell::Cell, sync::Arc};
 
 use bevy_mod_scripting_bindings::{
-    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, CallError, Callable, EnumVariant, Frame,
-    FromArg, FunctionId, Functions, ListSink, MapSink, Reference, ScriptValue, Sink, SinkFill,
-    TypeIndex,
+    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, Callable, EnumVariantRef, Frame, FromArg,
+    FunctionId, Functions, InteropError, ListSink, MapSink, ReflectReference, ScriptValue, Sink,
+    SinkFill, TypeIndex,
 };
 use bevy_platform::collections::HashMap;
 use mlua::{AnyUserData, Function, Lua, MultiValue, Table, Value};
@@ -27,10 +27,10 @@ thread_local! {
 pub(crate) struct TableDepth;
 
 impl TableDepth {
-    pub(crate) fn enter() -> Result<Self, CallError> {
+    pub(crate) fn enter() -> Result<Self, InteropError> {
         TABLE_DEPTH.with(|depth| {
             if depth.get() >= MAX_TABLE_DEPTH {
-                return Err(CallError::string(format!(
+                return Err(InteropError::string(format!(
                     "tables nest deeper than {MAX_TABLE_DEPTH} levels, is the table cyclic?"
                 )));
             }
@@ -51,7 +51,7 @@ impl Drop for TableDepth {
     clippy::unnecessary_cast,
     reason = "Lua's integer type differs between Lua versions"
 )]
-pub(crate) fn with_value(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+pub(crate) fn with_value(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError> {
     match value {
         Value::Nil => visit(Arg::Unit),
         Value::Boolean(value) => visit(Arg::Bool(*value)),
@@ -67,7 +67,7 @@ pub(crate) fn with_value(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<()
         }
         Value::Function(function) => visit(Arg::Function(&LuaFunction(function))),
         Value::UserData(userdata) => with_userdata(userdata, visit),
-        other => Err(CallError::string(format!(
+        other => Err(InteropError::string(format!(
             "a Lua {} can't be passed to Rust",
             other.type_name()
         ))),
@@ -75,7 +75,7 @@ pub(crate) fn with_value(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<()
 }
 
 /// Lends a userdata made by BMS as what it holds.
-fn with_userdata(userdata: &AnyUserData, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+fn with_userdata(userdata: &AnyUserData, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError> {
     if let Ok(reference) = userdata.borrow::<LuaReflectReference>() {
         return visit(Arg::reference(&reference.0));
     }
@@ -85,11 +85,11 @@ fn with_userdata(userdata: &AnyUserData, visit: &mut ArgVisitor<'_>) -> Result<(
     if let Ok(variant) = userdata.borrow::<LuaVariant>() {
         return visit(Arg::Variant(variant.0.type_index, variant.0.variant_index));
     }
-    Err(CallError::str("this userdata can't be passed to Rust"))
+    Err(InteropError::str("this userdata can't be passed to Rust"))
 }
 
 /// Visits `value` unless it's nil, see [`ArgTable`].
-fn visit_present(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+fn visit_present(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
     if value.is_nil() {
         return Ok(false);
     }
@@ -104,7 +104,7 @@ impl ArgTable for LuaTable<'_> {
         self.0.raw_len()
     }
 
-    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         let value: Value = self
             .0
             .raw_get(index as mlua::Integer + 1)
@@ -112,7 +112,7 @@ impl ArgTable for LuaTable<'_> {
         visit_present(&value, visit)
     }
 
-    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         let value: Value = match key {
             Arg::Str(key) => self.0.raw_get(key),
             Arg::Integer(key) => self.0.raw_get(key as mlua::Integer),
@@ -126,8 +126,8 @@ impl ArgTable for LuaTable<'_> {
 
     fn for_each(
         &self,
-        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         for entry in self.0.pairs::<Value, Value>() {
             let (key, value) = entry.map_err(IntoInteropError::to_bms_error)?;
             with_value(&key, &mut |key| {
@@ -147,7 +147,7 @@ impl ArgFunction for LuaFunction<'_> {
         frame: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         call_function(self.0, frame, args, sink)
     }
 
@@ -165,7 +165,7 @@ impl Callable for LuaCallable {
         frame: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         call_function(&self.0, frame, args, sink)
     }
 
@@ -181,11 +181,10 @@ fn call_function(
     frame: &Frame<'_>,
     args: &dyn Args,
     sink: &mut dyn Sink,
-) -> Result<(), CallError> {
-    let lua = function
-        .weak_lua()
-        .try_upgrade()
-        .ok_or(CallError::str("the Lua state of this function was closed"))?;
+) -> Result<(), InteropError> {
+    let lua = function.weak_lua().try_upgrade().ok_or(InteropError::str(
+        "the Lua state of this function was closed",
+    ))?;
     let mut values = MultiValue::with_capacity(args.len());
     for index in 0..args.len() {
         args.with_arg(index, &mut |arg| {
@@ -217,7 +216,7 @@ fn call_function(
 }
 
 /// Writes a Lua value into `sink`, kept as it is (tables copied).
-fn write_value(value: &Value, frame: &Frame<'_>, sink: &mut dyn Sink) -> Result<(), CallError> {
+fn write_value(value: &Value, frame: &Frame<'_>, sink: &mut dyn Sink) -> Result<(), InteropError> {
     with_value(value, &mut |arg| {
         // SAFETY: `ScriptValue` resolves nothing
         unsafe { ScriptValue::from_arg(arg, (), frame) }?.write(sink)
@@ -225,14 +224,14 @@ fn write_value(value: &Value, frame: &Frame<'_>, sink: &mut dyn Sink) -> Result<
 }
 
 /// A kept value as a Lua value.
-pub(crate) fn into_lua(lua: &Lua, value: ScriptValue) -> Result<Value, CallError> {
+pub(crate) fn into_lua(lua: &Lua, value: ScriptValue) -> Result<Value, InteropError> {
     let mut sink = LuaSink::new(lua);
     value.write(&mut sink)?;
     sink.into_value()
 }
 
 /// A Lua value read as a kept value.
-pub(crate) fn from_lua(value: &Value) -> Result<ScriptValue, CallError> {
+pub(crate) fn from_lua(value: &Value) -> Result<ScriptValue, InteropError> {
     let mut script_value = ScriptValue::Unit;
     with_value(value, &mut |arg| {
         // SAFETY: `ScriptValue` resolves nothing
@@ -254,7 +253,7 @@ pub(crate) struct LuaSink<'lua> {
     rest: MultiValue,
     /// Several values are kept as they are (a function's results), not made a table
     multiple: bool,
-    error: Option<CallError>,
+    error: Option<InteropError>,
 }
 
 impl<'lua> LuaSink<'lua> {
@@ -299,7 +298,7 @@ impl<'lua> LuaSink<'lua> {
     }
 
     /// The value written, nil if none was.
-    pub(crate) fn into_value(self) -> Result<Value, CallError> {
+    pub(crate) fn into_value(self) -> Result<Value, InteropError> {
         match self.error {
             Some(error) => Err(error),
             None => Ok(self.first.unwrap_or(Value::Nil)),
@@ -307,7 +306,7 @@ impl<'lua> LuaSink<'lua> {
     }
 
     /// The values written.
-    pub(crate) fn into_values(self) -> Result<MultiValue, CallError> {
+    pub(crate) fn into_values(self) -> Result<MultiValue, InteropError> {
         if let Some(error) = self.error {
             return Err(error);
         }
@@ -341,7 +340,7 @@ impl Sink for LuaSink<'_> {
         self.push(string);
     }
 
-    fn reference(&mut self, reference: Reference) {
+    fn reference(&mut self, reference: ReflectReference) {
         let userdata = self
             .lua
             .create_userdata(LuaReflectReference(reference))
@@ -358,7 +357,7 @@ impl Sink for LuaSink<'_> {
     }
 
     fn variant(&mut self, type_index: TypeIndex, variant_index: u32) {
-        let variant = EnumVariant {
+        let variant = EnumVariantRef {
             type_index,
             variant_index,
         };
@@ -377,8 +376,8 @@ impl Sink for LuaSink<'_> {
     fn list(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         // NOTE: integer keys set in order go to the table's array part, where `pairs` yields them in order
         let table = self
             .lua
@@ -396,8 +395,8 @@ impl Sink for LuaSink<'_> {
     fn map(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         let table = self
             .lua
             .create_table_with_capacity(0, size_hint)
@@ -414,8 +413,8 @@ impl Sink for LuaSink<'_> {
     fn multiple(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         if !self.multiple {
             return self.list(size_hint, fill);
         }
@@ -433,7 +432,7 @@ struct TableFill<'a> {
 }
 
 impl TableFill<'_> {
-    fn value(&self, fill: &mut SinkFill<'_>) -> Result<Value, CallError> {
+    fn value(&self, fill: &mut SinkFill<'_>) -> Result<Value, InteropError> {
         let mut sink = LuaSink::new(self.lua);
         fill(&mut sink)?;
         sink.into_value()
@@ -441,7 +440,7 @@ impl TableFill<'_> {
 }
 
 impl ListSink for TableFill<'_> {
-    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), CallError> {
+    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), InteropError> {
         let value = self.value(element)?;
         self.table
             .raw_set(self.next, value)
@@ -456,7 +455,7 @@ impl MapSink for TableFill<'_> {
         &mut self,
         key: &mut SinkFill<'_>,
         value: &mut SinkFill<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let (key, value) = (self.value(key)?, self.value(value)?);
         self.table
             .raw_set(key, value)
@@ -468,7 +467,7 @@ impl MapSink for TableFill<'_> {
 struct Multiple<'a, 'lua>(&'a mut LuaSink<'lua>);
 
 impl ListSink for Multiple<'_, '_> {
-    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), CallError> {
+    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), InteropError> {
         let mut sink = LuaSink::new(self.0.lua);
         element(&mut sink)?;
         let value = sink.into_value()?;
@@ -499,7 +498,7 @@ pub(crate) fn member_function(
     functions: &Functions,
     function: FunctionId,
     bound: Option<Bound>,
-) -> Result<Value, CallError> {
+) -> Result<Value, InteropError> {
     if let Some(cache) = lua.app_data_ref::<LuaFunctionCache>()
         && let Some(lua_function) = cache.0.get(&(function, bound))
     {
@@ -507,7 +506,7 @@ pub(crate) fn member_function(
     }
     let callable = functions
         .get(function)
-        .ok_or(CallError::str("a function of the schema is missing"))?
+        .ok_or(InteropError::str("a function of the schema is missing"))?
         .callable
         .clone();
     let lua_function = super::native::native_function(lua, callable, bound)
@@ -533,7 +532,7 @@ mod test {
                 frame: &Frame<'_>,
                 args: &dyn Args,
                 sink: &mut dyn Sink,
-            ) -> Result<(), CallError> {
+            ) -> Result<(), InteropError> {
                 args.with_arg(0, &mut |arg| {
                     // SAFETY: `ScriptValue` resolves nothing
                     unsafe { ScriptValue::from_arg(arg, (), frame) }?.write(sink)

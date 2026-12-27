@@ -9,8 +9,8 @@
 use bevy::{prelude::*, reflect::Typed};
 use bevy_mod_scripting::prelude::*;
 use bevy_mod_scripting_bindings::{
-    AppReprRegistry, Arg, CallError, Frame, FromArg, IntoSink, Reference, Schema, ScriptSchema,
-    ScriptType, ScriptTypeDescriptor, Sink, V,
+    AppReprRegistry, Arg, Frame, FromArg, InteropError, IntoSink, ReflectReference, Schema,
+    ScriptSchema, ScriptType, ScriptTypeDescriptor, Sink, V,
 };
 
 // `ScriptType` forwards both conversions to `V<Self>`, `from = custom` leaves `FromArg` to us
@@ -26,19 +26,25 @@ impl FromArg for MyFunkyArgumentType {
     // what the conversion looks up in the schema once, when functions are registered: here what a reference needs
     type Resolved = <V<Self> as FromArg>::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { <V<Self> as FromArg>::resolve(schema) }
     }
 
-    unsafe fn from_arg(arg: Arg<'_>, resolved: Self::Resolved, frame: &Frame<'_>) -> Result<Self, CallError> {
+    unsafe fn from_arg(
+        arg: Arg<'_>,
+        resolved: Self::Resolved,
+        frame: &Frame<'_>,
+    ) -> Result<Self, InteropError> {
         match arg {
             Arg::Unit => Ok(Self::Nil),
             Arg::Integer(i) => Ok(Self::Number(i as usize)),
             Arg::Float(f) => Ok(Self::Number(f as usize)),
             // references point into the world, or to values allocated for scripts: copy it out like `V<Self>`
             // SAFETY: the caller's guarantee
-            arg => unsafe { <V<Self> as FromArg>::from_arg(arg, resolved, frame) }.map(V::into_inner),
+            arg => {
+                unsafe { <V<Self> as FromArg>::from_arg(arg, resolved, frame) }.map(V::into_inner)
+            }
         }
     }
 
@@ -65,12 +71,17 @@ pub enum MyFunkyReturnType {
 impl IntoSink for MyFunkyReturnType {
     type Resolved = <V<Handle<Image>> as IntoSink>::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { <V<Handle<Image>> as IntoSink>::resolve(schema) }
     }
 
-    unsafe fn into_sink(self, resolved: Self::Resolved, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError> {
+    unsafe fn into_sink(
+        self,
+        resolved: Self::Resolved,
+        sink: &mut dyn Sink,
+        frame: &Frame<'_>,
+    ) -> Result<(), InteropError> {
         match self {
             // note if we return primitives, the type is no longer callable!
             // i.e. these get converted to primitive lua types
@@ -79,7 +90,9 @@ impl IntoSink for MyFunkyReturnType {
             // references stay callable though, in this case we change the type: the handle is allocated, and
             // scripts get a reference to it
             // SAFETY: the caller's guarantee
-            MyFunkyReturnType::HandleToSprite(handle) => return unsafe { V(handle).into_sink(resolved, sink, frame) },
+            MyFunkyReturnType::HandleToSprite(handle) => {
+                return unsafe { V(handle).into_sink(resolved, sink, frame) };
+            }
         }
         Ok(())
     }
@@ -103,11 +116,11 @@ impl FromArg for Meters {
     // value types can't look anything up in the schema
     type Resolved = ();
 
-    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+    unsafe fn resolve(_: &Schema) -> Result<(), InteropError> {
         Ok(())
     }
 
-    unsafe fn from_arg(arg: Arg<'_>, _: (), frame: &Frame<'_>) -> Result<Self, CallError> {
+    unsafe fn from_arg(arg: Arg<'_>, _: (), frame: &Frame<'_>) -> Result<Self, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { f32::from_arg(arg, (), frame) }.map(Self)
     }
@@ -120,11 +133,16 @@ impl FromArg for Meters {
 impl IntoSink for Meters {
     type Resolved = ();
 
-    unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+    unsafe fn resolve(_: &Schema) -> Result<(), InteropError> {
         Ok(())
     }
 
-    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError> {
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        frame: &Frame<'_>,
+    ) -> Result<(), InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { self.0.into_sink((), sink, frame) }
     }
@@ -154,7 +172,9 @@ impl World {
     }
 
     pub fn my_funky_rope() -> V<MyFunkyRope> {
-        V(MyFunkyRope { length: Meters(5.0) })
+        V(MyFunkyRope {
+            length: Meters(5.0),
+        })
     }
 }
 callback_labels!(OnExample => "on_example");
@@ -200,9 +220,11 @@ pub fn main() {
                 let handle = script_assets.add(script_asset);
                 let attachment = ScriptAttachment::StaticScript(handle.clone());
 
-                let reference_payload =
-                    Reference::allocated(MyFunkyArgumentType::Number(2), &script_schema.schema)
-                        .expect("the type is registered");
+                let reference_payload = ReflectReference::allocated(
+                    MyFunkyArgumentType::Number(2),
+                    &script_schema.schema,
+                )
+                .expect("the type is registered");
 
                 commands.queue(AttachScript::<LuaScriptingPlugin>::new(attachment.clone()));
                 callbacks.write(

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    CallError, {R, V},
+    InteropError, {R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -18,10 +18,10 @@ use bevy_mod_scripting_derive::script_bindings;
 )]
 impl Duration {
     /// A duration of `secs` seconds. Errors if `secs` is negative or not finite.
-    fn from_secs(secs: f32) -> Result<V<Duration>, CallError> {
-        Duration::try_from_secs_f32(secs)
-            .map(V)
-            .map_err(|_| CallError::str("seconds must be a finite, non-negative number of seconds"))
+    fn from_secs(secs: f32) -> Result<V<Duration>, InteropError> {
+        Duration::try_from_secs_f32(secs).map(V).map_err(|_| {
+            InteropError::str("seconds must be a finite, non-negative number of seconds")
+        })
     }
 
     /// A duration of `millis` milliseconds.
@@ -75,20 +75,20 @@ impl Duration {
     }
 
     /// The duration scaled by `factor`. Errors if `factor` is negative or not finite.
-    fn mul(_self: R<Duration>, factor: f32) -> Result<V<Duration>, CallError> {
+    fn mul(_self: R<Duration>, factor: f32) -> Result<V<Duration>, InteropError> {
         Duration::try_from_secs_f64(_self.as_secs_f64() * f64::from(factor))
             .map(V)
-            .map_err(|_| CallError::str("the factor must be a finite, non-negative number"))
+            .map_err(|_| InteropError::str("the factor must be a finite, non-negative number"))
     }
 
     /// The duration divided by `divisor`. Errors if `divisor` is not positive.
-    fn div(_self: R<Duration>, divisor: f32) -> Result<V<Duration>, CallError> {
+    fn div(_self: R<Duration>, divisor: f32) -> Result<V<Duration>, InteropError> {
         if divisor.is_nan() || divisor <= 0.0 {
-            return Err(CallError::str("the divisor must be a positive number"));
+            return Err(InteropError::str("the divisor must be a positive number"));
         }
         Duration::try_from_secs_f64(_self.as_secs_f64() / f64::from(divisor))
             .map(V)
-            .map_err(|_| CallError::str("the result is too large to be a duration"))
+            .map_err(|_| InteropError::str("the result is too large to be a duration"))
     }
 
     /// Whether two durations are equal.

@@ -14,16 +14,21 @@ use bevy_mod_scripting_script::{Recipients, ScriptAttachment};
 use bevy_mod_scripting_world::WorldGuard;
 use parking_lot::{Mutex, RwLock};
 
-use crate::{CallError, ScriptValue};
+use crate::{InteropError, ScriptValue};
 
 /// The result of running a callback on each of the scripts it ran on.
-pub type ScriptCallbackResults = Vec<(ScriptAttachment, Result<ScriptValue, CallError>)>;
+pub type ScriptCallbackResults = Vec<(ScriptAttachment, Result<ScriptValue, InteropError>)>;
 
 /// Runs the callback with the given label and arguments immediately, on every recipient handled by one scripting plugin.
 ///
 /// Recipients belonging to other plugins are skipped. Errors only if the callback label is invalid,
 /// errors of the callbacks themselves are returned per script.
-pub type ScriptCallbackRunner = dyn Fn(WorldGuard, &Recipients, &str, Vec<ScriptValue>) -> Result<ScriptCallbackResults, CallError>
+pub type ScriptCallbackRunner = dyn Fn(
+        WorldGuard,
+        &Recipients,
+        &str,
+        Vec<ScriptValue>,
+    ) -> Result<ScriptCallbackResults, InteropError>
     + Send
     + Sync
     + 'static;
@@ -33,7 +38,7 @@ pub type ScriptCallbackRunner = dyn Fn(WorldGuard, &Recipients, &str, Vec<Script
 /// Given the script the callback ran on if known, a description of where the error happened, and the error.
 /// Registered by the core plugin, which sends them as script error messages, see [`AppScriptCallbackRunners::set_error_sink`].
 pub type ScriptCallbackErrorSink =
-    dyn Fn(WorldGuard, Option<&ScriptAttachment>, String, CallError) + Send + Sync + 'static;
+    dyn Fn(WorldGuard, Option<&ScriptAttachment>, String, InteropError) + Send + Sync + 'static;
 
 /// A callback waiting to run once the callback which queued it finishes, see [`AppScriptCallbackRunners::queue`].
 #[derive(Clone, Debug)]
@@ -89,7 +94,7 @@ impl AppScriptCallbackRunners {
         world: WorldGuard,
         attachment: Option<&ScriptAttachment>,
         context: String,
-        error: CallError,
+        error: InteropError,
     ) {
         // the sink may run callbacks itself, so the lock must not be held while it runs
         let sink = self.error_sink.read().clone();
@@ -111,7 +116,7 @@ impl AppScriptCallbackRunners {
         recipients: &Recipients,
         label: &str,
         args: Vec<ScriptValue>,
-    ) -> Result<ScriptCallbackResults, CallError> {
+    ) -> Result<ScriptCallbackResults, InteropError> {
         // callbacks can run other callbacks, so the lock must not be held while they run
         let runners = self
             .runners
@@ -137,7 +142,7 @@ impl AppScriptCallbackRunners {
         recipients: &Recipients,
         label: &str,
         args: Vec<ScriptValue>,
-    ) -> Result<ScriptCallbackResults, CallError> {
+    ) -> Result<ScriptCallbackResults, InteropError> {
         let mut results = self.run(world, recipients, label, args.clone())?;
         results.retain(|(attachment, result)| match result {
             Err(e) if e.is_context_busy() => {
@@ -265,13 +270,13 @@ mod test {
             guard.clone(),
             Some(&attachment),
             "in observer callback: a".to_owned(),
-            CallError::string("boom".to_owned()),
+            InteropError::string("boom".to_owned()),
         );
         runners.report_error(
             guard,
             None,
             "in observer callback: b".to_owned(),
-            CallError::string("boom".to_owned()),
+            InteropError::string("boom".to_owned()),
         );
 
         assert_eq!(

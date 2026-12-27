@@ -2,7 +2,7 @@
 //! ([`ScriptTypeDescriptor`]), so documentation can't drift from what the conversion does, and what it needs from
 //! the schema ([`FromArg::Resolved`]), resolved once when the registry is frozen.
 
-use crate::{Arg, CallError, Callable, Frame, ScriptTypeDescriptor, Sink};
+use crate::{Arg, Callable, Frame, InteropError, ScriptTypeDescriptor, Sink};
 use bevy_mod_scripting_schema::Schema;
 use bevy_reflect::Typed;
 use std::{
@@ -13,7 +13,7 @@ use std::{
 /// A type read from an [`Arg`].
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be read from a script argument",
-    note = "`R<T>`/`M<T>` borrow only as a whole parameter, `Option<R<T>>`, a `Union` arm or `Option<Union>`; nested (in `Vec`, `UnionV`, fields...) take `V<T>` (a copy) or `Reference`"
+    note = "`R<T>`/`M<T>` borrow only as a whole parameter, `Option<R<T>>`, a `Union` arm or `Option<Union>`; nested (in `Vec`, `UnionV`, fields...) take `V<T>` (a copy) or `ReflectReference`"
 )]
 pub trait FromArg: Sized {
     /// What the conversion needs from the schema (a reference's type index), `()` for most types.
@@ -23,7 +23,7 @@ pub trait FromArg: Sized {
     ///
     /// # Safety
     /// The result is only used with frames carrying `schema`.
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError>;
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError>;
 
     /// Reads `arg`.
     ///
@@ -33,7 +33,7 @@ pub trait FromArg: Sized {
         arg: Arg<'_>,
         resolved: Self::Resolved,
         frame: &Frame<'_>,
-    ) -> Result<Self, CallError>;
+    ) -> Result<Self, InteropError>;
 
     /// The value of a missing argument or sequence element; `None` if one is required.
     fn missing() -> Option<Self> {
@@ -45,7 +45,7 @@ pub trait FromArg: Sized {
 
     /// Reads `arg`, resolving against the frame's schema first: for conversions not resolved ahead of time (fields
     /// of data types, what a called function returns).
-    fn read(arg: Arg<'_>, frame: &Frame<'_>) -> Result<Self, CallError> {
+    fn read(arg: Arg<'_>, frame: &Frame<'_>) -> Result<Self, InteropError> {
         // SAFETY: only used with `frame`
         let resolved = unsafe { Self::resolve(frame.schema()?) }?;
         // SAFETY: resolved against the frame's schema
@@ -62,7 +62,7 @@ pub trait IntoSink {
     ///
     /// # Safety
     /// The result is only used with frames carrying `schema`.
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError>;
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError>;
 
     /// Writes `self` into `sink`.
     ///
@@ -73,13 +73,13 @@ pub trait IntoSink {
         resolved: Self::Resolved,
         sink: &mut dyn Sink,
         frame: &Frame<'_>,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 
     /// How scripts receive this type.
     fn script_type() -> ScriptTypeDescriptor;
 
     /// Writes `self` into `sink`, resolving against the frame's schema first, see [`FromArg::read`].
-    fn write(self, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), CallError>
+    fn write(self, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), InteropError>
     where
         Self: Sized,
     {
@@ -96,7 +96,7 @@ macro_rules! nothing_to_resolve {
     () => {
         type Resolved = ();
 
-        unsafe fn resolve(_: &$crate::__private::Schema) -> Result<(), $crate::CallError> {
+        unsafe fn resolve(_: &$crate::__private::Schema) -> Result<(), $crate::InteropError> {
             Ok(())
         }
     };
@@ -111,7 +111,7 @@ unsafe fn write_once<T: IntoSink>(
     resolved: T::Resolved,
     sink: &mut dyn Sink,
     frame: &Frame<'_>,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     match value.take() {
         // SAFETY: the caller's guarantee
         Some(value) => unsafe { value.into_sink(resolved, sink, frame) },
@@ -122,10 +122,10 @@ unsafe fn write_once<T: IntoSink>(
 impl FromArg for () {
     nothing_to_resolve!();
 
-    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
+    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, InteropError> {
         match arg {
             Arg::Unit => Ok(()),
-            other => Err(CallError::mismatch::<Self>(other.kind())),
+            other => Err(InteropError::mismatch::<Self>(other.kind())),
         }
     }
 
@@ -137,7 +137,12 @@ impl FromArg for () {
 impl IntoSink for () {
     nothing_to_resolve!();
 
-    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        _: &Frame<'_>,
+    ) -> Result<(), InteropError> {
         sink.unit();
         Ok(())
     }
@@ -150,10 +155,10 @@ impl IntoSink for () {
 impl FromArg for bool {
     nothing_to_resolve!();
 
-    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
+    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, InteropError> {
         match arg {
             Arg::Bool(value) => Ok(value),
-            other => Err(CallError::mismatch::<Self>(other.kind())),
+            other => Err(InteropError::mismatch::<Self>(other.kind())),
         }
     }
 
@@ -165,7 +170,12 @@ impl FromArg for bool {
 impl IntoSink for bool {
     nothing_to_resolve!();
 
-    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        _: &Frame<'_>,
+    ) -> Result<(), InteropError> {
         sink.bool(self);
         Ok(())
     }
@@ -181,11 +191,11 @@ macro_rules! impl_number {
         impl FromArg for $number {
             nothing_to_resolve!();
 
-            unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
+            unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, InteropError> {
                 match arg {
                     Arg::Integer(value) => Ok(value as $number),
                     Arg::Float(value) => Ok(value as $number),
-                    other => Err(CallError::mismatch::<Self>(other.kind())),
+                    other => Err(InteropError::mismatch::<Self>(other.kind())),
                 }
             }
 
@@ -197,7 +207,7 @@ macro_rules! impl_number {
         impl IntoSink for $number {
             nothing_to_resolve!();
 
-            unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+            unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), InteropError> {
                 sink.$write(self as _);
                 Ok(())
             }
@@ -215,10 +225,10 @@ impl_number!(float: f32, f64);
 impl FromArg for String {
     nothing_to_resolve!();
 
-    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
+    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, InteropError> {
         match arg {
             Arg::Str(value) => Ok(value.to_owned()),
-            other => Err(CallError::mismatch::<Self>(other.kind())),
+            other => Err(InteropError::mismatch::<Self>(other.kind())),
         }
     }
 
@@ -230,7 +240,12 @@ impl FromArg for String {
 impl IntoSink for String {
     nothing_to_resolve!();
 
-    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        _: &Frame<'_>,
+    ) -> Result<(), InteropError> {
         sink.str(&self);
         Ok(())
     }
@@ -246,10 +261,10 @@ macro_rules! impl_text {
         impl FromArg for $text {
             nothing_to_resolve!();
 
-            unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
+            unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, InteropError> {
                 match arg {
-                    Arg::Str($from) => $from_str.ok_or(CallError::mismatch::<Self>(arg.kind())),
-                    other => Err(CallError::mismatch::<Self>(other.kind())),
+                    Arg::Str($from) => $from_str.ok_or(InteropError::mismatch::<Self>(arg.kind())),
+                    other => Err(InteropError::mismatch::<Self>(other.kind())),
                 }
             }
 
@@ -261,7 +276,7 @@ macro_rules! impl_text {
         impl IntoSink for $text {
             nothing_to_resolve!();
 
-            unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+            unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), InteropError> {
                 let $into = &self;
                 sink.str(&$into_str);
                 Ok(())
@@ -287,7 +302,12 @@ impl_text!(
 impl IntoSink for &str {
     nothing_to_resolve!();
 
-    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        _: &Frame<'_>,
+    ) -> Result<(), InteropError> {
         sink.str(self);
         Ok(())
     }
@@ -301,7 +321,7 @@ impl IntoSink for &str {
 impl<T: FromArg> FromArg for Option<T> {
     type Resolved = T::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee, for the element
         unsafe { T::resolve(schema) }
     }
@@ -310,7 +330,7 @@ impl<T: FromArg> FromArg for Option<T> {
         arg: Arg<'_>,
         resolved: T::Resolved,
         frame: &Frame<'_>,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         match arg {
             Arg::Unit => Ok(None),
             // SAFETY: the caller's guarantee, for the element
@@ -330,7 +350,7 @@ impl<T: FromArg> FromArg for Option<T> {
 impl<T: IntoSink> IntoSink for Option<T> {
     type Resolved = T::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee, for the element
         unsafe { T::resolve(schema) }
     }
@@ -340,7 +360,7 @@ impl<T: IntoSink> IntoSink for Option<T> {
         resolved: T::Resolved,
         sink: &mut dyn Sink,
         frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         match self {
             // SAFETY: the caller's guarantee, for the element
             Some(value) => unsafe { value.into_sink(resolved, sink, frame) },
@@ -357,10 +377,10 @@ impl<T: IntoSink> IntoSink for Option<T> {
 }
 
 /// A function that fails returns its error from the call.
-impl<T: IntoSink, E: Into<CallError>> IntoSink for Result<T, E> {
+impl<T: IntoSink, E: Into<InteropError>> IntoSink for Result<T, E> {
     type Resolved = T::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee, for the element
         unsafe { T::resolve(schema) }
     }
@@ -370,7 +390,7 @@ impl<T: IntoSink, E: Into<CallError>> IntoSink for Result<T, E> {
         resolved: T::Resolved,
         sink: &mut dyn Sink,
         frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         // SAFETY: the caller's guarantee, for the value
         unsafe { self.map_err(Into::into)?.into_sink(resolved, sink, frame) }
     }
@@ -384,7 +404,7 @@ impl<T: IntoSink, E: Into<CallError>> IntoSink for Result<T, E> {
 impl<T: FromArg> FromArg for Vec<T> {
     type Resolved = T::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee, for the element
         unsafe { T::resolve(schema) }
     }
@@ -393,9 +413,9 @@ impl<T: FromArg> FromArg for Vec<T> {
         arg: Arg<'_>,
         resolved: T::Resolved,
         frame: &Frame<'_>,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         let Arg::Table(table) = arg else {
-            return Err(CallError::mismatch::<Self>(arg.kind()));
+            return Err(InteropError::mismatch::<Self>(arg.kind()));
         };
         let length = table.len();
         let mut elements = Vec::with_capacity(length);
@@ -409,7 +429,7 @@ impl<T: FromArg> FromArg for Vec<T> {
             elements.push(
                 element
                     .or_else(T::missing)
-                    .ok_or(CallError::MissingElement { index })?,
+                    .ok_or(InteropError::MissingElement { index })?,
             );
         }
         Ok(elements)
@@ -423,7 +443,7 @@ impl<T: FromArg> FromArg for Vec<T> {
 impl<T: IntoSink> IntoSink for Vec<T> {
     type Resolved = T::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee, for the element
         unsafe { T::resolve(schema) }
     }
@@ -433,7 +453,7 @@ impl<T: IntoSink> IntoSink for Vec<T> {
         resolved: T::Resolved,
         sink: &mut dyn Sink,
         frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let size_hint = self.len();
         let mut elements = self.into_iter();
         sink.list(size_hint, &mut |list| {
@@ -462,7 +482,7 @@ macro_rules! impl_map {
         {
             type Resolved = (K::Resolved, V::Resolved);
 
-            unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+            unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
                 // SAFETY: the caller's guarantee, for keys and values
                 unsafe { Ok((K::resolve(schema)?, V::resolve(schema)?)) }
             }
@@ -471,9 +491,9 @@ macro_rules! impl_map {
                 arg: Arg<'_>,
                 (key_resolved, value_resolved): Self::Resolved,
                 frame: &Frame<'_>,
-            ) -> Result<Self, CallError> {
+            ) -> Result<Self, InteropError> {
                 let Arg::Table(table) = arg else {
-                    return Err(CallError::mismatch::<Self>(arg.kind()));
+                    return Err(InteropError::mismatch::<Self>(arg.kind()));
                 };
                 let mut map = Self::default();
                 table.for_each(&mut |key, value| {
@@ -497,7 +517,7 @@ macro_rules! impl_map {
         impl<K: IntoSink, V: IntoSink, S> IntoSink for $($map)::+<K, V, S> {
             type Resolved = (K::Resolved, V::Resolved);
 
-            unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+            unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
                 // SAFETY: the caller's guarantee, for keys and values
                 unsafe { Ok((K::resolve(schema)?, V::resolve(schema)?)) }
             }
@@ -507,7 +527,7 @@ macro_rules! impl_map {
                 (key_resolved, value_resolved): Self::Resolved,
                 sink: &mut dyn Sink,
                 frame: &Frame<'_>,
-            ) -> Result<(), CallError> {
+            ) -> Result<(), InteropError> {
                 let size_hint = self.len();
                 let mut entries = self.into_iter();
                 sink.map(size_hint, &mut |map| {
@@ -537,10 +557,10 @@ impl_map!(bevy_platform::collections::HashMap);
 impl FromArg for Arc<dyn Callable> {
     nothing_to_resolve!();
 
-    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
+    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, InteropError> {
         match arg {
             Arg::Function(function) => Ok(function.retain()),
-            other => Err(CallError::mismatch::<Self>(other.kind())),
+            other => Err(InteropError::mismatch::<Self>(other.kind())),
         }
     }
 
@@ -552,7 +572,12 @@ impl FromArg for Arc<dyn Callable> {
 impl IntoSink for Arc<dyn Callable> {
     nothing_to_resolve!();
 
-    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        _: &Frame<'_>,
+    ) -> Result<(), InteropError> {
         sink.function(self);
         Ok(())
     }
@@ -568,7 +593,7 @@ macro_rules! impl_tuple {
         impl<$($T: IntoSink),*> IntoSink for ($($T,)*) {
             type Resolved = ($($T::Resolved,)*);
 
-            unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+            unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
                 // SAFETY: the caller's guarantee, for each value
                 unsafe { Ok(($($T::resolve(schema)?,)*)) }
             }
@@ -578,7 +603,7 @@ macro_rules! impl_tuple {
                 ($($resolved,)*): Self::Resolved,
                 sink: &mut dyn Sink,
                 frame: &Frame<'_>,
-            ) -> Result<(), CallError> {
+            ) -> Result<(), InteropError> {
                 let ($($value,)*) = self;
                 $(let mut $value = Some($value);)*
                 sink.multiple([$(stringify!($T)),*].len(), &mut |values| {

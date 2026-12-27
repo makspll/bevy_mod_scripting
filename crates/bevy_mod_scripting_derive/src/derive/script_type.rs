@@ -17,7 +17,10 @@ struct Args {
 impl Args {
     fn parse(attrs: &[syn::Attribute]) -> syn::Result<Self> {
         let mut args = Self::default();
-        for attr in attrs.iter().filter(|attr| attr.path().is_ident("script_type")) {
+        for attr in attrs
+            .iter()
+            .filter(|attr| attr.path().is_ident("script_type"))
+        {
             attr.parse_nested_meta(|meta| {
                 if args.shared_args.apply_nested_meta(&meta)? {
                     return Ok(());
@@ -63,7 +66,7 @@ pub fn script_type(input: TokenStream) -> TokenStream {
             impl #impl_generics #bms::FromArg for #ident #type_generics #where_clause {
                 type Resolved = <#bms::V<Self> as #bms::FromArg>::Resolved;
 
-                unsafe fn resolve(schema: &#bms::Schema) -> Result<Self::Resolved, #bms::CallError> {
+                unsafe fn resolve(schema: &#bms::Schema) -> Result<Self::Resolved, #bms::InteropError> {
                     // SAFETY: the caller's guarantee
                     unsafe { <#bms::V<Self> as #bms::FromArg>::resolve(schema) }
                 }
@@ -72,7 +75,7 @@ pub fn script_type(input: TokenStream) -> TokenStream {
                     arg: #bms::Arg<'_>,
                     resolved: Self::Resolved,
                     frame: &#bms::Frame<'_>,
-                ) -> Result<Self, #bms::CallError> {
+                ) -> Result<Self, #bms::InteropError> {
                     // SAFETY: the caller's guarantee
                     unsafe { <#bms::V<Self> as #bms::FromArg>::from_arg(arg, resolved, frame) }
                         .map(|value| value.0)
@@ -90,7 +93,7 @@ pub fn script_type(input: TokenStream) -> TokenStream {
             impl #impl_generics #bms::IntoSink for #ident #type_generics #where_clause {
                 type Resolved = <#bms::V<Self> as #bms::IntoSink>::Resolved;
 
-                unsafe fn resolve(schema: &#bms::Schema) -> Result<Self::Resolved, #bms::CallError> {
+                unsafe fn resolve(schema: &#bms::Schema) -> Result<Self::Resolved, #bms::InteropError> {
                     // SAFETY: the caller's guarantee
                     unsafe { <#bms::V<Self> as #bms::IntoSink>::resolve(schema) }
                 }
@@ -100,7 +103,7 @@ pub fn script_type(input: TokenStream) -> TokenStream {
                     resolved: Self::Resolved,
                     sink: &mut dyn #bms::Sink,
                     frame: &#bms::Frame<'_>,
-                ) -> Result<(), #bms::CallError> {
+                ) -> Result<(), #bms::InteropError> {
                     // SAFETY: the caller's guarantee
                     unsafe { #bms::IntoSink::into_sink(#bms::V(self), resolved, sink, frame) }
                 }

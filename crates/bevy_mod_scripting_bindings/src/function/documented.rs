@@ -3,12 +3,12 @@
 use std::{marker::PhantomData, ops::Deref};
 
 use bevy_mod_scripting_call::{
-    Arg, CallError, Frame, FromArg, IntoSink, ScriptTypeDescriptor, Sink,
+    Arg, Frame, FromArg, InteropError, IntoSink, ScriptTypeDescriptor, Sink,
 };
 use bevy_mod_scripting_schema::Schema;
 
 /// A value converted exactly as `R`, documented as `D` says: [`TypeOf`](crate::TypeOf), [`ValueOf`](crate::ValueOf),
-/// [`FunctionOf`](crate::FunctionOf), [`SelfFields`](crate::SelfFields) and [`SelfValue`](crate::SelfValue) are
+/// [`FunctionOf`](crate::FunctionOf), [`BoundFields`](crate::BoundFields) and [`BoundValue`](crate::BoundValue) are
 /// all one of these:
 ///
 /// ```rust,ignore
@@ -17,7 +17,7 @@ use bevy_mod_scripting_schema::Schema;
 /// impl DescribeArg for Shapes {
 ///     fn script_type(_reference: ScriptTypeDescriptor) -> ScriptTypeDescriptor { /* the union */ }
 /// }
-/// fn mesh(shape: Documented<Reference, Shapes>) -> ...
+/// fn mesh(shape: Documented<ReflectReference, Shapes>) -> ...
 /// ```
 pub struct Documented<R, D>(pub R, PhantomData<fn() -> D>);
 
@@ -62,7 +62,7 @@ impl<R: Clone, D> Clone for Documented<R, D> {
 impl<R: FromArg, D: DescribeArg> FromArg for Documented<R, D> {
     type Resolved = R::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { R::resolve(schema) }
     }
@@ -71,7 +71,7 @@ impl<R: FromArg, D: DescribeArg> FromArg for Documented<R, D> {
         arg: Arg<'_>,
         resolved: Self::Resolved,
         frame: &Frame<'_>,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { R::from_arg(arg, resolved, frame) }.map(Documented::new)
     }
@@ -88,7 +88,7 @@ impl<R: FromArg, D: DescribeArg> FromArg for Documented<R, D> {
 impl<R: IntoSink, D: DescribeReturn> IntoSink for Documented<R, D> {
     type Resolved = R::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { R::resolve(schema) }
     }
@@ -98,7 +98,7 @@ impl<R: IntoSink, D: DescribeReturn> IntoSink for Documented<R, D> {
         resolved: Self::Resolved,
         sink: &mut dyn Sink,
         frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { self.0.into_sink(resolved, sink, frame) }
     }

@@ -33,13 +33,13 @@
 //! }
 //! ```
 
-use bevy_mod_scripting_call::{Arg, ArgTable, CallError, Frame, FromArg, IntoSink, MapSink};
+use bevy_mod_scripting_call::{Arg, ArgTable, Frame, FromArg, InteropError, IntoSink, MapSink};
 
 /// The table a data struct named `of` is read from.
-pub fn data_table<'a>(of: &'static str, arg: Arg<'a>) -> Result<&'a dyn ArgTable, CallError> {
+pub fn data_table<'a>(of: &'static str, arg: Arg<'a>) -> Result<&'a dyn ArgTable, InteropError> {
     match arg {
         Arg::Table(table) => Ok(table),
-        arg => Err(CallError::message(format!(
+        arg => Err(InteropError::message(format!(
             "`{of}` is passed as a table of its fields, got: {:?}",
             arg.kind()
         ))),
@@ -57,8 +57,8 @@ pub unsafe fn take_field<T: FromArg>(
     name: &'static str,
     resolved: T::Resolved,
     frame: &Frame<'_>,
-) -> Result<T, CallError> {
-    let in_field = |error: CallError| error.with_context(format!("field `{name}` of `{of}`"));
+) -> Result<T, InteropError> {
+    let in_field = |error: InteropError| error.with_context(format!("field `{name}` of `{of}`"));
     let mut value = None;
     table.with_key(Arg::Str(name), &mut |arg| {
         // SAFETY: the caller's guarantee
@@ -67,7 +67,7 @@ pub unsafe fn take_field<T: FromArg>(
     })?;
     value
         .or_else(T::missing)
-        .ok_or_else(|| CallError::message(format!("missing field `{name}` of `{of}`")))
+        .ok_or_else(|| InteropError::message(format!("missing field `{name}` of `{of}`")))
 }
 
 /// Fails if `table` holds keys other than `names`, the fields of the struct `of`, naming them.
@@ -75,14 +75,14 @@ pub fn check_fields(
     of: &'static str,
     table: &dyn ArgTable,
     names: &[&str],
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     table.for_each(&mut |key, _| match key {
         Arg::Str(key) if names.contains(&key) => Ok(()),
-        Arg::Str(key) => Err(CallError::message(format!(
+        Arg::Str(key) => Err(InteropError::message(format!(
             "unknown field `{key}` of `{of}`, the fields are: {}",
             names.join(", ")
         ))),
-        key => Err(CallError::message(format!(
+        key => Err(InteropError::message(format!(
             "`{of}` is a table of its fields by name, got a {:?} key",
             key.kind()
         ))),
@@ -90,13 +90,13 @@ pub fn check_fields(
 }
 
 /// The error of a value of the enum `of` which none of its variants' types converts, with each variant's error.
-pub fn no_variant(of: &'static str, errors: Vec<CallError>) -> CallError {
+pub fn no_variant(of: &'static str, errors: Vec<InteropError>) -> InteropError {
     let errors = errors
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("; ");
-    CallError::message(format!("`{of}` is none of its variants' types: {errors}"))
+    InteropError::message(format!("`{of}` is none of its variants' types: {errors}"))
 }
 
 /// Writes the field `name` of a data struct into `map`. A `nil` value is no entry in Lua.
@@ -109,7 +109,7 @@ pub unsafe fn write_field<T: IntoSink>(
     value: T,
     resolved: T::Resolved,
     frame: &Frame<'_>,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     let mut value = Some(value);
     map.insert(
         &mut |sink| {
@@ -169,7 +169,7 @@ mod test {
     }
 
     /// Reads `value` as `T` with a frame carrying `schema`.
-    fn read<T: FromArg>(schema: &Schema, value: &ScriptValue) -> Result<T, crate::CallError> {
+    fn read<T: FromArg>(schema: &Schema, value: &ScriptValue) -> Result<T, crate::InteropError> {
         // SAFETY: no world, whose component ids could mismatch
         let frame = unsafe { Frame::new(None, Some(schema)) };
         let mut result = None;
@@ -177,7 +177,7 @@ mod test {
             result = Some(T::read(arg, &frame));
             Ok(())
         })?;
-        result.unwrap_or_else(|| Err(crate::CallError::message("not visited")))
+        result.unwrap_or_else(|| Err(crate::InteropError::message("not visited")))
     }
 
     #[test]

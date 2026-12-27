@@ -1,7 +1,7 @@
 //! The modules available to every script besides the types, see [`crate::types`].
 use std::sync::{Arc, Mutex};
 
-use bevy_mod_scripting_bindings::{CallError, Callable, ScriptValue};
+use bevy_mod_scripting_bindings::{Callable, InteropError, ScriptValue};
 use bevy_platform::collections::HashMap;
 use rune::{
     Any, ContextError, Module,
@@ -43,7 +43,7 @@ fn lock(state: &StateStore) -> std::sync::MutexGuard<'_, HashMap<String, StateVa
 pub fn register_globals(
     module: &mut Module,
     state: StateStore,
-    register_callback: fn(String, Function) -> Result<(), CallError>,
+    register_callback: fn(String, Function) -> Result<(), InteropError>,
     builtins: Vec<(&'static str, Arc<dyn Callable>)>,
 ) -> Result<(), ContextError> {
     for (name, function) in builtins {
@@ -101,7 +101,7 @@ pub fn register_globals(
                     Err(_) => StateValue::Value(from_rune(&value)?),
                 };
                 lock(&this.0).insert(key.to_owned(), value);
-                Ok::<_, CallError>(())
+                Ok::<_, InteropError>(())
             })())
         },
     )?;

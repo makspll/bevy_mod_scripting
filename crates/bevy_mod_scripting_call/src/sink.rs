@@ -1,12 +1,12 @@
 //! Where results go, written straight into the language's own values.
 
-use crate::{CallError, Callable};
-use bevy_mod_scripting_reference::Reference;
+use crate::{Callable, InteropError};
+use bevy_mod_scripting_reference::ReflectReference;
 use bevy_mod_scripting_schema::TypeIndex;
 use std::sync::Arc;
 
 /// Writes one value into a [`Sink`].
-pub type SinkFill<'f> = dyn FnMut(&mut dyn Sink) -> Result<(), CallError> + 'f;
+pub type SinkFill<'f> = dyn FnMut(&mut dyn Sink) -> Result<(), InteropError> + 'f;
 
 /// Takes one value, implemented by each language.
 ///
@@ -24,7 +24,7 @@ pub trait Sink {
     /// A string, copied by the language.
     fn str(&mut self, value: &str);
     /// A value in the world. The language keeps the reference, and passes it back with [`crate::Arg::reference`].
-    fn reference(&mut self, reference: Reference);
+    fn reference(&mut self, reference: ReflectReference);
     /// A type itself.
     fn type_index(&mut self, type_index: TypeIndex);
     /// A variant of an enum: the enum and the variant's index.
@@ -35,21 +35,21 @@ pub trait Sink {
     fn list(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError>;
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError>;
     /// A map, filled by `fill`. `size_hint` is the expected number of entries.
     fn map(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError>;
+        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError>;
     /// Several values, a Rust tuple (`return a, b` in Lua), filled by `fill`. A list in languages without multiple
     /// returns.
     fn multiple(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         self.list(size_hint, fill)
     }
 }
@@ -57,12 +57,15 @@ pub trait Sink {
 /// The list being filled by [`Sink::list`].
 pub trait ListSink {
     /// Appends the element written by `element`.
-    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), CallError>;
+    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), InteropError>;
 }
 
 /// The map being filled by [`Sink::map`].
 pub trait MapSink {
     /// Inserts the entry written by `key` and `value`.
-    fn insert(&mut self, key: &mut SinkFill<'_>, value: &mut SinkFill<'_>)
-    -> Result<(), CallError>;
+    fn insert(
+        &mut self,
+        key: &mut SinkFill<'_>,
+        value: &mut SinkFill<'_>,
+    ) -> Result<(), InteropError>;
 }

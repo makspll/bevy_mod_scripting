@@ -4,7 +4,7 @@
 
 use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_bindings::{
-    Arg, ArgVisitor, Args, CallError, Frame, ScriptSchema, WorldExtensions,
+    Arg, ArgVisitor, Args, Frame, InteropError, ScriptSchema, WorldExtensions,
 };
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use rune::runtime::Value;
@@ -16,8 +16,8 @@ use crate::value::with_value;
 ///
 /// Inside [`in_callback`] that's the frame it built, otherwise one built now.
 pub(crate) fn with_frame<O>(
-    f: impl FnOnce(&Frame<'_>, Option<&ScriptSchema>) -> Result<O, CallError>,
-) -> Result<O, CallError> {
+    f: impl FnOnce(&Frame<'_>, Option<&ScriptSchema>) -> Result<O, InteropError>,
+) -> Result<O, InteropError> {
     let current = CURRENT_FRAME.get();
     if current.is_null() {
         return build_frame(f);
@@ -51,7 +51,7 @@ impl Drop for RestoreFrame {
 /// Runs `f`, a call into Rune (a callback, a script's `main`), with a frame built once for every BMS function Rune
 /// calls meanwhile, instead of one per call. The world and schema can't change during the callback: they're the
 /// thread's.
-pub fn in_callback<O>(f: impl FnOnce() -> Result<O, CallError>) -> Result<O, CallError> {
+pub fn in_callback<O>(f: impl FnOnce() -> Result<O, InteropError>) -> Result<O, InteropError> {
     build_frame(|frame, script_schema| {
         let current = CallbackFrame {
             frame,
@@ -64,8 +64,8 @@ pub fn in_callback<O>(f: impl FnOnce() -> Result<O, CallError>) -> Result<O, Cal
 
 /// Builds the frame [`with_frame`] gives, from the thread's world.
 fn build_frame<O>(
-    f: impl FnOnce(&Frame<'_>, Option<&ScriptSchema>) -> Result<O, CallError>,
-) -> Result<O, CallError> {
+    f: impl FnOnce(&Frame<'_>, Option<&ScriptSchema>) -> Result<O, InteropError>,
+) -> Result<O, InteropError> {
     let Ok(context) = ThreadWorldContainer::try_get_context() else {
         return f(&Frame::default().with_language(Language::Rune), None);
     };
@@ -84,8 +84,10 @@ fn build_frame<O>(
 }
 
 /// The schema, or an error saying it isn't frozen yet.
-pub(crate) fn schema_of(script_schema: Option<&ScriptSchema>) -> Result<&ScriptSchema, CallError> {
-    script_schema.ok_or(CallError::str("the script functions aren't frozen yet"))
+pub(crate) fn schema_of(
+    script_schema: Option<&ScriptSchema>,
+) -> Result<&ScriptSchema, InteropError> {
+    script_schema.ok_or(InteropError::str("the script functions aren't frozen yet"))
 }
 
 /// The arguments of a call from Rune: the values as they are on Rune's stack, after `first` if given (the receiver of
@@ -107,7 +109,7 @@ impl Args for RuneArgs<'_> {
         self.values.len() + self.first.is_some() as usize
     }
 
-    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError> {
         let index = match (self.first, index) {
             (Some(first), 0) => return visit(first),
             (Some(_), index) => index - 1,
@@ -115,7 +117,7 @@ impl Args for RuneArgs<'_> {
         };
         match self.values.get(index) {
             Some(value) => with_value(value, visit),
-            None => Err(CallError::ArgumentCount {
+            None => Err(InteropError::ArgumentCount {
                 expected: index + 1,
                 received: self.len(),
             }),

@@ -4,7 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{IVec2, IVec3, UVec2, UVec3, Vec2, Vec3};
 use bevy_mod_scripting_bindings::{
-    CallError, {R, Union, V},
+    InteropError, {R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -61,17 +61,17 @@ macro_rules! int_vector_functions {
             }
 
             /// Divides component-wise by a vector, or by a number. Errors if any divisor component is `0`.
-            fn div(_self: R<$ty>, rhs: Union<R<$ty>, $scalar>) -> Result<V<$ty>, CallError> {
+            fn div(_self: R<$ty>, rhs: Union<R<$ty>, $scalar>) -> Result<V<$ty>, InteropError> {
                 match rhs.into_left() {
                     Ok(v) => {
                         if v.cmpeq(<$ty>::ZERO).any() {
-                            return Err(CallError::str("division by zero"));
+                            return Err(InteropError::str("division by zero"));
                         }
                         Ok(V(*_self / *v))
                     }
                     Err(s) => {
                         if s == 0 {
-                            return Err(CallError::str("division by zero"));
+                            return Err(InteropError::str("division by zero"));
                         }
                         Ok(V(*_self / s))
                     }
@@ -79,17 +79,17 @@ macro_rules! int_vector_functions {
             }
 
             /// The component-wise remainder of dividing by a vector, or by a number. Errors if any divisor component is `0`.
-            fn rem(_self: R<$ty>, rhs: Union<R<$ty>, $scalar>) -> Result<V<$ty>, CallError> {
+            fn rem(_self: R<$ty>, rhs: Union<R<$ty>, $scalar>) -> Result<V<$ty>, InteropError> {
                 match rhs.into_left() {
                     Ok(v) => {
                         if v.cmpeq(<$ty>::ZERO).any() {
-                            return Err(CallError::str("division by zero"));
+                            return Err(InteropError::str("division by zero"));
                         }
                         Ok(V(*_self % *v))
                     }
                     Err(s) => {
                         if s == 0 {
-                            return Err(CallError::str("division by zero"));
+                            return Err(InteropError::str("division by zero"));
                         }
                         Ok(V(*_self % s))
                     }

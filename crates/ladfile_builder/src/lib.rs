@@ -8,9 +8,10 @@ use bevy_ecs::{
 };
 use bevy_log::warn;
 use bevy_mod_scripting_bindings::{
-    Callable, DataInfo, DataStructure, EnumVariant, FunctionCallContext, FunctionScope, IntoSink,
-    MarkAsCore, MarkAsGenerated, MarkAsSignificant, Receiver, Reference, RegisteredFunction,
-    ScriptNamespace, ScriptTypeDescriptor, ScriptValue, TypeIndex, TypeInfoExtensions,
+    Callable, DataInfo, DataStructure, EnumVariantRef, FunctionCallContext, FunctionScope,
+    IntoSink, MarkAsCore, MarkAsGenerated, MarkAsSignificant, Receiver, ReflectReference,
+    RegisteredFunction, ScriptNamespace, ScriptTypeDescriptor, ScriptValue, TypeIndex,
+    TypeInfoExtensions,
 };
 pub use bevy_mod_scripting_bindings_domain::*; // re-export the thing we use
 use bevy_platform::collections::{HashMap, HashSet};
@@ -64,9 +65,9 @@ fn primitive_type_ids() -> Vec<(TypeId, ReflectionPrimitiveKind)> {
         ),
         (TypeId::of::<Arc<dyn Callable>>(), P::DynamicFunction),
         (TypeId::of::<ScriptValue>(), P::ScriptValue),
-        (TypeId::of::<Reference>(), P::ReflectReference),
+        (TypeId::of::<ReflectReference>(), P::ReflectReference),
         (TypeId::of::<TypeIndex>(), P::Type),
-        (TypeId::of::<EnumVariant>(), P::Variant),
+        (TypeId::of::<EnumVariantRef>(), P::Variant),
     ]
 }
 
@@ -569,8 +570,7 @@ impl<'t> LadFileBuilder<'t> {
             Receiver::Variant => ReflectionPrimitiveKind::Variant,
         };
         let receiver_id = LadTypeId::new_string_id(primitive.to_string().into());
-        let function_id =
-            LadFunctionId::new_string_id(format!("{receiver_id}::{}", function.name));
+        let function_id = LadFunctionId::new_string_id(format!("{receiver_id}::{}", function.name));
         self.insert_function(
             function_id,
             LadFunctionNamespace::Type(receiver_id.into()),
@@ -1759,14 +1759,14 @@ mod test {
         let function_info = RegisteredFunction::new(
             FunctionScope::OnType(TypeId::of::<GenericStructType<usize>>()),
             "hello_world",
-            |_: Reference, _: usize| 2usize,
+            |_: ReflectReference, _: usize| 2usize,
         )
         .with_docs("hello docs");
 
         let function_with_complex_args_info = RegisteredFunction::new(
             FunctionScope::OnType(TypeId::of::<GenericStructType<usize>>()),
             "hello_world",
-            |_: Reference, _: Vec<String>, _: Option<Vec<V<EnumType>>>| 2usize,
+            |_: ReflectReference, _: Vec<String>, _: Option<Vec<V<EnumType>>>| 2usize,
         )
         .with_arg_names(&["ref_", "list", "option_vec_ref_wrapper"])
         .with_docs(
@@ -2465,12 +2465,12 @@ mod test {
             ),
             (
                 "reference",
-                <Reference as FromArg>::script_type(),
+                <ReflectReference as FromArg>::script_type(),
                 Kind::Primitive(Primitive::ReflectReference),
             ),
             (
                 "fields",
-                <bevy_mod_scripting_bindings::SelfFields as FromArg>::script_type()
+                <bevy_mod_scripting_bindings::BoundFields as FromArg>::script_type()
                     .bind_self(FieldValue::type_info(), None),
                 Kind::Fields {
                     of: value.clone().into(),
@@ -2479,7 +2479,7 @@ mod test {
             ),
             (
                 "fields of a variant",
-                <bevy_mod_scripting_bindings::SelfFields as FromArg>::script_type()
+                <bevy_mod_scripting_bindings::BoundFields as FromArg>::script_type()
                     .bind_self(FieldValue::type_info(), Some("Variant")),
                 Kind::Fields {
                     of: value.clone().into(),

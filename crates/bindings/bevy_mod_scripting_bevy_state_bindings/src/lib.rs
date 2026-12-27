@@ -6,8 +6,8 @@ use bevy_app::{App, Plugin};
 // `script_bindings` expects these in scope
 use bevy_ecs::world::World;
 use bevy_mod_scripting_bindings::{
-    CallError, FunctionCallContext, MemberKey, Reference, ResourceType, TypeIndex, UnionV,
-    WorldExtensions, copied_value,
+    FunctionCallContext, InteropError, MemberKey, ReflectReference, ResourceType, TypeIndex,
+    UnionV, WorldExtensions, copied_value,
     function::generics::{A, TypeOf, ValueOf},
     type_info_of, with_reflect_mut,
 };
@@ -53,7 +53,7 @@ impl World {
     fn get_state(
         ctxt: FunctionCallContext,
         state_type: TypeOf<TypeIndex, A>,
-    ) -> Result<Option<ValueOf<A>>, CallError> {
+    ) -> Result<Option<ValueOf<A>>, InteropError> {
         let world = ctxt.world()?;
         let state_path = format!(
             "bevy_state::state::resources::State<{}>",
@@ -73,20 +73,27 @@ impl World {
     /// Sets the state to change to in the next state transition, for the type of the given state value.
     ///
     /// Errors if the value is not of a state type that the app has.
-    fn set_next_state(ctxt: FunctionCallContext, value: Reference) -> Result<(), CallError> {
+    fn set_next_state(
+        ctxt: FunctionCallContext,
+        value: ReflectReference,
+    ) -> Result<(), InteropError> {
         let world = ctxt.world()?;
         let state_value = copied_value(ctxt.frame(), &value)?;
         let type_name = state_value
             .get_represented_type_info()
             .map(|info| info.type_path_table().path())
-            .ok_or_else(|| CallError::str("cannot determine the type of the state value"))?;
+            .ok_or_else(|| InteropError::str("cannot determine the type of the state value"))?;
         let resource = resource_by_path(
             &ctxt,
             &format!("bevy_state::state::resources::NextState<{type_name}>"),
         )?
-        .ok_or_else(|| CallError::string(format!("`{type_name}` is not a state type of the app")))?;
+        .ok_or_else(|| {
+            InteropError::string(format!("`{type_name}` is not a state type of the app"))
+        })?;
         let reference = world.get_resource(resource)?.ok_or_else(|| {
-            CallError::string(format!("the state `{type_name}` is not inserted in the app"))
+            InteropError::string(format!(
+                "the state `{type_name}` is not inserted in the app"
+            ))
         })?;
         let mut pending_fields = DynamicTuple::default();
         pending_fields.insert_boxed(state_value);
@@ -94,7 +101,7 @@ impl World {
         with_reflect_mut(ctxt.frame(), &reference, |next_state| {
             next_state
                 .try_apply(&pending)
-                .map_err(|e| CallError::string(format!("could not set the next state: {e}")))
+                .map_err(|e| InteropError::string(format!("could not set the next state: {e}")))
         })
     }
 }
@@ -103,7 +110,7 @@ impl World {
 fn resource_by_path(
     ctxt: &FunctionCallContext,
     path: &str,
-) -> Result<Option<ResourceType>, CallError> {
+) -> Result<Option<ResourceType>, InteropError> {
     let world = ctxt.world()?;
     let Some(Ok(type_index)) = world.get_type_by_name(path)?.map(UnionV::into_left) else {
         return Ok(None);

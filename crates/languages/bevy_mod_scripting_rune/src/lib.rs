@@ -23,7 +23,7 @@ use bevy_app::App;
 use bevy_ecs::world::{Mut, WorldId};
 use bevy_log::trace;
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::{CallError, FunctionScope, ScriptValue, WorldExtensions};
+use bevy_mod_scripting_bindings::{FunctionScope, InteropError, ScriptValue, WorldExtensions};
 use bevy_mod_scripting_core::{
     IntoScriptPluginParams, ScriptingPlugin,
     callbacks::ScriptCallbacks,
@@ -187,14 +187,14 @@ impl Plugin for RuneScriptingPlugin {
     }
 }
 
-fn register_callback(callback: String, function: Function) -> Result<(), CallError> {
+fn register_callback(callback: String, function: Function) -> Result<(), InteropError> {
     let world = ThreadWorldContainer::try_get_context()?.world;
     let attachment = world.current_attachment().0.ok_or_else(|| {
-        CallError::str("Cannot register callback, missing script attachment context.")
+        InteropError::str("Cannot register callback, missing script attachment context.")
     })?;
     // the callback is stored where any thread can call it, see `value::RuneCallable`
     let function = function.into_sync().map_err(|error| {
-        CallError::external(RuneError(format!(
+        InteropError::external(RuneError(format!(
             "this callback can't be registered, closures can only capture numbers, strings, lists and maps of them: {error}"
         )))
     })?;
@@ -222,8 +222,8 @@ fn register_callback(callback: String, function: Function) -> Result<(), CallErr
     Ok(())
 }
 
-fn context_error(error: impl std::fmt::Display) -> CallError {
-    CallError::external(RuneError(format!("failed to set up Rune: {error}")))
+fn context_error(error: impl std::fmt::Display) -> InteropError {
+    InteropError::external(RuneError(format!("failed to set up Rune: {error}")))
 }
 
 /// Builds the Rune context with everything scripts can use.
@@ -231,7 +231,7 @@ fn build_rune_context(
     names: &std::collections::BTreeSet<&'static str>,
     state: StateStore,
     runtime: &RuneRuntime,
-) -> Result<Context, CallError> {
+) -> Result<Context, InteropError> {
     let mut context = Context::with_default_modules().map_err(context_error)?;
     let mut module = Module::new();
     types::register_types(&mut module, names).map_err(context_error)?;
@@ -267,7 +267,7 @@ fn compile(
     content: &[u8],
     state: StateStore,
     world_id: WorldId,
-) -> Result<RuneContext, CallError> {
+) -> Result<RuneContext, InteropError> {
     let text = std::str::from_utf8(content).map_err(context_error)?;
     let config = RuneScriptingPlugin::readonly_configuration(world_id);
     let context = build_rune_context(&source_names(text), state.clone(), config.runtime)?;
@@ -293,7 +293,7 @@ fn compile(
             let mut writer = rune::termcolor::NoColor::new(Vec::<u8>::new());
             let _ = diagnostics.emit(&mut writer, &sources);
             let message = String::from_utf8_lossy(&writer.into_inner()).into_owned();
-            return Err(CallError::external(RuneError(format!(
+            return Err(InteropError::external(RuneError(format!(
                 "failed to compile the script:\n{message}"
             ))));
         }
@@ -312,7 +312,7 @@ fn initialize(
     context: &mut RuneContext,
     context_key: &ScriptAttachment,
     world_id: WorldId,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     let config = RuneScriptingPlugin::readonly_configuration(world_id);
     config
         .context_initialization_callbacks
@@ -335,7 +335,7 @@ pub fn rune_context_load(
     context_key: &ScriptAttachment,
     content: &[u8],
     world_id: WorldId,
-) -> Result<RuneContext, CallError> {
+) -> Result<RuneContext, InteropError> {
     let mut context = compile(context_key, content, Default::default(), world_id)?;
     initialize(&mut context, context_key, world_id)?;
     Ok(context)
@@ -348,7 +348,7 @@ pub fn rune_context_reload(
     content: &[u8],
     old_ctxt: &mut RuneContext,
     world_id: WorldId,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     let new = compile(context_key, content, old_ctxt.state.clone(), world_id)?;
     old_ctxt.unit = new.unit;
     old_ctxt.sources = new.sources;
@@ -365,7 +365,7 @@ pub fn rune_handler(
     callback_label: &CallbackLabel,
     context: &mut RuneContext,
     world_id: WorldId,
-) -> Result<ScriptValue, CallError> {
+) -> Result<ScriptValue, InteropError> {
     let config = RuneScriptingPlugin::readonly_configuration(world_id);
 
     config

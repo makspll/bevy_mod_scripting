@@ -17,9 +17,9 @@ use bevy_mod_scripting_bindings::{
     AppScriptFunctionRegistry, CurrentScriptAttachment, WorldExtensions,
 };
 use bevy_mod_scripting_call::{
-    Arg, ArgTable, ArgVisitor, CallError, Callable, Frame, ListSink, MapSink, ReprRegistry, Sink,
+    Arg, ArgTable, ArgVisitor, Callable, Frame, InteropError, ListSink, MapSink, ReprRegistry, Sink,
 };
-use bevy_mod_scripting_reference::Reference;
+use bevy_mod_scripting_reference::ReflectReference;
 use bevy_mod_scripting_schema::{
     MemberKey, Schema, TypeIndex, sources::reflection::insert_registered_types,
 };
@@ -48,21 +48,21 @@ impl ArgTable for Table {
         self.sequence.len()
     }
 
-    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         match self.sequence.get(index) {
             Some(value) => visit(Arg::Float(*value)).map(|_| true),
             None => Ok(false),
         }
     }
 
-    fn with_key(&self, _: Arg<'_>, _: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_key(&self, _: Arg<'_>, _: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         Ok(false)
     }
 
     fn for_each(
         &self,
-        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         self.entries
             .iter()
             .try_for_each(|(key, value)| visit(Arg::Str(key), Arg::Float(*value)))
@@ -81,22 +81,22 @@ impl Sink for Pushed {
         self.0 = value;
     }
     fn str(&mut self, _: &str) {}
-    fn reference(&mut self, _: Reference) {}
+    fn reference(&mut self, _: ReflectReference) {}
     fn type_index(&mut self, _: TypeIndex) {}
     fn variant(&mut self, _: TypeIndex, _: u32) {}
     fn function(&mut self, _: Arc<dyn Callable>) {}
     fn list(
         &mut self,
         _: usize,
-        _: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        _: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         Ok(())
     }
     fn map(
         &mut self,
         _: usize,
-        _: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        _: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         Ok(())
     }
 }
@@ -139,7 +139,7 @@ fn benches(criterion: &mut Criterion) {
 
     let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
     WorldAccessGuard::with_static_guard(&mut world, cache, |guard| {
-        let new = Reference::component::<Stats>(entity, &schema).unwrap();
+        let new = ReflectReference::component::<Stats>(entity, &schema).unwrap();
         // SAFETY: the schema was built from this world
         let frame = unsafe { Frame::new(Some(guard.clone()), Some(&schema)) };
         let field = |key: MemberKey| {
@@ -149,23 +149,6 @@ fn benches(criterion: &mut Criterion) {
         };
 
         let mut group = criterion.benchmark_group("stats.health (get)");
-        // TODO: the comparison against `dispatch`, which is gone; kept as the baseline numbers came from it
-        // let old = ReflectReference::new_component_ref::<Stats>(entity, guard.clone()).unwrap();
-        // let ctx = FunctionCallContext::new(Language::Lua);
-        // group.bench_function("dispatch", |bencher| {
-        //     bencher.iter(|| {
-        //         op(|| {
-        //             let member = dispatch::index_name(
-        //                 guard.clone(),
-        //                 std::borrow::Cow::Borrowed(black_box(&old)),
-        //                 "health",
-        //                 ctx.clone(),
-        //             )
-        //             .unwrap();
-        //             ScriptValue::from(member)
-        //         })
-        //     })
-        // });
         group.bench_function("reprs", |bencher| {
             bencher.iter(|| {
                 op(|| {
@@ -185,22 +168,6 @@ fn benches(criterion: &mut Criterion) {
         ];
         for (label, key, new_value) in sets {
             let mut group = criterion.benchmark_group(label);
-            // TODO: the comparison against `dispatch`, with the old values per case
-            // (`ScriptValue::Float(2.0)`, a `ScriptValue::List` of 8 floats, a `ScriptValue::Map` of 4 entries)
-            // group.bench_function("dispatch", |bencher| {
-            //     bencher.iter(|| {
-            //         op(|| {
-            //             dispatch::set_index(
-            //                 guard.clone(),
-            //                 black_box(&old).clone(),
-            //                 ScriptValue::String(name.into()),
-            //                 old_value.clone(),
-            //                 ctx.clone(),
-            //             )
-            //             .unwrap()
-            //         })
-            //     })
-            // });
             group.bench_function("reprs", |bencher| {
                 bencher.iter(|| {
                     op(|| {

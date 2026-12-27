@@ -61,20 +61,6 @@ enum Step {
     Key(u32),
 }
 
-// TODO: the comparison against `ReferencePath`, which is gone; kept as the baseline numbers came from it
-// fn reference_path(steps: &[Step]) -> ReferencePath {
-//     let mut path = ReferencePath::default();
-//     for step in steps {
-//         path.push(match step {
-//             Step::Name(name) => ReferencePart::StringAccess(Cow::Borrowed(name)),
-//             Step::Index(index) => ReferencePart::IntegerAccess(i64::from(*index)),
-//             Step::Position(position) => ReferencePart::IntegerAccess(*position as i64),
-//             Step::Key(key) => ReferencePart::MapAccess(Box::new(*key)),
-//         });
-//     }
-//     path
-// }
-
 /// The glue's keys: names interned once (e.g. per Lua string), so building a place doesn't look up strings.
 enum GlueKey {
     Member(MemberKey),
@@ -184,20 +170,6 @@ fn benches(criterion: &mut Criterion) {
         let keys = keys(&schema, steps);
 
         // per access: the path exists, walk it and read the f32
-        // TODO: `ReferencePath` comparison, `root_value: &dyn PartialReflect = &player`
-        // let path = reference_path(steps);
-        // group.bench_function("walk/reference_path", |bencher| {
-        //     bencher.iter(|| {
-        //         op(|| {
-        //             let value = black_box(&path)
-        //                 .reflect_element(black_box(root_value), &registry)
-        //                 .ok()
-        //                 .flatten()
-        //                 .unwrap();
-        //             *value.try_downcast_ref::<f32>().unwrap()
-        //         })
-        //     })
-        // });
         let built = place(&schema, root_type, &keys);
         let built_steps: Vec<_> = built
             .segments()
@@ -220,20 +192,6 @@ fn benches(criterion: &mut Criterion) {
         });
 
         // per index op: build the path from the script's keys, then walk it once
-        // TODO: `ReferencePath` comparison
-        // group.bench_function("build+walk/reference_path", |bencher| {
-        //     bencher.iter(|| {
-        //         op(|| {
-        //             let path = reference_path(black_box(steps));
-        //             let value = path
-        //                 .reflect_element(black_box(root_value), &registry)
-        //                 .ok()
-        //                 .flatten()
-        //                 .unwrap();
-        //             *value.try_downcast_ref::<f32>().unwrap()
-        //         })
-        //     })
-        // });
         group.bench_function("build+walk/place", |bencher| {
             bencher.iter(|| {
                 op(|| {

@@ -16,7 +16,7 @@ use bevy_platform::collections::HashMap;
 use bevy_system_reflection::ReflectSystemSet;
 
 use crate::{
-    AppScriptNamespaceMembers, NamespaceValue, Reference, SCRIPT_NAMESPACE_PREFIX,
+    AppScriptNamespaceMembers, NamespaceValue, ReflectReference, SCRIPT_NAMESPACE_PREFIX,
     ScriptTypeDescriptor, ScriptValue, script_path,
 };
 
@@ -88,9 +88,12 @@ impl ScriptSystemSetAppExt for App {
                 name,
                 NamespaceValue {
                     maker: Arc::new(move |ctxt| {
-                        Reference::allocated(ReflectSystemSet::from_interned(set), ctxt.schema()?)
-                            .map(ScriptValue::Reference)
-                            .map_err(Into::into)
+                        ReflectReference::allocated(
+                            ReflectSystemSet::from_interned(set),
+                            ctxt.schema()?,
+                        )
+                        .map(ScriptValue::Reference)
+                        .map_err(Into::into)
                     }),
                     type_information: ScriptTypeDescriptor::Val(
                         <ReflectSystemSet as bevy_reflect::Typed>::type_info(),

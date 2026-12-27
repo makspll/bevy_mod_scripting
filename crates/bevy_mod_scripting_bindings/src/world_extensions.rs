@@ -2,15 +2,15 @@
 //! Implementations of [`WorldExtensions`] trait on the world guard.
 
 use super::{
-    AppScriptCallbackRunners, AppScriptComponentRegistry, BundleType, ComponentType, Reference,
-    ReferenceError, ResourceType, ScriptValue, TypeIndex, UnionV,
+    AppScriptCallbackRunners, AppScriptComponentRegistry, BundleType, ComponentType,
+    ReferenceError, ReflectReference, ResourceType, ScriptValue, TypeIndex, UnionV,
     function::ScriptSchema, schedule::AppScheduleRegistry,
 };
 use crate::{
-    DynamicComponent, DynamicComponentInfo, SCRIPT_NAMESPACE_PREFIX,
-    ScriptEvent, ScriptEventType, ScriptNamedSet, ScriptQueryBuilder, ScriptQueryResult,
-    ScriptSystemSetRegistry, error::CallError, reflection_extensions::PartialReflectExt,
-    script_path, validate_script_namespace_and_name,
+    DynamicComponent, DynamicComponentInfo, SCRIPT_NAMESPACE_PREFIX, ScriptEvent, ScriptEventType,
+    ScriptNamedSet, ScriptQueryBuilder, ScriptQueryResult, ScriptSystemSetRegistry,
+    error::InteropError, reflection_extensions::PartialReflectExt, script_path,
+    validate_script_namespace_and_name,
 };
 use ::{
     bevy_ecs::{
@@ -50,22 +50,23 @@ pub type TypeByName = UnionV<TypeIndex, ComponentType>;
 /// Functional extensions to the [`WorldGuard`]
 pub trait WorldExtensions {
     /// Spawns a new empty entity and returns its ID.
-    fn spawn(&self) -> Result<Entity, CallError>;
+    fn spawn(&self) -> Result<Entity, InteropError>;
 
     /// Despawns the given entity (also removes its Children component).
-    fn despawn(&self, entity: Entity) -> Result<(), CallError>;
+    fn despawn(&self, entity: Entity) -> Result<(), InteropError>;
 
     /// Despawns the entity and all of its descendants.
-    fn despawn_recursive(&self, parent: Entity) -> Result<(), CallError>;
+    fn despawn_recursive(&self, parent: Entity) -> Result<(), InteropError>;
 
     /// Despawns only the descendants of the given entity.
-    fn despawn_descendants(&self, parent: Entity) -> Result<(), CallError>;
+    fn despawn_descendants(&self, parent: Entity) -> Result<(), InteropError>;
 
     /// Checks whether the entity exists and is valid.
-    fn has_entity(&self, entity: Entity) -> Result<bool, CallError>;
+    fn has_entity(&self, entity: Entity) -> Result<bool, InteropError>;
 
     /// Runs a query and returns matching entities and component references.
-    fn query(&self, query: ScriptQueryBuilder) -> Result<VecDeque<ScriptQueryResult>, CallError>;
+    fn query(&self, query: ScriptQueryBuilder)
+    -> Result<VecDeque<ScriptQueryResult>, InteropError>;
 
     /// Inserts a component value (possibly dynamic) into an entity.
     fn insert_component(
@@ -73,28 +74,32 @@ pub trait WorldExtensions {
         entity: Entity,
         component: ComponentType,
         value: Box<dyn PartialReflect>,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 
     /// Adds a default-constructed component to an entity.
     fn add_default_component(
         &self,
         entity: Entity,
         component: ComponentType,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 
     /// Removes a component from an entity.
-    fn remove_component(&self, entity: Entity, component: ComponentType)
-    -> Result<(), CallError>;
+    fn remove_component(
+        &self,
+        entity: Entity,
+        component: ComponentType,
+    ) -> Result<(), InteropError>;
 
     /// Retrieves a component reference from an entity if present.
     fn get_component(
         &self,
         entity: Entity,
         component: ComponentType,
-    ) -> Result<Option<Reference>, CallError>;
+    ) -> Result<Option<ReflectReference>, InteropError>;
 
     /// Checks if an entity contains a specific component.
-    fn has_component(&self, entity: Entity, component: ComponentType) -> Result<bool, CallError>;
+    fn has_component(&self, entity: Entity, component: ComponentType)
+    -> Result<bool, InteropError>;
 
     /// Inserts a bundle value into an entity.
     fn insert_bundle(
@@ -102,46 +107,49 @@ pub trait WorldExtensions {
         entity: Entity,
         bundle: BundleType,
         value: Box<dyn PartialReflect>,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 
     /// Spawns a new entity with the given bundle value and returns its ID.
     fn spawn_bundle(
         &self,
         bundle: BundleType,
         value: Box<dyn PartialReflect>,
-    ) -> Result<Entity, CallError>;
+    ) -> Result<Entity, InteropError>;
 
     /// Executes a closure with access to a component (if present).
     fn with_component<C: Component, O, F: FnOnce(Option<&C>) -> O>(
         &self,
         entity: Entity,
         f: F,
-    ) -> Result<O, CallError>;
+    ) -> Result<O, InteropError>;
 
     /// Executes a closure with mutable access to a component (if present).
     fn with_component_mut<C: Component<Mutability = Mutable>, O, F: FnOnce(Option<Mut<C>>) -> O>(
         &self,
         entity: Entity,
         f: F,
-    ) -> Result<O, CallError>;
+    ) -> Result<O, InteropError>;
 
     /// Retrieves a resource reference if it exists.
-    fn get_resource(&self, resource: ResourceType) -> Result<Option<Reference>, CallError>;
+    fn get_resource(
+        &self,
+        resource: ResourceType,
+    ) -> Result<Option<ReflectReference>, InteropError>;
 
     /// Removes a resource from the world.
-    fn remove_resource(&self, resource: ResourceType) -> Result<(), CallError>;
+    fn remove_resource(&self, resource: ResourceType) -> Result<(), InteropError>;
 
     /// Checks if a resource exists.
-    fn has_resource(&self, resource: ResourceType) -> Result<bool, CallError>;
+    fn has_resource(&self, resource: ResourceType) -> Result<bool, InteropError>;
 
     /// Executes a closure with shared access to a resource.
-    fn with_resource<R: Resource, O, F: FnOnce(&R) -> O>(&self, f: F) -> Result<O, CallError>;
+    fn with_resource<R: Resource, O, F: FnOnce(&R) -> O>(&self, f: F) -> Result<O, InteropError>;
 
     /// Executes a closure with mutable access to a resource.
     fn with_resource_mut<R: Resource<Mutability = Mutable>, O, F: FnOnce(Mut<R>) -> O>(
         &self,
         f: F,
-    ) -> Result<O, CallError>;
+    ) -> Result<O, InteropError>;
 
     /// Triggers a reflected [`bevy_ecs::event::Event`] (observer style) on the world, using the type's [`ReflectEvent`] type data.
     ///
@@ -150,7 +158,7 @@ pub trait WorldExtensions {
         &self,
         event_type: TypeId,
         event: Box<dyn PartialReflect>,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 
     /// Exports the callback `label` of the script `owner` as the function `name` of a script namespace (which must start with `script.`).
     ///
@@ -162,7 +170,7 @@ pub trait WorldExtensions {
         name: &str,
         label: String,
         owner: ScriptAttachment,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 
     /// Calls the exported function with the given full path (i.e. `script.game.spawn_enemy`) in the script that exported it,
     /// by running its callback through the callback runners.
@@ -172,7 +180,7 @@ pub trait WorldExtensions {
         &self,
         path: &str,
         args: Vec<ScriptValue>,
-    ) -> Result<ScriptValue, CallError>;
+    ) -> Result<ScriptValue, InteropError>;
 
     /// Registers a script event, and returns a handle to it.
     ///
@@ -183,7 +191,7 @@ pub trait WorldExtensions {
         namespace: &str,
         name: &str,
         allow_existing: bool,
-    ) -> Result<ScriptEventType, CallError>;
+    ) -> Result<ScriptEventType, InteropError>;
 
     /// Registers a system set of the script `owner` in a script namespace (which must start with `script.`), and returns it.
     ///
@@ -196,7 +204,7 @@ pub trait WorldExtensions {
         name: &str,
         allow_existing: bool,
         owner: ScriptAttachment,
-    ) -> Result<ReflectSystemSet, CallError>;
+    ) -> Result<ReflectSystemSet, InteropError>;
 
     /// Finds a system set by its full path, i.e. `transform.TransformSystems.Propagate` for a Rust set,
     /// or `script.game.ai` for a set registered by a script.
@@ -210,14 +218,14 @@ pub trait WorldExtensions {
         event: ScriptEventType,
         label: String,
         attachment: ScriptAttachment,
-    ) -> Result<Entity, CallError>;
+    ) -> Result<Entity, InteropError>;
 
     /// Triggers a script event with the given payload, observers of the event queue their callbacks.
     fn trigger_script_event(
         &self,
         event: ScriptEventType,
         payload: ScriptValue,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 
     /// Spawns an observer which queues the callback `label` on the script `attachment` whenever an event of the given type is triggered.
     ///
@@ -239,29 +247,29 @@ pub trait WorldExtensions {
         entities: Vec<Entity>,
         label: String,
         attachment: ScriptAttachment,
-    ) -> Result<Entity, CallError>;
+    ) -> Result<Entity, InteropError>;
 
     /// Writes a reflected [`bevy_ecs::message::Message`] (buffered) to the world, using the type's [`ReflectMessage`] type data.
     fn write_message(
         &self,
         message_type: TypeId,
         message: Box<dyn PartialReflect>,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 
     /// Executes a closure with immutable access to the world.
-    fn with_world<O, F: FnOnce(&World) -> O>(&self, f: F) -> Result<O, CallError>;
+    fn with_world<O, F: FnOnce(&World) -> O>(&self, f: F) -> Result<O, InteropError>;
 
     /// Executes a closure with mutable access to the world.
-    fn with_world_mut<O, F: FnOnce(&mut World) -> O>(&self, f: F) -> Result<O, CallError>;
+    fn with_world_mut<O, F: FnOnce(&mut World) -> O>(&self, f: F) -> Result<O, InteropError>;
 
     /// Returns the parent of an entity if it has one.
-    fn get_parent(&self, entity: Entity) -> Result<Option<Entity>, CallError>;
+    fn get_parent(&self, entity: Entity) -> Result<Option<Entity>, InteropError>;
 
     /// Returns all children of an entity.
-    fn get_children(&self, entity: Entity) -> Result<Vec<Entity>, CallError>;
+    fn get_children(&self, entity: Entity) -> Result<Vec<Entity>, InteropError>;
 
     /// Appends children to the given parent entity.
-    fn push_children(&self, parent: Entity, children: &[Entity]) -> Result<(), CallError>;
+    fn push_children(&self, parent: Entity, children: &[Entity]) -> Result<(), InteropError>;
 
     /// Inserts children at a specific index in the parent's child list.
     fn insert_children(
@@ -269,23 +277,23 @@ pub trait WorldExtensions {
         parent: Entity,
         index: usize,
         children: &[Entity],
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 
     /// Removes specific children from a parent entity.
-    fn remove_children(&self, parent: Entity, children: &[Entity]) -> Result<(), CallError>;
+    fn remove_children(&self, parent: Entity, children: &[Entity]) -> Result<(), InteropError>;
 
     /// Sends an AppExit::Success event to the world.
-    fn exit(&self) -> Result<(), CallError>;
+    fn exit(&self) -> Result<(), InteropError>;
 
     /// Retrieves a schedule by its name.
     fn get_schedule_by_name(&self, schedule_name: String) -> Option<ReflectSchedule>;
 
     /// Finds a type by its full path, i.e. `bevy_transform::components::transform::Transform` for a Rust type, or
     /// `script.game.Enemy` for a component registered by a script.
-    fn get_type_by_name(&self, type_name: &str) -> Result<Option<TypeByName>, CallError>;
+    fn get_type_by_name(&self, type_name: &str) -> Result<Option<TypeByName>, InteropError>;
 
     /// The frozen schema, functions and reprs, see [`ScriptSchema::freeze`]. Fails before the freeze.
-    fn script_schema(&'_ self) -> Result<Ref<'_, ScriptSchema>, CallError>;
+    fn script_schema(&'_ self) -> Result<Ref<'_, ScriptSchema>, InteropError>;
 
     /// Returns the callback runners of all scripting plugins.
     fn script_callback_runners(&'_ self) -> Ref<'_, AppScriptCallbackRunners>;
@@ -311,7 +319,7 @@ pub trait WorldExtensions {
         namespace: &str,
         component_name: &str,
         allow_existing: bool,
-    ) -> Result<ComponentType, CallError>;
+    ) -> Result<ComponentType, InteropError>;
 
     /// Initializes cached registries from the world.
     fn setup_cache(world: &World, attachment: CurrentScriptAttachment) -> RegistryCache;
@@ -327,7 +335,7 @@ pub trait WorldExtensions {
 }
 
 impl<'w> WorldExtensions for WorldAccessGuard<'w> {
-    fn spawn(&self) -> Result<Entity, CallError> {
+    fn spawn(&self) -> Result<Entity, InteropError> {
         self.with_world_mut(|world| {
             let mut command_queue = CommandQueue::default();
             let mut commands = Commands::new(&mut command_queue, world);
@@ -337,9 +345,9 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         })
     }
 
-    fn despawn(&self, entity: Entity) -> Result<(), CallError> {
+    fn despawn(&self, entity: Entity) -> Result<(), InteropError> {
         if !self.has_entity(entity)? {
-            return Err(CallError::missing_entity(entity));
+            return Err(InteropError::missing_entity(entity));
         }
 
         self.with_world_mut(|world| {
@@ -350,9 +358,9 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         })
     }
 
-    fn despawn_recursive(&self, parent: Entity) -> Result<(), CallError> {
+    fn despawn_recursive(&self, parent: Entity) -> Result<(), InteropError> {
         if !self.has_entity(parent)? {
-            return Err(CallError::missing_entity(parent));
+            return Err(InteropError::missing_entity(parent));
         }
         self.with_world_mut(|world| {
             let mut queue = CommandQueue::default();
@@ -362,9 +370,9 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         })
     }
 
-    fn despawn_descendants(&self, parent: Entity) -> Result<(), CallError> {
+    fn despawn_descendants(&self, parent: Entity) -> Result<(), InteropError> {
         if !self.has_entity(parent)? {
-            return Err(CallError::missing_entity(parent));
+            return Err(InteropError::missing_entity(parent));
         }
 
         self.with_world_mut(|world| {
@@ -375,7 +383,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         })
     }
 
-    fn has_entity(&self, entity: Entity) -> Result<bool, CallError> {
+    fn has_entity(&self, entity: Entity) -> Result<bool, InteropError> {
         let cell = self.as_unsafe_world_cell()?;
         Ok(cell.get_entity(entity).is_ok() && entity.index().index() != 0)
     }
@@ -383,7 +391,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     fn query(
         &self,
         query: crate::ScriptQueryBuilder,
-    ) -> Result<VecDeque<ScriptQueryResult>, CallError> {
+    ) -> Result<VecDeque<ScriptQueryResult>, InteropError> {
         let script_schema = self.script_schema()?;
         let schema = &script_schema.schema;
         self.with_world_mut(|world| {
@@ -410,13 +418,13 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         entity: Entity,
         registration: ComponentType,
         instance: Box<dyn PartialReflect>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let type_id = registration.type_id();
 
         // inserting a value of another type panics inside bevy
         let instance_type_id = instance.get_represented_type_info().map(|i| i.type_id());
         if instance_type_id != Some(type_id) {
-            return Err(CallError::type_mismatch(type_id, instance_type_id));
+            return Err(InteropError::type_mismatch(type_id, instance_type_id));
         }
 
         let reflect = match instance.try_into_reflect() {
@@ -435,7 +443,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         &self,
         entity: Entity,
         registration: ComponentType,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let instance = default_instance(self.clone(), registration.type_id())?;
 
         registration.insert_into_entity(self.clone(), entity, instance)
@@ -446,7 +454,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         &self,
         entity: Entity,
         registration: ComponentType,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         registration.remove_from_entity(self.clone(), entity)
     }
 
@@ -454,13 +462,13 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         &self,
         entity: Entity,
         component: ComponentType,
-    ) -> Result<Option<Reference>, CallError> {
+    ) -> Result<Option<ReflectReference>, InteropError> {
         if !self.has_component(entity, component.clone())? {
             return Ok(None);
         }
         // SAFETY: the component id and type come from the same `ComponentType`
         Ok(Some(unsafe {
-            Reference::component_by_id(
+            ReflectReference::component_by_id(
                 entity,
                 component.component_id(),
                 component.type_id(),
@@ -469,11 +477,15 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         }?))
     }
 
-    fn has_component(&self, entity: Entity, component: ComponentType) -> Result<bool, CallError> {
+    fn has_component(
+        &self,
+        entity: Entity,
+        component: ComponentType,
+    ) -> Result<bool, InteropError> {
         let cell = self.as_unsafe_world_cell()?;
         let entity = cell
             .get_entity(entity)
-            .map_err(|_| CallError::missing_entity(entity))?;
+            .map_err(|_| InteropError::missing_entity(entity))?;
 
         Ok(entity.contains_id(component.component_id()))
     }
@@ -483,7 +495,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         entity: Entity,
         registration: BundleType,
         value: Box<dyn PartialReflect>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let instance = registration.instance_from_reflect(self.clone(), value)?;
         registration.insert_into_entity(self.clone(), entity, instance)
     }
@@ -492,7 +504,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         &self,
         registration: BundleType,
         value: Box<dyn PartialReflect>,
-    ) -> Result<Entity, CallError> {
+    ) -> Result<Entity, InteropError> {
         let instance = registration.instance_from_reflect(self.clone(), value)?;
         let entity = self.spawn()?;
         if let Err(e) = registration.insert_into_entity(self.clone(), entity, instance) {
@@ -506,11 +518,11 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         &self,
         entity: Entity,
         f: F,
-    ) -> Result<O, CallError> {
+    ) -> Result<O, InteropError> {
         let type_id = std::any::TypeId::of::<C>();
-        let component_id = self
-            .get_component_id(type_id)?
-            .ok_or(CallError::unregistered_component_or_resource_type(type_id))?;
+        let component_id = self.get_component_id(type_id)?.ok_or(
+            InteropError::unregistered_component_or_resource_type(type_id),
+        )?;
         self.check_archetype_access(entity, component_id, false)?;
         let cell = self.as_unsafe_world_cell()?;
         // Safety: we claimed access to this component and checked the entity is in an allowed archetype
@@ -524,11 +536,11 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         &self,
         entity: Entity,
         f: F,
-    ) -> Result<O, CallError> {
+    ) -> Result<O, InteropError> {
         let type_id = std::any::TypeId::of::<C>();
-        let component_id = self
-            .get_component_id(type_id)?
-            .ok_or(CallError::unregistered_component_or_resource_type(type_id))?;
+        let component_id = self.get_component_id(type_id)?.ok_or(
+            InteropError::unregistered_component_or_resource_type(type_id),
+        )?;
         self.check_archetype_access(entity, component_id, true)?;
         let cell = self.as_unsafe_world_cell()?;
         // Safety: we claimed access to this component and checked the entity is in an allowed archetype
@@ -538,13 +550,16 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         .map_err(Into::into)
     }
 
-    fn get_resource(&self, resource: ResourceType) -> Result<Option<Reference>, CallError> {
+    fn get_resource(
+        &self,
+        resource: ResourceType,
+    ) -> Result<Option<ReflectReference>, InteropError> {
         if !self.has_resource(resource)? {
             return Ok(None);
         }
         // SAFETY: the resource id and type come from the same `ResourceType`
         Ok(Some(unsafe {
-            Reference::resource_by_id(
+            ReflectReference::resource_by_id(
                 resource.resource_id(),
                 resource.type_id(),
                 &self.script_schema()?.schema,
@@ -552,7 +567,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         }?))
     }
 
-    fn remove_resource(&self, registration: ResourceType) -> Result<(), CallError> {
+    fn remove_resource(&self, registration: ResourceType) -> Result<(), InteropError> {
         // only types reflected as resources can be removed as one
         ResourceType::of(&self.script_schema()?.schema, registration.type_index())?;
         //  TODO: this shouldn't need entire world access it feels
@@ -561,24 +576,24 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         })
     }
 
-    fn has_resource(&self, resource: ResourceType) -> Result<bool, CallError> {
+    fn has_resource(&self, resource: ResourceType) -> Result<bool, InteropError> {
         let cell = self.as_unsafe_world_cell()?;
         // Safety: we are not reading the value at all
         let res_ptr = unsafe { cell.get_resource_by_id(resource.resource_id()) };
         Ok(res_ptr.is_some())
     }
 
-    fn with_resource<R: Resource, O, F: FnOnce(&R) -> O>(&self, f: F) -> Result<O, CallError> {
+    fn with_resource<R: Resource, O, F: FnOnce(&R) -> O>(&self, f: F) -> Result<O, InteropError> {
         let type_id = std::any::TypeId::of::<R>();
-        let resource_id = self
-            .get_resource_id(type_id)?
-            .ok_or(CallError::unregistered_component_or_resource_type(type_id))?;
+        let resource_id = self.get_resource_id(type_id)?.ok_or(
+            InteropError::unregistered_component_or_resource_type(type_id),
+        )?;
         let cell = self.as_unsafe_world_cell()?;
         // Safety: we claimed access to this resource
         self.with_read_access(resource_id, || {
             Ok(f(unsafe {
                 cell.get_resource::<R>()
-                    .ok_or_else(|| CallError::missing_resource(type_id))?
+                    .ok_or_else(|| InteropError::missing_resource(type_id))?
             }))
         })?
     }
@@ -586,17 +601,17 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
     fn with_resource_mut<R: Resource<Mutability = Mutable>, O, F: FnOnce(Mut<R>) -> O>(
         &self,
         f: F,
-    ) -> Result<O, CallError> {
+    ) -> Result<O, InteropError> {
         let type_id = std::any::TypeId::of::<R>();
-        let resource_id = self
-            .get_resource_id(type_id)?
-            .ok_or(CallError::unregistered_component_or_resource_type(type_id))?;
+        let resource_id = self.get_resource_id(type_id)?.ok_or(
+            InteropError::unregistered_component_or_resource_type(type_id),
+        )?;
         let cell = self.as_unsafe_world_cell()?;
         // Safety: we claimed access to this resource
         self.with_write_access(resource_id, || {
             Ok(f(unsafe {
                 cell.get_resource_mut::<R>()
-                    .ok_or_else(|| CallError::missing_resource(type_id))?
+                    .ok_or_else(|| InteropError::missing_resource(type_id))?
             }))
         })?
     }
@@ -605,7 +620,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         &self,
         event_type: TypeId,
         value: Box<dyn PartialReflect>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let reflect_event = type_data::<ReflectEvent>(self, event_type, "ReflectEvent")?;
         expect_type(event_type, value.as_ref())?;
         let registry = self.type_registry().clone();
@@ -624,7 +639,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         entities: Vec<Entity>,
         label: String,
         attachment: ScriptAttachment,
-    ) -> Result<Entity, CallError> {
+    ) -> Result<Entity, InteropError> {
         let reflect_event = type_data::<ReflectEvent>(self, event_type, "ReflectEvent")?;
         let runners = self.script_callback_runners().clone();
         let recipients = Recipients::from(attachment.clone());
@@ -641,7 +656,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
                 .get_resource::<ScriptSchema>()
                 .ok_or(ReferenceError::NoTypeTable("no script schema"))
                 .and_then(|schema| {
-                    Reference::allocated_boxed(value.into_partial_reflect(), &schema.schema)
+                    ReflectReference::allocated_boxed(value.into_partial_reflect(), &schema.schema)
                 }) {
                 Ok(reference) => reference,
                 Err(e) => {
@@ -677,7 +692,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         name: &str,
         label: String,
         owner: ScriptAttachment,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         validate_script_namespace_and_name(namespace, name)?;
         self.component_registry()
             .write()
@@ -693,7 +708,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         &self,
         path: &str,
         args: Vec<ScriptValue>,
-    ) -> Result<ScriptValue, CallError> {
+    ) -> Result<ScriptValue, InteropError> {
         // looked up on every call, so replaced exports are picked up and removed ones fail
         let export = self
             .component_registry()
@@ -701,7 +716,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             .get_export(path)
             .cloned()
             .ok_or_else(|| {
-                CallError::string(format!(
+                InteropError::string(format!(
                     "the exported function `{path}` does not exist (anymore): the script that exported it may have been unloaded"
                 ))
             })?;
@@ -710,14 +725,14 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         let results = runners.run(self.clone(), &recipients, &export.label, args)?;
         match results.into_iter().next() {
             Some((_, Ok(value))) => Ok(value),
-            Some((_, Err(e))) if e.is_context_busy() => Err(CallError::string(format!(
+            Some((_, Err(e))) if e.is_context_busy() => Err(InteropError::string(format!(
                 "cannot call the exported function `{path}` right now: the script {} that exports it is currently running. \
                 Exported functions cannot be called by a script from inside a callback of the same script context (including scripts sharing it), \
                 call the function directly instead, or use `queue_script_callback`.",
                 export.owner
             ))),
             Some((_, Err(e))) => Err(e),
-            None => Err(CallError::string(format!(
+            None => Err(InteropError::string(format!(
                 "cannot call the exported function `{path}`: the script {} that exports it is not loaded",
                 export.owner
             ))),
@@ -729,7 +744,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         namespace: &str,
         name: &str,
         allow_existing: bool,
-    ) -> Result<ScriptEventType, CallError> {
+    ) -> Result<ScriptEventType, InteropError> {
         validate_script_namespace_and_name(namespace, name)?;
         let path = script_path(namespace, name);
         let component_registry = self.component_registry();
@@ -738,7 +753,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             if allow_existing {
                 return Ok(existing.clone());
             }
-            return Err(CallError::unsupported_operation(
+            return Err(InteropError::unsupported_operation(
                 None,
                 None,
                 format!(
@@ -747,21 +762,21 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             ));
         }
         if registry.get(&path).is_some() {
-            return Err(CallError::unsupported_operation(
+            return Err(InteropError::unsupported_operation(
                 None,
                 None,
                 format!("a script registered component named '{path}' already exists"),
             ));
         }
         if registry.get_export(&path).is_some() {
-            return Err(CallError::unsupported_operation(
+            return Err(InteropError::unsupported_operation(
                 None,
                 None,
                 format!("a function named '{path}' is already exported"),
             ));
         }
         if registry.get_system_set_owner(&path).is_some() {
-            return Err(CallError::unsupported_operation(
+            return Err(InteropError::unsupported_operation(
                 None,
                 None,
                 format!("a script registered system set named '{path}' already exists"),
@@ -778,13 +793,13 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         name: &str,
         allow_existing: bool,
         owner: ScriptAttachment,
-    ) -> Result<ReflectSystemSet, CallError> {
+    ) -> Result<ReflectSystemSet, InteropError> {
         validate_script_namespace_and_name(namespace, name)?;
         let path = script_path(namespace, name);
         let component_registry = self.component_registry();
         let mut registry = component_registry.write();
         if registry.get_system_set_owner(&path).is_some() && !allow_existing {
-            return Err(CallError::unsupported_operation(
+            return Err(InteropError::unsupported_operation(
                 None,
                 None,
                 format!(
@@ -796,7 +811,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             || registry.get_event(&path).is_some()
             || registry.get_export(&path).is_some()
         {
-            return Err(CallError::unsupported_operation(
+            return Err(InteropError::unsupported_operation(
                 None,
                 None,
                 format!(
@@ -831,7 +846,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         event: ScriptEventType,
         label: String,
         attachment: ScriptAttachment,
-    ) -> Result<Entity, CallError> {
+    ) -> Result<Entity, InteropError> {
         let name = event.name;
         let runners = self.script_callback_runners().clone();
         let recipients = Recipients::from(attachment.clone());
@@ -859,7 +874,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         &self,
         event: ScriptEventType,
         payload: ScriptValue,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         self.with_world_mut(|world| {
             world.trigger(ScriptEvent {
                 name: event.name,
@@ -874,7 +889,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         &self,
         message_type: TypeId,
         value: Box<dyn PartialReflect>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let reflect_message = type_data::<ReflectMessage>(self, message_type, "ReflectMessage")?;
         expect_type(message_type, value.as_ref())?;
         let registry = self.type_registry().clone();
@@ -884,25 +899,25 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         })
     }
 
-    fn with_world<O, F: FnOnce(&World) -> O>(&self, f: F) -> Result<O, CallError> {
+    fn with_world<O, F: FnOnce(&World) -> O>(&self, f: F) -> Result<O, InteropError> {
         self.with_world_access(f).map_err(Into::into)
     }
 
-    fn with_world_mut<O, F: FnOnce(&mut World) -> O>(&self, f: F) -> Result<O, CallError> {
+    fn with_world_mut<O, F: FnOnce(&mut World) -> O>(&self, f: F) -> Result<O, InteropError> {
         self.with_world_mut_access(f).map_err(Into::into)
     }
 
-    fn get_parent(&self, entity: Entity) -> Result<Option<Entity>, CallError> {
+    fn get_parent(&self, entity: Entity) -> Result<Option<Entity>, InteropError> {
         if !self.has_entity(entity)? {
-            return Err(CallError::missing_entity(entity));
+            return Err(InteropError::missing_entity(entity));
         }
 
         self.with_component(entity, |c: Option<&ChildOf>| c.map(|c| c.parent()))
     }
 
-    fn get_children(&self, entity: Entity) -> Result<Vec<Entity>, CallError> {
+    fn get_children(&self, entity: Entity) -> Result<Vec<Entity>, InteropError> {
         if !self.has_entity(entity)? {
-            return Err(CallError::missing_entity(entity));
+            return Err(InteropError::missing_entity(entity));
         }
 
         self.with_component(entity, |c: Option<&Children>| {
@@ -910,14 +925,14 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         })
     }
 
-    fn push_children(&self, parent: Entity, children: &[Entity]) -> Result<(), CallError> {
+    fn push_children(&self, parent: Entity, children: &[Entity]) -> Result<(), InteropError> {
         // verify entities exist
         if !self.has_entity(parent)? {
-            return Err(CallError::missing_entity(parent));
+            return Err(InteropError::missing_entity(parent));
         }
         for c in children {
             if !self.has_entity(*c)? {
-                return Err(CallError::missing_entity(*c));
+                return Err(InteropError::missing_entity(*c));
             }
         }
         self.with_world_mut(|world| {
@@ -933,14 +948,14 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         parent: Entity,
         index: usize,
         children: &[Entity],
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         if !self.has_entity(parent)? {
-            return Err(CallError::missing_entity(parent));
+            return Err(InteropError::missing_entity(parent));
         }
 
         for c in children {
             if !self.has_entity(*c)? {
-                return Err(CallError::missing_entity(*c));
+                return Err(InteropError::missing_entity(*c));
             }
         }
 
@@ -952,14 +967,14 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         })
     }
 
-    fn remove_children(&self, parent: Entity, children: &[Entity]) -> Result<(), CallError> {
+    fn remove_children(&self, parent: Entity, children: &[Entity]) -> Result<(), InteropError> {
         if !self.has_entity(parent)? {
-            return Err(CallError::missing_entity(parent));
+            return Err(InteropError::missing_entity(parent));
         }
 
         for c in children {
             if !self.has_entity(*c)? {
-                return Err(CallError::missing_entity(*c));
+                return Err(InteropError::missing_entity(*c));
             }
         }
         self.with_world_mut(|world| {
@@ -970,7 +985,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         })
     }
 
-    fn exit(&self) -> Result<(), CallError> {
+    fn exit(&self) -> Result<(), InteropError> {
         self.with_world_mut(|world| {
             world.write_message(AppExit::Success);
         })
@@ -985,7 +1000,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             .cloned()
     }
 
-    fn get_type_by_name(&self, type_name: &str) -> Result<Option<TypeByName>, CallError> {
+    fn get_type_by_name(&self, type_name: &str) -> Result<Option<TypeByName>, InteropError> {
         let type_id = self
             .type_registry()
             .read()
@@ -1006,9 +1021,9 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             .map(|component| UnionV::new_right(component.component.clone())))
     }
 
-    fn script_schema(&'_ self) -> Result<Ref<'_, ScriptSchema>, CallError> {
+    fn script_schema(&'_ self) -> Result<Ref<'_, ScriptSchema>, InteropError> {
         self.get_cached_registry()
-            .ok_or_else(|| CallError::message("the script functions aren't frozen yet"))
+            .ok_or_else(|| InteropError::message("the script functions aren't frozen yet"))
     }
 
     fn script_callback_runners(&'_ self) -> Ref<'_, AppScriptCallbackRunners> {
@@ -1018,7 +1033,6 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         )]
         self.get_cached_registry().unwrap()
     }
-
 
     fn component_registry(&'_ self) -> Ref<'_, AppScriptComponentRegistry> {
         #[allow(
@@ -1053,7 +1067,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         namespace: &str,
         component_name: &str,
         allow_existing: bool,
-    ) -> Result<ComponentType, CallError> {
+    ) -> Result<ComponentType, InteropError> {
         validate_script_namespace_and_name(namespace, component_name)?;
         let path = script_path(namespace, component_name);
         let component_registry = self.component_registry();
@@ -1062,7 +1076,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             if allow_existing {
                 return Ok(existing.component.clone());
             }
-            return Err(CallError::unsupported_operation(
+            return Err(InteropError::unsupported_operation(
                 None,
                 None,
                 format!(
@@ -1071,14 +1085,14 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             ));
         }
         if component_registry_read.get_export(&path).is_some() {
-            return Err(CallError::unsupported_operation(
+            return Err(InteropError::unsupported_operation(
                 None,
                 None,
                 format!("a function named '{path}' is already exported"),
             ));
         }
         if component_registry_read.get_event(&path).is_some() {
-            return Err(CallError::unsupported_operation(
+            return Err(InteropError::unsupported_operation(
                 None,
                 None,
                 format!("a script registered event named '{path}' already exists"),
@@ -1088,7 +1102,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
             .get_system_set_owner(&path)
             .is_some()
         {
-            return Err(CallError::unsupported_operation(
+            return Err(InteropError::unsupported_operation(
                 None,
                 None,
                 format!("a script registered system set named '{path}' already exists"),
@@ -1169,12 +1183,12 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
 }
 
 /// Fails unless `value` represents the type `expected`.
-fn expect_type(expected: TypeId, value: &dyn PartialReflect) -> Result<(), CallError> {
+fn expect_type(expected: TypeId, value: &dyn PartialReflect) -> Result<(), InteropError> {
     let received = value.get_represented_type_info().map(|info| info.type_id());
     if received == Some(expected) {
         Ok(())
     } else {
-        Err(CallError::type_mismatch(expected, received))
+        Err(InteropError::type_mismatch(expected, received))
     }
 }
 
@@ -1183,7 +1197,7 @@ fn type_data<D: TypeData + Clone>(
     world: &WorldAccessGuard<'_>,
     type_id: TypeId,
     name: &str,
-) -> Result<D, CallError> {
+) -> Result<D, InteropError> {
     let registry = world.type_registry();
     let registry = registry.read();
     registry
@@ -1262,7 +1276,10 @@ impl CachedRegistry for AppScriptCallbackRunners {
 }
 
 /// Default constructs an instance of the given type, using its `ReflectDefault` or `ReflectFromWorld` type data.
-pub(crate) fn default_instance(world: WorldGuard, type_id: TypeId) -> Result<Box<dyn Reflect>, CallError> {
+pub(crate) fn default_instance(
+    world: WorldGuard,
+    type_id: TypeId,
+) -> Result<Box<dyn Reflect>, InteropError> {
     let (default_td, from_world_td) = {
         let registry = world.type_registry();
         let registry = registry.read();
@@ -1299,7 +1316,7 @@ mod test {
     #[test]
     fn lookup_prefers_own_functions_then_variants_then_groups() {
         use crate::{
-            EnumVariant, FunctionGroup, LookupOn, Receiver, ScriptMember,
+            EnumVariantRef, FunctionGroup, LookupOn, Receiver, ScriptMember,
             function::namespace::NamespaceBuilder, lookup, members_on,
         };
         use test_utils::test_data::{SimpleEnum, SimpleTupleStruct};
@@ -1318,9 +1335,9 @@ mod test {
             .register("describe", |_: TypeIndex| 1usize)
             .register("Unit", |_: TypeIndex| 1usize);
         NamespaceBuilder::<VariantGroup>::group(&mut world, group(Receiver::Variant))
-            .register("describe", |_: EnumVariant| 1usize);
+            .register("describe", |_: EnumVariantRef| 1usize);
         NamespaceBuilder::<ValueGroup>::group(&mut world, group(Receiver::Value))
-            .register("value_only", |_: Reference| 1usize);
+            .register("value_only", |_: ReflectReference| 1usize);
         NamespaceBuilder::<SimpleStruct>::new_unregistered(&mut world)
             .register("describe", || 2usize);
         NamespaceBuilder::<SimpleEnum>::new_unregistered(&mut world).register("Struct", || 1usize);
@@ -1384,7 +1401,11 @@ mod test {
         // functions of groups on values are methods of values, not of types
         let simple_struct = index_of(TypeId::of::<SimpleStruct>());
         assert_eq!(
-            scope_of(lookup(&script_schema, LookupOn::Value(simple_struct), symbol("value_only"))),
+            scope_of(lookup(
+                &script_schema,
+                LookupOn::Value(simple_struct),
+                symbol("value_only")
+            )),
             FunctionScope::Group(TypeId::of::<ValueGroup>())
         );
         assert_eq!(on_type(TypeId::of::<SimpleStruct>(), "value_only"), None);
@@ -1453,10 +1474,7 @@ mod test {
         let guard = make_guard(&mut world);
         let e = guard.spawn().unwrap();
         assert!(guard.has_entity(e).unwrap());
-        assert_eq!(
-            guard.has_entity(e).unwrap(),
-            guard.has_entity(e).unwrap()
-        );
+        assert_eq!(guard.has_entity(e).unwrap(), guard.has_entity(e).unwrap());
     }
 
     // ── despawn ───────────────────────────────────────────────────────────────
@@ -1541,8 +1559,9 @@ mod test {
             .unwrap();
 
         // two shared borrows of the same component must not conflict
-        let result =
-            guard.with_component(e, |_: Option<&C>| guard.with_component(e, |_: Option<&C>| ()));
+        let result = guard.with_component(e, |_: Option<&C>| {
+            guard.with_component(e, |_: Option<&C>| ())
+        });
         assert!(result.unwrap().is_ok());
 
         // a write excludes reads, and changes the component
@@ -1749,7 +1768,9 @@ mod test {
             .map(|(_, type_index)| type_index);
         assert_eq!(
             default_ns,
-            script_schema.schema.type_index_of(TypeId::of::<DefaultNs>())
+            script_schema
+                .schema
+                .type_index_of(TypeId::of::<DefaultNs>())
         );
         let in_transform: Vec<_> = catalogue
             .types_in("bevy_transform")
@@ -1807,7 +1828,7 @@ mod test {
                 Ok(vec![(
                     a.clone(),
                     if label == "busy_cb" {
-                        Err(CallError::context_busy("busy".to_owned()))
+                        Err(InteropError::context_busy("busy".to_owned()))
                     } else {
                         Ok(ScriptValue::Unit)
                     },
@@ -1895,7 +1916,8 @@ mod test {
             .register_script_component("script.two", "Same", false)
             .unwrap();
         assert_ne!(
-            a.component_id(), b.component_id(),
+            a.component_id(),
+            b.component_id(),
             "different namespaces, different components"
         );
         assert!(
@@ -2143,7 +2165,9 @@ mod test {
 
         let data = guard
             .with_world_mut(|world| {
-                let ptr = world.get_by_id(entity, registration.component_id()).unwrap();
+                let ptr = world
+                    .get_by_id(entity, registration.component_id())
+                    .unwrap();
                 // Safety: script components are always backed by `DynamicComponent`
                 let component = unsafe { ptr.deref::<DynamicComponent>() };
                 component
@@ -2188,9 +2212,7 @@ mod test {
             comp: CompWithDefaultAndComponentData("bundled".to_owned()),
             nested: TestNestedBundle::default(),
         });
-        guard
-            .insert_bundle(entity, registration, value)
-            .unwrap();
+        guard.insert_bundle(entity, registration, value).unwrap();
         let comp = guard
             .with_component::<CompWithDefaultAndComponentData, _, _>(entity, |c| {
                 c.unwrap().0.clone()
@@ -2330,11 +2352,7 @@ mod test {
             }
         }
 
-        fn observe<T: 'static>(
-            guard: &WorldGuard,
-            label: &str,
-            comp: &ComponentType,
-        ) {
+        fn observe<T: 'static>(guard: &WorldGuard, label: &str, comp: &ComponentType) {
             guard
                 .add_script_observer(
                     TypeId::of::<T>(),

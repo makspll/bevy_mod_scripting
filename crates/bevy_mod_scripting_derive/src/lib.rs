@@ -44,7 +44,7 @@ pub fn script_type(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 ///
 /// #[script_bindings(remote, in_namespace = "game")]
 /// impl GameFunctions {
-///     fn spawn(ctxt: FunctionCallContext, options: SpawnOptions) -> Result<V<Entity>, CallError> { .. }
+///     fn spawn(ctxt: FunctionCallContext, options: SpawnOptions) -> Result<V<Entity>, InteropError> { .. }
 /// }
 /// ```
 ///
@@ -120,7 +120,7 @@ pub fn script_data(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// #[script_bindings(name = "game_functions", in_namespace = "my_game")]
 /// impl GameFunctions {
 ///     /// `import_namespace("my_game").spawn_enemy(5)` in scripts
-///     fn spawn_enemy(ctxt: FunctionCallContext, hp: usize) -> Result<(), CallError> { .. }
+///     fn spawn_enemy(ctxt: FunctionCallContext, hp: usize) -> Result<(), InteropError> { .. }
 /// }
 /// ```
 ///
@@ -136,7 +136,7 @@ pub fn script_data(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 ///
 /// #[script_bindings(name = "asset_functions", on_types(applies_to = ReflectAsset))]
 /// impl AssetFunctions {
-///     fn load(ctxt: FunctionCallContext, asset_type: TypeOf<A>, path: String) -> Result<ValueOf<Handle<A>>, CallError> { .. }
+///     fn load(ctxt: FunctionCallContext, asset_type: TypeOf<A>, path: String) -> Result<ValueOf<Handle<A>>, InteropError> { .. }
 /// }
 /// ```
 ///

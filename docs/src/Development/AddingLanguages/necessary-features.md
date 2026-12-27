@@ -5,7 +5,7 @@ In order for a language to be called "implemented" in BMS, it needs to support t
 ## Values
 
 Every `ScriptValue` variant needs a counterpart in the language, in both directions. Two of them are handles rather than data:
-- `ScriptValue::Reference`: a reference to a reflected value, usually a userdata/custom type wrapping `Reference`.
+- `ScriptValue::Reference`: a reference to a reflected value, usually a userdata/custom type wrapping `ReflectReference`.
 - `ScriptValue::Type` and `ScriptValue::Variant`: a type or a variant of an enum itself, i.e. what scripts use to reach static members. They carry only indices and never allocate.
 
 Every context gets the builtins as globals (`import_namespace`, `export_namespace`), plus the language's own `register_callback`, and nothing else:

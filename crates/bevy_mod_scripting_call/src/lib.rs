@@ -29,18 +29,18 @@ pub use access::CallAccess;
 pub use arg::{Arg, ArgFunction, ArgKind, ArgTable, ArgVisitor, Args, ReferenceArg};
 pub use callable::{Callable, Frame};
 pub use convert::{FromArg, IntoSink};
-pub use error::CallError;
+pub use error::InteropError;
 pub use function::IntoCallable;
-pub use params::{CallParam, Injected, Rest, UnionV, Union};
+pub use params::{CallParam, Injected, Rest, Union, UnionV};
 pub use reference::{M, R, V};
 pub use registry::{
     FunctionGroup, FunctionRegistry, FunctionScope, Functions, Receiver, RegisteredFunction,
     RegistryError,
 };
-pub use schema_values::{Bound, EnumVariant, call_bound};
 pub use repr::{
     ReprRegistry, Reprs, ScriptRepr, ValueRepr, copied_value, with_reflect, with_reflect_mut,
 };
+pub use schema_values::{Bound, EnumVariantRef, call_bound};
 pub use script_type_descriptor::{
     DataField, DataInfo, DataStructure, Param, ScriptTypeDescriptor, Signature,
 };
@@ -86,7 +86,7 @@ mod test {
         fn str(&mut self, value: &str) {
             *self = Recorded::Str(value.to_owned());
         }
-        fn reference(&mut self, _: bevy_mod_scripting_reference::Reference) {
+        fn reference(&mut self, _: bevy_mod_scripting_reference::ReflectReference) {
             *self = Recorded::Other;
         }
         fn type_index(&mut self, _: bevy_mod_scripting_schema::TypeIndex) {
@@ -101,8 +101,8 @@ mod test {
         fn list(
             &mut self,
             size_hint: usize,
-            fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-        ) -> Result<(), CallError> {
+            fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+        ) -> Result<(), InteropError> {
             let mut elements = Vec::with_capacity(size_hint);
             fill(&mut elements)?;
             *self = Recorded::List(elements);
@@ -111,8 +111,8 @@ mod test {
         fn map(
             &mut self,
             size_hint: usize,
-            fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
-        ) -> Result<(), CallError> {
+            fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
+        ) -> Result<(), InteropError> {
             let mut entries = Vec::with_capacity(size_hint);
             fill(&mut entries)?;
             *self = Recorded::Map(entries);
@@ -121,7 +121,7 @@ mod test {
     }
 
     impl ListSink for Vec<Recorded> {
-        fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), CallError> {
+        fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), InteropError> {
             let mut recorded = Recorded::Unit;
             element(&mut recorded)?;
             Vec::push(self, recorded);
@@ -134,7 +134,7 @@ mod test {
             &mut self,
             key: &mut SinkFill<'_>,
             value: &mut SinkFill<'_>,
-        ) -> Result<(), CallError> {
+        ) -> Result<(), InteropError> {
             let (mut recorded_key, mut recorded_value) = (Recorded::Unit, Recorded::Unit);
             key(&mut recorded_key)?;
             value(&mut recorded_value)?;
@@ -153,20 +153,24 @@ mod test {
         fn len(&self) -> usize {
             self.sequence.len()
         }
-        fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+        fn with_index(
+            &self,
+            index: usize,
+            visit: &mut ArgVisitor<'_>,
+        ) -> Result<bool, InteropError> {
             self.sequence
                 .get(index)
                 .map(|arg| visit(*arg))
                 .transpose()
                 .map(|found| found.is_some())
         }
-        fn with_key(&self, _: Arg<'_>, _: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+        fn with_key(&self, _: Arg<'_>, _: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
             Ok(false)
         }
         fn for_each(
             &self,
-            visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
-        ) -> Result<(), CallError> {
+            visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), InteropError>,
+        ) -> Result<(), InteropError> {
             self.entries
                 .iter()
                 .try_for_each(|(key, value)| visit(*key, *value))
@@ -176,7 +180,7 @@ mod test {
     /// The one schema the functions here are resolved against.
     static SCHEMA: std::sync::LazyLock<Schema> = std::sync::LazyLock::new(Schema::default);
 
-    fn call(function: &Arc<dyn Callable>, args: &[Arg<'_>]) -> Result<Recorded, CallError> {
+    fn call(function: &Arc<dyn Callable>, args: &[Arg<'_>]) -> Result<Recorded, InteropError> {
         let mut recorded = Recorded::Unit;
         function.resolve(&SCHEMA)?;
         function.call(&Frame::default(), &args, &mut recorded)?;
@@ -188,7 +192,7 @@ mod test {
         let add = (|a: i64, b: f32| a as f32 + b).into_callable();
         assert!(matches!(
             add.call(&Frame::default(), &&[][..], &mut Recorded::Unit),
-            Err(CallError::Unresolved)
+            Err(InteropError::Unresolved)
         ));
         assert_eq!(
             call(&add, &[Arg::Integer(1), Arg::Float(0.5)]).unwrap(),
@@ -196,11 +200,11 @@ mod test {
         );
         assert!(matches!(
             call(&add, &[Arg::Integer(1), Arg::Str("x")]),
-            Err(CallError::Argument { position: 1, .. })
+            Err(InteropError::Argument { position: 1, .. })
         ));
         assert!(matches!(
             call(&add, &[Arg::Integer(1)]),
-            Err(CallError::ArgumentCount {
+            Err(InteropError::ArgumentCount {
                 expected: 2,
                 received: 1
             })
@@ -216,13 +220,13 @@ mod test {
         assert_eq!(call(&sum, &three[..1]).unwrap(), Recorded::Float(1.0));
         assert!(matches!(
             call(&sum, &[Arg::Integer(1), Arg::Bool(true)]),
-            Err(CallError::Argument { position: 1, .. })
+            Err(InteropError::Argument { position: 1, .. })
         ));
         let needs_world =
             (|_: bevy_mod_scripting_world::WorldGuard, _: Rest<i64>| ()).into_callable();
         assert!(matches!(
             call(&needs_world, &three),
-            Err(CallError::NoWorld)
+            Err(InteropError::NoWorld)
         ));
 
         // tables in, lists and maps out, with non-string keys

@@ -31,8 +31,8 @@ use bevy_reflect::{
 
 use super::layouts::OverlayMismatchReason;
 use crate::{
-    Backing, ComponentKind, DeclaredMember, ElementAccess, FieldAccess, Member, MemberKey, ReflectMemberAccess,
-    Schema, SchemaError, TypeIndex, TypeTable, UnitValue, VariantFieldAccess,
+    Backing, ComponentKind, DeclaredMember, ElementAccess, FieldAccess, Member, MemberKey,
+    ReflectMemberAccess, Schema, SchemaError, TypeIndex, TypeTable, UnitValue, VariantFieldAccess,
 };
 
 /// Builds the table of every type in `registry` which has none yet: from reflection, with offsets
@@ -70,8 +70,7 @@ pub fn insert_registered_types(
                 .and_then(|type_index| schema.pending_table_mut(type_index))
         {
             reflect_component.register_component(world);
-            table.component =
-                ComponentKind::registered(world.components(), registration.type_id());
+            table.component = ComponentKind::registered(world.components(), registration.type_id());
         }
         if registration.contains::<ReflectBundle>()
             && let Some(table) = schema
@@ -340,7 +339,9 @@ fn members_of(
                 let name = schema.symbols_mut().intern(variant.name());
                 variant_names.push(MemberKey::Name(name));
                 let unit = match variant {
-                    VariantInfo::Unit(_) => unit_value(registry, type_info, variant_index, variant.name()),
+                    VariantInfo::Unit(_) => {
+                        unit_value(registry, type_info, variant_index, variant.name())
+                    }
                     _ => None,
                 };
                 members.push((

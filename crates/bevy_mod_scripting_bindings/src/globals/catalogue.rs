@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use bevy_ecs::resource::Resource;
+use bevy_mod_scripting_schema::{Schema, TypeIndex};
 use bevy_platform::collections::HashMap;
 use bevy_reflect::{TypeRegistration, TypeRegistry};
-use bevy_mod_scripting_schema::{Schema, TypeIndex};
 
 use crate::type_namespace;
 
@@ -40,7 +40,13 @@ impl ScriptTypeCatalogue {
                 .by_namespace
                 .entry(type_namespace(registration).into())
                 .or_default()
-                .entry(registration.type_info().type_path_table().short_path().into())
+                .entry(
+                    registration
+                        .type_info()
+                        .type_path_table()
+                        .short_path()
+                        .into(),
+                )
                 .or_insert(type_index);
         }
         catalogue

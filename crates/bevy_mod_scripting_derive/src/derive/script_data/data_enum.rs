@@ -46,10 +46,8 @@ pub(super) fn expand(
         },
     );
     let data = quote! { #bms::conversions::script_data };
-    let (read_resolution, read_given) =
-        resolution(args, quote! { #bms::FromArg }, &types);
-    let (write_resolution, write_given) =
-        resolution(args, quote! { #bms::IntoSink }, &types);
+    let (read_resolution, read_given) = resolution(args, quote! { #bms::FromArg }, &types);
+    let (write_resolution, write_given) = resolution(args, quote! { #bms::IntoSink }, &types);
 
     Ok(quote! {
         #[automatically_derived]
@@ -61,7 +59,7 @@ pub(super) fn expand(
                 arg: #bms::Arg<'_>,
                 resolved: Self::Resolved,
                 frame: &#bms::Frame<'_>,
-            ) -> Result<Self, #bms::CallError> {
+            ) -> Result<Self, #bms::InteropError> {
                 let _ = resolved;
                 // the first variant which converts it, in order
                 let mut errors = ::std::vec::Vec::new();
@@ -87,7 +85,7 @@ pub(super) fn expand(
                 resolved: Self::Resolved,
                 sink: &mut dyn #bms::Sink,
                 frame: &#bms::Frame<'_>,
-            ) -> Result<(), #bms::CallError> {
+            ) -> Result<(), #bms::InteropError> {
                 let _ = resolved;
                 match self {
                     // SAFETY: the caller's guarantee

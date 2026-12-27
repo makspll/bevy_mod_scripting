@@ -34,7 +34,7 @@ pub struct TypeTable {
     /// Finds a key's position in `members`, rebuilt by [`Schema::insert_type_table`](crate::Schema::insert_type_table)
     pub(crate) member_slots: MemberSlots,
     /// Set true for enums who have a correct layout set in [`Self::layout`], togethere with correct per-member offset data
-    pub(crate) supports_tag_operations: bool
+    pub(crate) supports_tag_operations: bool,
 }
 
 /// What a registered component is. Bevy's resources are components too, but a type is only ever used as one of them.

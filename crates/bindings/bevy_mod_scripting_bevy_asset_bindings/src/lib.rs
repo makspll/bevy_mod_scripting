@@ -10,9 +10,10 @@ use bevy_asset::{AssetServer, Handle, LoadState, ReflectAsset, ReflectHandle, Un
 // `script_bindings` expects these in scope
 use bevy_ecs::world::World;
 use bevy_mod_scripting_bindings::{
-    CallError, FunctionCallContext, Reference, TypeIndex,
-    WorldExtensions, WorldGuard, copied_value, rust_type_id,
+    FunctionCallContext, InteropError, ReflectReference, TypeIndex, WorldExtensions, WorldGuard,
+    copied_value,
     function::generics::{A, TypeOf, ValueOf},
+    rust_type_id,
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -71,14 +72,16 @@ impl Plugin for BevyAssetBindingsPlugin {
 }
 
 /// The [`ReflectAsset`] type data of the asset type, or an error saying how to register it.
-fn reflect_asset(world: &WorldGuard, asset_type_id: TypeId) -> Result<ReflectAsset, CallError> {
+fn reflect_asset(world: &WorldGuard, asset_type_id: TypeId) -> Result<ReflectAsset, InteropError> {
     let registry = world.type_registry();
     let registry = registry.read();
     registry
         .get_type_data::<ReflectAsset>(asset_type_id)
         .cloned()
         .ok_or_else(|| {
-            CallError::str("the type is not registered as an asset, use `register_asset_reflect`")
+            InteropError::str(
+                "the type is not registered as an asset, use `register_asset_reflect`",
+            )
         })
 }
 
@@ -87,7 +90,7 @@ fn load(
     ctxt: FunctionCallContext,
     asset_type_id: TypeId,
     path: String,
-) -> Result<Reference, CallError> {
+) -> Result<ReflectReference, InteropError> {
     let handle = ctxt.world()?.with_resource(|asset_server: &AssetServer| {
         asset_server.load_builder().load_erased(asset_type_id, path)
     })?;
@@ -103,12 +106,12 @@ fn asset_type_of(value: &dyn bevy_reflect::PartialReflect) -> Option<TypeId> {
 /// `Handle<T>`.
 fn add(
     ctxt: FunctionCallContext,
-    value: &Reference,
+    value: &ReflectReference,
     asset_type_id: TypeId,
-) -> Result<Reference, CallError> {
+) -> Result<ReflectReference, InteropError> {
     let owned = copied_value(ctxt.frame(), value)?;
     if asset_type_of(owned.as_ref()) != Some(asset_type_id) {
-        return Err(CallError::str(
+        return Err(InteropError::str(
             "the value is not of the asset type it is added as",
         ));
     }
@@ -122,11 +125,11 @@ fn add(
 fn get(
     ctxt: FunctionCallContext,
     asset_type_id: TypeId,
-    handle: &Reference,
-) -> Result<Option<Reference>, CallError> {
+    handle: &ReflectReference,
+) -> Result<Option<ReflectReference>, InteropError> {
     let handle = ctxt.asset_handle(handle)?;
     if handle.type_id() != asset_type_id {
-        return Err(CallError::str("the handle is not of the asset type"));
+        return Err(InteropError::str("the handle is not of the asset type"));
     }
     let world = ctxt.world()?;
     let reflect_asset = reflect_asset(&world, asset_type_id)?;
@@ -135,7 +138,7 @@ fn get(
     }
     // SAFETY: the handle's asset type was checked above
     Ok(Some(unsafe {
-        Reference::asset_by_id(handle, asset_type_id, ctxt.schema()?)?
+        ReflectReference::asset_by_id(handle, asset_type_id, ctxt.schema()?)?
     }))
 }
 
@@ -162,7 +165,7 @@ impl AssetTypeFunctions {
         ctxt: FunctionCallContext,
         asset_type: TypeOf<TypeIndex, A>,
         path: String,
-    ) -> Result<ValueOf<Handle<A>>, CallError> {
+    ) -> Result<ValueOf<Handle<A>>, InteropError> {
         let asset_type_id = rust_type_id(ctxt.schema()?, *asset_type)?;
         load(ctxt, asset_type_id, path).map(ValueOf::new)
     }
@@ -179,7 +182,7 @@ impl AssetTypeFunctions {
         ctxt: FunctionCallContext,
         asset_type: TypeOf<TypeIndex, A>,
         value: ValueOf<A>,
-    ) -> Result<ValueOf<Handle<A>>, CallError> {
+    ) -> Result<ValueOf<Handle<A>>, InteropError> {
         let asset_type_id = rust_type_id(ctxt.schema()?, *asset_type)?;
         add(ctxt, &value.into_inner(), asset_type_id).map(ValueOf::new)
     }
@@ -198,7 +201,7 @@ impl AssetTypeFunctions {
         ctxt: FunctionCallContext,
         asset_type: TypeOf<TypeIndex, A>,
         handle: ValueOf<Handle<A>>,
-    ) -> Result<Option<ValueOf<A>>, CallError> {
+    ) -> Result<Option<ValueOf<A>>, InteropError> {
         let asset_type_id = rust_type_id(ctxt.schema()?, *asset_type)?;
         Ok(get(ctxt, asset_type_id, &handle.into_inner())?.map(ValueOf::new))
     }
@@ -215,7 +218,7 @@ impl AssetTypeFunctions {
         ctxt: FunctionCallContext,
         asset_type: TypeOf<TypeIndex, A>,
         handle: ValueOf<Handle<A>>,
-    ) -> Result<bool, CallError> {
+    ) -> Result<bool, InteropError> {
         let asset_type_id = rust_type_id(ctxt.schema()?, *asset_type)?;
         Ok(get(ctxt, asset_type_id, &handle.into_inner())?.is_some())
     }
@@ -228,7 +231,7 @@ fn typed_handle_reference(
     ctxt: FunctionCallContext,
     asset_type_id: TypeId,
     handle: UntypedHandle,
-) -> Result<Reference, CallError> {
+) -> Result<ReflectReference, InteropError> {
     let world = ctxt.world()?;
     let boxed = {
         let registry = world.type_registry();
@@ -241,7 +244,7 @@ fn typed_handle_reference(
                     .filter(|h| h.asset_type_id() == asset_type_id)
             })
             .ok_or_else(|| {
-                CallError::str(
+                InteropError::str(
                     "the asset type is not registered for asset reflection, use `register_asset_reflect`",
                 )
             })?;
@@ -264,7 +267,10 @@ impl World {
     /// * `handle`: The handle to the asset.
     /// Returns:
     /// * `loaded`: Whether the asset and its dependencies are loaded.
-    fn is_loaded(ctxt: FunctionCallContext, handle: ValueOf<Handle<A>>) -> Result<bool, CallError> {
+    fn is_loaded(
+        ctxt: FunctionCallContext,
+        handle: ValueOf<Handle<A>>,
+    ) -> Result<bool, InteropError> {
         let world = ctxt.world()?;
         let handle = ctxt.asset_handle(&handle)?;
         world.with_resource(|asset_server: &AssetServer| {
@@ -282,7 +288,7 @@ impl World {
     fn load_state(
         ctxt: FunctionCallContext,
         handle: ValueOf<Handle<A>>,
-    ) -> Result<String, CallError> {
+    ) -> Result<String, InteropError> {
         let world = ctxt.world()?;
         let handle = ctxt.asset_handle(&handle)?;
         world.with_resource(|asset_server: &AssetServer| {

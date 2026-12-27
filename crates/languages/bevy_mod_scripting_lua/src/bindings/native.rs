@@ -42,8 +42,8 @@ use std::{
 };
 
 use bevy_mod_scripting_bindings::{
-    Arg, ArgTable, ArgVisitor, Args, Bound, CallError, Callable, ListSink, MapSink, Reference, Sink,
-    TypeIndex, call_bound,
+    Arg, ArgTable, ArgVisitor, Args, Bound, Callable, InteropError, ListSink, MapSink,
+    ReflectReference, Sink, TypeIndex, call_bound,
 };
 use bevy_mod_scripting_bindings_domain::ScriptOperatorNames;
 use mlua::{FromLua, IntoLua, Lua, MultiValue, ffi, state::RawLua};
@@ -190,9 +190,9 @@ impl Args for LuaArgs<'_> {
         self.len
     }
 
-    fn with_arg(&self, i: usize, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+    fn with_arg(&self, i: usize, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError> {
         if i >= self.len {
-            return Err(CallError::ArgumentCount {
+            return Err(InteropError::ArgumentCount {
                 expected: i + 1,
                 received: self.len,
             });
@@ -213,7 +213,7 @@ unsafe fn with_stack_value(
     idx: c_int,
     raw: Option<&RawLua>,
     visit: &mut ArgVisitor<'_>,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     unsafe {
         match ffi::lua_type(l, idx) {
             ffi::LUA_TNIL | ffi::LUA_TNONE => visit(Arg::Unit),
@@ -228,7 +228,7 @@ unsafe fn with_stack_value(
                 let data = ffi::lua_tolstring(l, idx, &mut len);
                 let bytes = std::slice::from_raw_parts(data as *const u8, len);
                 let string = std::str::from_utf8(bytes)
-                    .map_err(|_| CallError::str("a Lua string isn't valid UTF-8"))?;
+                    .map_err(|_| InteropError::str("a Lua string isn't valid UTF-8"))?;
                 visit(Arg::Str(string))
             }
             ffi::LUA_TTABLE => {
@@ -267,7 +267,7 @@ struct StackTable<'a> {
 
 impl StackTable<'_> {
     /// Visits the value on the top unless it's nil, then pops it: `[.., v] -> [..]`.
-    unsafe fn visit_top(&self, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    unsafe fn visit_top(&self, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         unsafe {
             let top = ffi::lua_gettop(self.l);
             let result = match ffi::lua_type(self.l, top) {
@@ -286,22 +286,22 @@ impl ArgTable for StackTable<'_> {
         unsafe { ffi::lua_rawlen(self.l, self.idx) }
     }
 
-    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         // Safety: raw gets don't raise; the element is popped by `visit_top`
         unsafe {
             if ffi::lua_checkstack(self.l, 1) == 0 {
-                return Err(CallError::str("stack overflow"));
+                return Err(InteropError::str("stack overflow"));
             }
             ffi::lua_rawgeti(self.l, self.idx, index as ffi::lua_Integer + 1);
             self.visit_top(visit)
         }
     }
 
-    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         // Safety: pushing scalars and raw gets don't raise; the element is popped by `visit_top`
         unsafe {
             if ffi::lua_checkstack(self.l, 2) == 0 {
-                return Err(CallError::str("stack overflow"));
+                return Err(InteropError::str("stack overflow"));
             }
             match key {
                 Arg::Integer(key) => ffi::lua_pushinteger(self.l, key as ffi::lua_Integer),
@@ -340,13 +340,13 @@ impl ArgTable for StackTable<'_> {
 
     fn for_each(
         &self,
-        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         // Safety: `lua_next` only raises on keys not in the table, the visits don't change it; keys are only read in
         // place (never converted, which would confuse `lua_next`)
         unsafe {
             if ffi::lua_checkstack(self.l, 3) == 0 {
-                return Err(CallError::str("stack overflow"));
+                return Err(InteropError::str("stack overflow"));
             }
             // [.., nil] -> lua_next -> [.., key, value]
             ffi::lua_pushnil(self.l);
@@ -383,7 +383,7 @@ enum Pending {
 pub(crate) struct LuaReturn<'lua> {
     lua: &'lua Lua,
     pending: Pending,
-    error: Option<CallError>,
+    error: Option<InteropError>,
 }
 
 impl<'lua> LuaReturn<'lua> {
@@ -396,7 +396,7 @@ impl<'lua> LuaReturn<'lua> {
     }
 
     /// The result, ready to be pushed once every other Rust value of the call is gone.
-    fn finish(self) -> Result<Ready, CallError> {
+    fn finish(self) -> Result<Ready, InteropError> {
         if let Some(error) = self.error {
             return Err(error);
         }
@@ -413,8 +413,8 @@ impl<'lua> LuaReturn<'lua> {
     /// Writes the result through a [`LuaSink`] of results.
     fn values(
         &mut self,
-        write: impl FnOnce(&mut LuaSink<'lua>) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        write: impl FnOnce(&mut LuaSink<'lua>) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         let mut sink = LuaSink::results(self.lua);
         write(&mut sink)?;
         // one value without a `MultiValue`, which allocates
@@ -457,7 +457,7 @@ impl Sink for LuaReturn<'_> {
         self.value(|sink| sink.str(value));
     }
 
-    fn reference(&mut self, reference: Reference) {
+    fn reference(&mut self, reference: ReflectReference) {
         self.value(|sink| sink.reference(reference));
     }
 
@@ -476,24 +476,24 @@ impl Sink for LuaReturn<'_> {
     fn list(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         self.values(|sink| sink.list(size_hint, fill))
     }
 
     fn map(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         self.values(|sink| sink.map(size_hint, fill))
     }
 
     fn multiple(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         self.values(|sink| sink.multiple(size_hint, fill))
     }
 }
@@ -703,7 +703,7 @@ unsafe extern "C-unwind" fn native_entry(l: *mut ffi::lua_State) -> c_int {
 
 /// Runs `f`, then pushes its result or raises its error, once nothing of it is left to drop. `[-0, +n, e]`, returns `n`,
 /// for C functions to return directly: Lua takes the top `n` values as results.
-unsafe fn run(l: *mut ffi::lua_State, f: impl FnOnce() -> Result<Ready, CallError>) -> c_int {
+unsafe fn run(l: *mut ffi::lua_State, f: impl FnOnce() -> Result<Ready, InteropError>) -> c_int {
     let ready = match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(ready)) => ready,
         // Safety: the error is moved into the raised value
@@ -757,7 +757,7 @@ unsafe fn call(
     bound: Option<Bound>,
     first: c_int,
     len: usize,
-) -> Result<Ready, CallError> {
+) -> Result<Ready, InteropError> {
     // whether an argument goes the slow way (anything but numbers, booleans, strings and nil): mlua is then locked once
     // for the whole call instead of once per argument (the lock is reentrant, callbacks into Lua lock it again)
     let needs_mlua = (0..len).any(|i| {
@@ -796,7 +796,7 @@ unsafe fn call(
 }
 
 /// Whether the first argument is the type or variant `bound` itself, as a call with `:` passes it.
-fn is_bound_itself(args: &LuaArgs<'_>, bound: Bound) -> Result<bool, CallError> {
+fn is_bound_itself(args: &LuaArgs<'_>, bound: Bound) -> Result<bool, InteropError> {
     let mut is_bound = false;
     args.with_arg(0, &mut |arg| {
         is_bound = match (arg, bound) {
@@ -813,7 +813,7 @@ fn is_bound_itself(args: &LuaArgs<'_>, bound: Bound) -> Result<bool, CallError> 
 
 /// Raises `error` as a Lua error, with where in the script the call failed. `[-0, +1, e]`, never returns:
 /// `[..] -> [.., error]`, raised.
-unsafe fn raise(l: *mut ffi::lua_State, error: CallError) -> ! {
+unsafe fn raise(l: *mut ffi::lua_State, error: InteropError) -> ! {
     unsafe {
         let line = caller_line(l);
         let failed = push_with_mlua(l, move |lua, raw| {
@@ -920,11 +920,11 @@ unsafe extern "C-unwind" fn reference_operator<const OPERATOR: ffi::lua_Integer>
                 };
                 let (receiver, on_left) = match (reference(1), unary) {
                     (Some(receiver), _) => (receiver, true),
-                    (None, true) => return Err(CallError::str("expected a reference")),
+                    (None, true) => return Err(InteropError::str("expected a reference")),
                     (None, false) => match reference(2) {
                         Some(receiver) => (receiver, false),
                         None => {
-                            return Err(CallError::str(
+                            return Err(InteropError::str(
                                 "neither operand of this operator is a value",
                             ));
                         }
@@ -934,7 +934,7 @@ unsafe extern "C-unwind" fn reference_operator<const OPERATOR: ffi::lua_Integer>
                     true => operator.script_function_name(),
                     false => operator
                         .reflected_script_function_name()
-                        .ok_or(CallError::str(
+                        .ok_or(InteropError::str(
                             "the right operand of this operator can't be a value",
                         ))?,
                 };
@@ -1026,12 +1026,12 @@ const OPERATORS: [(&std::ffi::CStr, ScriptOperatorNames); 11] = [
     (c"__tostring", ScriptOperatorNames::DisplayPrint),
 ];
 
-fn operator_from_index(index: ffi::lua_Integer) -> Result<ScriptOperatorNames, CallError> {
+fn operator_from_index(index: ffi::lua_Integer) -> Result<ScriptOperatorNames, InteropError> {
     OPERATORS
         .into_iter()
         .map(|(_, op)| op)
         .find(|op| *op as ffi::lua_Integer == index)
-        .ok_or_else(|| CallError::str("unknown operator"))
+        .ok_or_else(|| InteropError::str("unknown operator"))
 }
 
 #[cfg(test)]
@@ -1085,7 +1085,7 @@ mod test {
                 |ctxt: FunctionCallContext,
                  v: R<P>,
                  f: Arc<dyn Callable>|
-                 -> Result<f32, CallError> {
+                 -> Result<f32, InteropError> {
                     let no_args: &[Arg] = &[];
                     f.call(ctxt.frame(), &no_args, &mut ScriptValue::Unit)?;
                     Ok(v.x)

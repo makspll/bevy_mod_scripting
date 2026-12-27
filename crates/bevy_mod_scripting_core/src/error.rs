@@ -9,7 +9,7 @@ use std::{
 };
 
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::CallError;
+use bevy_mod_scripting_bindings::InteropError;
 
 use ::bevy_reflect::Reflect;
 use bevy_mod_scripting_display::{DebugWithTypeInfo, DisplayWithTypeInfo, WithTypeInfo};
@@ -323,10 +323,10 @@ impl Display for MissingResourceError {
 
 impl std::error::Error for MissingResourceError {}
 
-impl From<CallError> for ScriptError {
-    fn from(mut val: CallError) -> Self {
+impl From<InteropError> for ScriptError {
+    fn from(mut val: InteropError) -> Self {
         let mut contexts = Vec::new();
-        while let CallError::WithContext { context, error } = val {
+        while let InteropError::WithContext { context, error } = val {
             contexts.push(context);
             val = *error;
         }
@@ -350,8 +350,8 @@ pub trait FlattenError<O, E> {
     fn flatten_interop_error(self) -> Result<O, E>;
 }
 
-impl<O> FlattenError<O, CallError> for Result<Result<O, CallError>, CallError> {
-    fn flatten_interop_error(self) -> Result<O, CallError> {
+impl<O> FlattenError<O, InteropError> for Result<Result<O, InteropError>, InteropError> {
+    fn flatten_interop_error(self) -> Result<O, InteropError> {
         match self {
             Ok(Ok(o)) => Ok(o),
             Ok(Err(e)) => Err(e),

@@ -8,8 +8,8 @@ use bevy_platform::collections::HashMap;
 use bevy_system_reflection::ReflectSystemSet;
 
 use crate::{
-    AppScriptNamespaceMembers, CallError, FunctionCallContext, FunctionScope, IntoCallable, Rest,
-    Schema, ScriptNamedSet, ScriptValue, V, WorldExtensions, WorldGuard, script_path,
+    AppScriptNamespaceMembers, FunctionCallContext, FunctionScope, InteropError, IntoCallable,
+    Rest, Schema, ScriptNamedSet, ScriptValue, V, WorldExtensions, WorldGuard, script_path,
     similar_namespaces,
 };
 use bevy_mod_scripting_call::RegisteredFunction;
@@ -63,7 +63,10 @@ Arguments:
 * `function`: the function handling the callback."#;
 
 /// Imports a namespace, see the docs of the builtin.
-pub fn import_namespace(ctxt: FunctionCallContext, path: &str) -> Result<ScriptValue, CallError> {
+pub fn import_namespace(
+    ctxt: FunctionCallContext,
+    path: &str,
+) -> Result<ScriptValue, InteropError> {
     profiling::function_scope!("import_namespace");
     let world = ctxt.world()?;
     let mut table = HashMap::<String, ScriptValue>::default();
@@ -72,7 +75,10 @@ pub fn import_namespace(ctxt: FunctionCallContext, path: &str) -> Result<ScriptV
         let functions = &script_schema.functions;
         for (name, id) in functions.in_scope(&FunctionScope::Namespace(path.to_owned().into())) {
             if let Some(function) = functions.get(id) {
-                table.insert(name.to_string(), ScriptValue::Function(function.callable.clone()));
+                table.insert(
+                    name.to_string(),
+                    ScriptValue::Function(function.callable.clone()),
+                );
             }
         }
         for (name, type_index) in script_schema.types.types_in(path) {
@@ -140,10 +146,10 @@ pub fn export_namespace(
     namespace: &str,
     name: &str,
     callback: String,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     profiling::function_scope!("export_namespace");
     let owner = world.current_attachment().0.ok_or_else(|| {
-        CallError::str(
+        InteropError::str(
             "Cannot export a function outside of a script callback, as it needs a script to run it in",
         )
     })?;
@@ -191,7 +197,7 @@ pub fn builtin_docs() -> Vec<RegisteredFunction> {
 fn exported_function(
     path: String,
     schema: &Schema,
-) -> Result<std::sync::Arc<dyn bevy_mod_scripting_call::Callable>, CallError> {
+) -> Result<std::sync::Arc<dyn bevy_mod_scripting_call::Callable>, InteropError> {
     let function = (move |ctxt: FunctionCallContext, args: Rest<ScriptValue>| {
         ctxt.world()?.call_script_export(&path, args.0)
     })
@@ -201,7 +207,7 @@ fn exported_function(
 }
 
 /// Builds the error for importing a namespace which does not exist.
-fn namespace_not_found(world: &WorldGuard, path: &str) -> CallError {
+fn namespace_not_found(world: &WorldGuard, path: &str) -> InteropError {
     let mut message = format!("namespace \"{path}\" does not exist.");
     if path.starts_with("script.") {
         message.push_str(
@@ -242,5 +248,5 @@ fn namespace_not_found(world: &WorldGuard, path: &str) -> CallError {
     if !similar.is_empty() {
         message.push_str(&format!(" Did you mean: {}?", similar.join(", ")));
     }
-    CallError::string(message)
+    InteropError::string(message)
 }

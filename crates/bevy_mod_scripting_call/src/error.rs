@@ -9,7 +9,7 @@ use std::{any::TypeId, borrow::Cow, error::Error, fmt};
 
 /// Why a call failed. The crate owning the world wraps it in its own error.
 #[derive(Debug)]
-pub enum CallError {
+pub enum InteropError {
     /// A required argument is missing
     ArgumentCount {
         /// Arguments the function needs
@@ -22,7 +22,7 @@ pub enum CallError {
         /// Its position, from 0
         position: usize,
         /// Why
-        error: Box<CallError>,
+        error: Box<InteropError>,
     },
     /// A value isn't of the kind the target type needs
     Mismatch {
@@ -74,22 +74,22 @@ pub enum CallError {
         /// What was being done
         context: Cow<'static, str>,
         /// The error
-        error: Box<CallError>,
+        error: Box<InteropError>,
     },
     /// Any other error, from the function or the crates above this one
     Custom(Box<dyn Error + Send + Sync>),
 }
 
-impl From<bevy_mod_scripting_schema::PlaceError> for CallError {
+impl From<bevy_mod_scripting_schema::PlaceError> for InteropError {
     fn from(error: bevy_mod_scripting_schema::PlaceError) -> Self {
-        CallError::Reference(ReferenceError::from(error))
+        InteropError::Reference(ReferenceError::from(error))
     }
 }
 
-impl CallError {
+impl InteropError {
     /// `received` can't be converted to `T`.
     pub fn mismatch<T>(received: ArgKind) -> Self {
-        CallError::Mismatch {
+        InteropError::Mismatch {
             expected: std::any::type_name::<T>(),
             received,
         }
@@ -97,17 +97,17 @@ impl CallError {
 
     /// An error described by `message`.
     pub fn message(message: impl Into<Cow<'static, str>>) -> Self {
-        CallError::Message(message.into())
+        InteropError::Message(message.into())
     }
 
     /// Wraps any error.
     pub fn external(error: impl Error + Send + Sync + 'static) -> Self {
-        CallError::Custom(Box::new(error))
+        InteropError::Custom(Box::new(error))
     }
 
     /// Adds what was being done when the error happened.
     pub fn with_context(self, context: impl Into<Cow<'static, str>>) -> Self {
-        CallError::WithContext {
+        InteropError::WithContext {
             context: context.into(),
             error: Box::new(self),
         }
@@ -117,11 +117,11 @@ impl CallError {
     /// per call, not per parameter, so a union's arm that misses allocates nothing.
     pub(crate) fn at_argument(self, position: usize) -> Self {
         match self {
-            CallError::ArgumentCount { .. }
-            | CallError::Argument { .. }
-            | CallError::NoWorld
-            | CallError::NoSchema => self,
-            error => CallError::Argument {
+            InteropError::ArgumentCount { .. }
+            | InteropError::Argument { .. }
+            | InteropError::NoWorld
+            | InteropError::NoSchema => self,
+            error => InteropError::Argument {
                 position,
                 error: Box::new(error),
             },
@@ -130,17 +130,17 @@ impl CallError {
 
     /// Wraps a boxed error.
     pub fn external_boxed(error: Box<dyn Error + Send + Sync>) -> Self {
-        CallError::Custom(error)
+        InteropError::Custom(error)
     }
 
     /// An error described by a static string.
     pub fn str(reason: &'static str) -> Self {
-        CallError::Message(Cow::Borrowed(reason))
+        InteropError::Message(Cow::Borrowed(reason))
     }
 
     /// An error described by a string.
     pub fn string(reason: String) -> Self {
-        CallError::Message(Cow::Owned(reason))
+        InteropError::Message(Cow::Owned(reason))
     }
 
     /// A sequence has the wrong length.
@@ -174,7 +174,7 @@ impl CallError {
 
     /// A component or resource type isn't registered in the world.
     pub fn unregistered_component_or_resource_type(type_id: TypeId) -> Self {
-        CallError::MissingResource {
+        InteropError::MissingResource {
             type_id,
             registered: false,
         }
@@ -182,15 +182,15 @@ impl CallError {
 
     /// A resource is registered, but not inserted.
     pub fn missing_resource(type_id: TypeId) -> Self {
-        CallError::MissingResource {
+        InteropError::MissingResource {
             type_id,
             registered: true,
         }
     }
 
-    /// A callback couldn't run right away, see [`CallError::ContextBusy`].
+    /// A callback couldn't run right away, see [`InteropError::ContextBusy`].
     pub fn context_busy(reason: String) -> Self {
-        CallError::ContextBusy(reason)
+        InteropError::ContextBusy(reason)
     }
 
     /// An operation isn't supported on a value.
@@ -216,7 +216,7 @@ impl CallError {
 
     /// An entity doesn't exist.
     pub fn missing_entity(entity: Entity) -> Self {
-        CallError::MissingEntity(entity)
+        InteropError::MissingEntity(entity)
     }
 
     /// Applying a reflected value failed.
@@ -236,48 +236,50 @@ impl CallError {
 
     /// No world was given.
     pub fn missing_world() -> Self {
-        CallError::NoWorld
+        InteropError::NoWorld
     }
 
-    /// Whether the error, under any context, is [`CallError::ContextBusy`].
+    /// Whether the error, under any context, is [`InteropError::ContextBusy`].
     pub fn is_context_busy(&self) -> bool {
         match self {
-            CallError::ContextBusy(_) => true,
-            CallError::WithContext { error, .. } => error.is_context_busy(),
+            InteropError::ContextBusy(_) => true,
+            InteropError::WithContext { error, .. } => error.is_context_busy(),
             _ => false,
         }
     }
 }
 
-impl fmt::Display for CallError {
+impl fmt::Display for InteropError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CallError::ArgumentCount { expected, received } => {
+            InteropError::ArgumentCount { expected, received } => {
                 write!(f, "expected {expected} arguments, received {received}")
             }
-            CallError::Argument { position, error } => write!(f, "argument {position}: {error}"),
-            CallError::Mismatch { expected, received } => {
+            InteropError::Argument { position, error } => write!(f, "argument {position}: {error}"),
+            InteropError::Mismatch { expected, received } => {
                 write!(f, "expected {expected}, received {received:?}")
             }
-            CallError::MissingElement { index } => write!(f, "no element at index {index}"),
-            CallError::NoWorld => f.write_str("the function needs the world, none was given"),
-            CallError::NoSchema => {
+            InteropError::MissingElement { index } => write!(f, "no element at index {index}"),
+            InteropError::NoWorld => f.write_str("the function needs the world, none was given"),
+            InteropError::NoSchema => {
                 f.write_str("the function reads references, no schema was given")
             }
-            CallError::Unresolved => f.write_str("the function wasn't resolved against the schema"),
-            CallError::OtherSchema => {
+            InteropError::Unresolved => {
+                f.write_str("the function wasn't resolved against the schema")
+            }
+            InteropError::OtherSchema => {
                 f.write_str("resolved against another schema than the call's")
             }
-            CallError::NoTypeTable(type_name) => write!(f, "{type_name} has no type table"),
-            CallError::Reference(error) => error.fmt(f),
-            CallError::CannotClaim {
+            InteropError::NoTypeTable(type_name) => write!(f, "{type_name} has no type table"),
+            InteropError::Reference(error) => error.fmt(f),
+            InteropError::CannotClaim {
                 component_id,
                 write,
             } => {
                 let access = if *write { "write" } else { "read" };
                 write!(f, "Cannot claim access to {component_id:?} for {access}")
             }
-            CallError::MissingEntity(entity)
+            InteropError::MissingEntity(entity)
                 if *entity == Entity::PLACEHOLDER || entity.index().index() == 0 =>
             {
                 write!(
@@ -285,48 +287,48 @@ impl fmt::Display for CallError {
                     "Invalid entity: {entity}. Are you trying to use an entity in a callback in which it's unavailable?"
                 )
             }
-            CallError::MissingEntity(entity) => write!(f, "Missing or invalid entity: {entity}"),
-            CallError::MissingResource {
+            InteropError::MissingEntity(entity) => write!(f, "Missing or invalid entity: {entity}"),
+            InteropError::MissingResource {
                 type_id,
                 registered: true,
             } => write!(f, "resource {type_id:?} is not inserted"),
-            CallError::MissingResource {
+            InteropError::MissingResource {
                 type_id,
                 registered: false,
             } => write!(
                 f,
                 "{type_id:?} is not registered as a component or resource"
             ),
-            CallError::ContextBusy(message) => write!(f, "script context busy: {message}"),
-            CallError::Message(message) => f.write_str(message),
-            CallError::WithContext { context, error } => write!(f, "{context}: {error}"),
-            CallError::Custom(error) => error.fmt(f),
+            InteropError::ContextBusy(message) => write!(f, "script context busy: {message}"),
+            InteropError::Message(message) => f.write_str(message),
+            InteropError::WithContext { context, error } => write!(f, "{context}: {error}"),
+            InteropError::Custom(error) => error.fmt(f),
         }
     }
 }
 
-impl From<DynWorldAccessError> for CallError {
+impl From<DynWorldAccessError> for InteropError {
     fn from(error: DynWorldAccessError) -> Self {
         match error {
-            DynWorldAccessError::MissingWorld => CallError::NoWorld,
-            error => CallError::message(format!("{error:?}")),
+            DynWorldAccessError::MissingWorld => InteropError::NoWorld,
+            error => InteropError::message(format!("{error:?}")),
         }
     }
 }
 
-impl From<ReferenceError> for CallError {
+impl From<ReferenceError> for InteropError {
     fn from(error: ReferenceError) -> Self {
-        CallError::Reference(error)
+        InteropError::Reference(error)
     }
 }
 
-impl Error for CallError {
+impl Error for InteropError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            CallError::Argument { error, .. } => Some(&**error),
-            CallError::Reference(error) => Some(error),
-            CallError::WithContext { error, .. } => Some(&**error),
-            CallError::Custom(error) => Some(&**error),
+            InteropError::Argument { error, .. } => Some(&**error),
+            InteropError::Reference(error) => Some(error),
+            InteropError::WithContext { error, .. } => Some(&**error),
+            InteropError::Custom(error) => Some(&**error),
             _ => None,
         }
     }

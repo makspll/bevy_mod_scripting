@@ -12,10 +12,7 @@ use ::bevy_ecs::{
     entity::Entity,
     world::{World, unsafe_world_cell::UnsafeWorldCell},
 };
-use bevy_ecs::{
-    reflect::AppTypeRegistry, system::Command,
-    world::WorldId,
-};
+use bevy_ecs::{reflect::AppTypeRegistry, system::Command, world::WorldId};
 use bevy_reflect::TypeRegistryArc;
 use smallvec::SmallVec;
 use std::{

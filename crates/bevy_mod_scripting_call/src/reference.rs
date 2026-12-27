@@ -1,13 +1,15 @@
 //! Parameters and results reached through references: [`R`] reads in place, [`M`] writes in place, [`V`] copies,
-//! [`Reference`] keeps the reference itself.
+//! [`ReflectReference`] keeps the reference itself.
 //!
 //! Named this way not to clash with bevy's `Ref` and `Mut`.
 
 use crate::{
-    Arg, Args, CallAccess, CallError, CallParam, Frame, FromArg, IntoSink, ReferenceArg,
+    Arg, Args, CallAccess, CallParam, Frame, FromArg, InteropError, IntoSink, ReferenceArg,
     ScriptTypeDescriptor, Sink,
 };
-use bevy_mod_scripting_reference::{Reference, ReferenceError, ReflectAllocationId, ReflectBase};
+use bevy_mod_scripting_reference::{
+    ReferenceError, ReflectAllocationId, ReflectBase, ReflectReference,
+};
 use bevy_mod_scripting_schema::{Place, Schema, TypeIndex};
 use bevy_mod_scripting_world::CallScope;
 use bevy_reflect::{FromReflect, Typed};
@@ -69,8 +71,8 @@ impl<T> DerefMut for V<T> {
     }
 }
 
-/// The type index of `T`, or [`CallError::NoTypeTable`].
-fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, CallError> {
+/// The type index of `T`, or [`InteropError::NoTypeTable`].
+fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, InteropError> {
     Ok(bevy_mod_scripting_reference::type_index_of::<T>(schema)?)
 }
 
@@ -79,9 +81,9 @@ fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, CallError> {
 fn reference_arg<'a, T>(
     arg: Arg<'a>,
     type_index: TypeIndex,
-) -> Result<(&'a ReflectBase, &'a Place), CallError> {
+) -> Result<(&'a ReflectBase, &'a Place), InteropError> {
     let Arg::Reference(reference) = arg else {
-        return Err(CallError::mismatch::<T>(arg.kind()));
+        return Err(InteropError::mismatch::<T>(arg.kind()));
     };
     let (base, place) = (reference.root(), reference.place());
     if place.end_type() != type_index {
@@ -105,14 +107,14 @@ fn reach<T: 'static>(
     frame: &Frame<'_>,
     scope: Option<&CallScope<'_>>,
     write: bool,
-) -> Result<*mut T, CallError> {
+) -> Result<*mut T, InteropError> {
     let index = *position;
     *position += 1;
     let received = args.len();
     if index >= received {
-        return Err(CallError::ArgumentCount { expected, received });
+        return Err(InteropError::ArgumentCount { expected, received });
     }
-    let scope = scope.ok_or(CallError::NoWorld)?;
+    let scope = scope.ok_or(InteropError::NoWorld)?;
     let schema = frame.schema()?;
     let mut reached = None;
     args.with_arg(index, &mut |arg| {
@@ -121,7 +123,7 @@ fn reach<T: 'static>(
             && enum_index == type_index
         {
             if write {
-                return Err(CallError::Message(
+                return Err(InteropError::Message(
                     "a unit variant is a constant, it can't be taken mutably: take `R<T>` or `V<T>`"
                         .into(),
                 ));
@@ -130,7 +132,7 @@ fn reach<T: 'static>(
                 .type_table(type_index)
                 .and_then(|table| table.unit_value(variant_index))
                 .and_then(|unit| unit.as_any().downcast_ref::<T>())
-                .ok_or(CallError::mismatch::<T>(arg.kind()))?;
+                .ok_or(InteropError::mismatch::<T>(arg.kind()))?;
             reached = Some(std::ptr::from_ref(unit).cast_mut());
             return Ok(());
         }
@@ -173,14 +175,14 @@ fn reach<T: 'static>(
             }
         }
     })?;
-    reached.ok_or(CallError::ArgumentCount { expected, received })
+    reached.ok_or(InteropError::ArgumentCount { expected, received })
 }
 
 impl<T: Typed> CallParam for R<'_, T> {
     type Item<'s> = R<'s, T>;
     type Resolved = TypeIndex;
 
-    unsafe fn resolve(schema: &Schema, access: &mut CallAccess) -> Result<TypeIndex, CallError> {
+    unsafe fn resolve(schema: &Schema, access: &mut CallAccess) -> Result<TypeIndex, InteropError> {
         access.scoped();
         type_index_of::<T>(schema)
     }
@@ -192,7 +194,7 @@ impl<T: Typed> CallParam for R<'_, T> {
         type_index: TypeIndex,
         frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
-    ) -> Result<R<'s, T>, CallError> {
+    ) -> Result<R<'s, T>, InteropError> {
         let pointer = reach::<T>(args, position, expected, type_index, frame, scope, false)?;
         // SAFETY: a value of `T` (the place ends at its type index), read-claimed for as long as the scope, or a
         // constant unit variant, never written, owned by the schema the frame borrows
@@ -208,7 +210,7 @@ impl<T: Typed> CallParam for M<'_, T> {
     type Item<'s> = M<'s, T>;
     type Resolved = TypeIndex;
 
-    unsafe fn resolve(schema: &Schema, access: &mut CallAccess) -> Result<TypeIndex, CallError> {
+    unsafe fn resolve(schema: &Schema, access: &mut CallAccess) -> Result<TypeIndex, InteropError> {
         access.scoped();
         type_index_of::<T>(schema)
     }
@@ -220,7 +222,7 @@ impl<T: Typed> CallParam for M<'_, T> {
         type_index: TypeIndex,
         frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
-    ) -> Result<M<'s, T>, CallError> {
+    ) -> Result<M<'s, T>, InteropError> {
         let pointer = reach::<T>(args, position, expected, type_index, frame, scope, true)?;
         // SAFETY: as for `R`, write-claimed, so no other reference to it exists
         Ok(M(unsafe { &mut *pointer }))
@@ -232,7 +234,7 @@ impl<T: Typed> CallParam for M<'_, T> {
 }
 
 /// Whether the argument at `index` is `nil` or missing, read as `None` by optional references and unions.
-pub(crate) fn is_nil(args: &dyn Args, index: usize) -> Result<bool, CallError> {
+pub(crate) fn is_nil(args: &dyn Args, index: usize) -> Result<bool, InteropError> {
     if index >= args.len() {
         return Ok(true);
     }
@@ -255,7 +257,7 @@ macro_rules! impl_optional_reference {
             unsafe fn resolve(
                 schema: &Schema,
                 access: &mut CallAccess,
-            ) -> Result<TypeIndex, CallError> {
+            ) -> Result<TypeIndex, InteropError> {
                 // SAFETY: the caller's guarantee
                 unsafe { <$reference<'_, T> as CallParam>::resolve(schema, access) }
             }
@@ -267,7 +269,7 @@ macro_rules! impl_optional_reference {
                 type_index: TypeIndex,
                 frame: &'s Frame<'s>,
                 scope: Option<&'s CallScope<'_>>,
-            ) -> Result<Self::Item<'s>, CallError> {
+            ) -> Result<Self::Item<'s>, InteropError> {
                 if is_nil(args, *position)? {
                     *position += 1;
                     return Ok(None);
@@ -297,7 +299,7 @@ impl_optional_reference!(M, Mut);
 impl<T: FromReflect + Typed> FromArg for V<T> {
     type Resolved = TypeIndex;
 
-    unsafe fn resolve(schema: &Schema) -> Result<TypeIndex, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<TypeIndex, InteropError> {
         type_index_of::<T>(schema)
     }
 
@@ -305,7 +307,7 @@ impl<T: FromReflect + Typed> FromArg for V<T> {
         arg: Arg<'_>,
         type_index: TypeIndex,
         frame: &Frame<'_>,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         // a unit variant of the enum is its value, i.e. `Shape.Empty`, copied from the schema's constant
         if let Arg::Variant(enum_index, variant_index) = arg
             && enum_index == type_index
@@ -316,7 +318,7 @@ impl<T: FromReflect + Typed> FromArg for V<T> {
                 .and_then(|table| table.unit_value(variant_index))
                 .and_then(|unit| T::from_reflect(unit.as_partial_reflect()))
                 .map(V)
-                .ok_or(CallError::mismatch::<T>(arg.kind()));
+                .ok_or(InteropError::mismatch::<T>(arg.kind()));
         }
         let (base, place) = reference_arg::<T>(arg, type_index)?;
         let world = frame.world()?;
@@ -326,7 +328,7 @@ impl<T: FromReflect + Typed> FromArg for V<T> {
                 // SAFETY: read-claimed for the closure, the place starts at the root's type and ends at `T`
                 let end = unsafe { place.walk_to_pointer(schema, base.ptr(world)?) };
                 let value = unsafe { end.map_err(ReferenceError::from)?.deref::<T>() };
-                T::from_reflect(value).ok_or(CallError::mismatch::<T>(arg.kind()))
+                T::from_reflect(value).ok_or(InteropError::mismatch::<T>(arg.kind()))
             })
             .map_err(|_| ReferenceError::CannotClaim { write: false })??;
         Ok(V(value))
@@ -340,7 +342,7 @@ impl<T: FromReflect + Typed> FromArg for V<T> {
 impl<T: FromReflect + Typed> IntoSink for V<T> {
     type Resolved = TypeIndex;
 
-    unsafe fn resolve(schema: &Schema) -> Result<TypeIndex, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<TypeIndex, InteropError> {
         type_index_of::<T>(schema)
     }
 
@@ -349,11 +351,11 @@ impl<T: FromReflect + Typed> IntoSink for V<T> {
         type_index: TypeIndex,
         sink: &mut dyn Sink,
         frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let place = Place::root(frame.schema()?, type_index);
         let base = ReflectBase::Owned(ReflectAllocationId::new(self.0));
         // SAFETY: the allocation holds a `T`, the type at `type_index` in the frame's schema (the caller's guarantee)
-        sink.reference(unsafe { Reference::new(base, place) });
+        sink.reference(unsafe { ReflectReference::new(base, place) });
         Ok(())
     }
 
@@ -363,23 +365,23 @@ impl<T: FromReflect + Typed> IntoSink for V<T> {
 }
 
 impl<'a> Arg<'a> {
-    /// A reference argument from a kept [`Reference`].
-    pub fn reference(reference: &'a Reference) -> Self {
-        // SAFETY: the place starts at the root's type, an invariant of `Reference`
+    /// A reference argument from a kept [`ReflectReference`].
+    pub fn reference(reference: &'a ReflectReference) -> Self {
+        // SAFETY: the place starts at the root's type, an invariant of `ReflectReference`
         Arg::Reference(unsafe { ReferenceArg::new(reference.base(), reference.place()) })
     }
 }
 
 /// Any reference, its root and place cloned.
-impl FromArg for Reference {
+impl FromArg for ReflectReference {
     crate::nothing_to_resolve!();
 
-    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, CallError> {
+    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, InteropError> {
         let Arg::Reference(reference) = arg else {
-            return Err(CallError::mismatch::<Self>(arg.kind()));
+            return Err(InteropError::mismatch::<Self>(arg.kind()));
         };
         // SAFETY: the argument's place starts at its root's type, as `ReferenceArg::new` requires
-        Ok(unsafe { Reference::new(reference.root().clone(), reference.place().clone()) })
+        Ok(unsafe { ReflectReference::new(reference.root().clone(), reference.place().clone()) })
     }
 
     fn script_type() -> ScriptTypeDescriptor {
@@ -389,7 +391,7 @@ impl FromArg for Reference {
 
 /// As its type's repr says, as indexing gives it: a value for value types (i.e. the `usize` a `pop` returns), else the
 /// reference itself.
-impl IntoSink for Reference {
+impl IntoSink for ReflectReference {
     crate::nothing_to_resolve!();
 
     unsafe fn into_sink(
@@ -397,7 +399,7 @@ impl IntoSink for Reference {
         _: (),
         sink: &mut dyn Sink,
         frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         match frame.reprs() {
             Ok(reprs) => reprs.get(frame, &self, sink),
             Err(_) => {
@@ -474,7 +476,7 @@ mod test {
     struct Returned {
         nil: bool,
         float: Option<f64>,
-        reference: Option<Reference>,
+        reference: Option<ReflectReference>,
     }
 
     impl Sink for Returned {
@@ -487,7 +489,7 @@ mod test {
             self.float = Some(value);
         }
         fn str(&mut self, _: &str) {}
-        fn reference(&mut self, reference: Reference) {
+        fn reference(&mut self, reference: ReflectReference) {
             self.reference = Some(reference);
         }
         fn type_index(&mut self, _: TypeIndex) {}
@@ -496,15 +498,15 @@ mod test {
         fn list(
             &mut self,
             _: usize,
-            _: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-        ) -> Result<(), CallError> {
+            _: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+        ) -> Result<(), InteropError> {
             Ok(())
         }
         fn map(
             &mut self,
             _: usize,
-            _: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
-        ) -> Result<(), CallError> {
+            _: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
+        ) -> Result<(), InteropError> {
             Ok(())
         }
     }
@@ -551,7 +553,11 @@ mod test {
         // optional: `nil` or no argument is `None`
         let current = (|current: Option<R<f32>>| current.map(|current| *current)).into_callable();
         let current_or = (|current: Option<crate::Union<R<f32>, f32>>| {
-            current.map(|current| current.into_left().map_or_else(|value| value, |current| *current))
+            current.map(|current| {
+                current
+                    .into_left()
+                    .map_or_else(|value| value, |current| *current)
+            })
         })
         .into_callable();
         let doubled = (|health: V<Health>| {
@@ -579,7 +585,7 @@ mod test {
         .into_callable();
         let write_twice = (|_: M<f32>, _: Injected<M<Difficulty>>| ()).into_callable();
         // the left kind claims `Health`, then fails: its claim is released for the write after it
-        let fallback = (|either: crate::Union<R<Health>, Reference>,
+        let fallback = (|either: crate::Union<R<Health>, ReflectReference>,
                          mut health: M<Health>| {
             assert!(either.into_left().is_err());
             health.max += 1.0;
@@ -607,14 +613,14 @@ mod test {
             (|_: Injected<R<Difficulty>>, _: Injected<M<Difficulty>>| ()).into_callable();
         assert!(matches!(
             clashing.resolve(&schema),
-            Err(CallError::CannotClaim { write: true, .. })
+            Err(InteropError::CannotClaim { write: true, .. })
         ));
 
         let current_symbol = schema.symbols().symbol_of("current").unwrap();
         let cache = std::array::from_fn(|_| Rc::new(RefCell::new(())) as Rc<RefCell<dyn Any>>);
         WorldAccessGuard::with_static_guard(&mut world, cache, |guard| {
             // the safe constructors take the root's type from `T`
-            let whole = Reference::component::<Health>(entity, &schema).unwrap();
+            let whole = ReflectReference::component::<Health>(entity, &schema).unwrap();
             assert!(
                 matches!(whole.base(), ReflectBase::Component(e, id) if *e == entity && *id == component_id)
             );
@@ -623,7 +629,7 @@ mod test {
             current_field
                 .field(&schema, MemberKey::Name(current_symbol))
                 .unwrap();
-            assert!(Reference::resource::<AppTypeRegistry>(&schema).is_err());
+            assert!(ReflectReference::resource::<AppTypeRegistry>(&schema).is_err());
 
             // SAFETY: the schema was built from this world, the functions resolved against it
             let frame = unsafe { Frame::new(Some(guard.clone()), Some(&schema)) };
@@ -645,7 +651,7 @@ mod test {
             assert_eq!(read.float, Some(4.0));
             assert!(call(&current_or, &frame, &[Arg::Unit]).unwrap().nil);
             assert!(call(&current_or, &frame, &[]).unwrap().nil);
-            let missing = Reference::component::<Health>(without_health, &schema).unwrap();
+            let missing = ReflectReference::component::<Health>(without_health, &schema).unwrap();
             call(
                 &fallback,
                 &frame,
@@ -655,7 +661,7 @@ mod test {
             // a missing argument is missing for both kinds
             assert!(matches!(
                 call(&neither, &frame, &[]),
-                Err(CallError::ArgumentCount {
+                Err(InteropError::ArgumentCount {
                     expected: 1,
                     received: 0
                 })
@@ -668,7 +674,7 @@ mod test {
             assert!(neither.contains("neither kind"), "{neither}");
 
             // resources are components too: their ids are in their tables
-            let mut scale = Reference::resource::<Difficulty>(&schema).unwrap();
+            let mut scale = ReflectReference::resource::<Difficulty>(&schema).unwrap();
             let scale_symbol = schema.symbols().symbol_of("scale").unwrap();
             scale.field(&schema, MemberKey::Name(scale_symbol)).unwrap();
             let read = call(&current, &frame, &[Arg::reference(&scale)]).unwrap();
@@ -681,7 +687,7 @@ mod test {
             // injected parameters aren't counted as arguments
             assert!(matches!(
                 call(&harden, &frame, &[]),
-                Err(CallError::ArgumentCount {
+                Err(InteropError::ArgumentCount {
                     expected: 1,
                     received: 0
                 })
@@ -690,14 +696,14 @@ mod test {
             let conflict = call(&write_twice, &frame, &[Arg::reference(&scale)]);
             assert!(matches!(
                 conflict,
-                Err(CallError::Argument { position: 0, error })
-                    if matches!(*error, CallError::Reference(ReferenceError::CannotClaim { write: true }))
+                Err(InteropError::Argument { position: 0, error })
+                    if matches!(*error, InteropError::Reference(ReferenceError::CannotClaim { write: true }))
             ));
             // SAFETY: as above
             let no_world = unsafe { Frame::new(None, Some(&schema)) };
             assert!(matches!(
                 call(&scaled, &no_world, &[Arg::Float(3.0)]),
-                Err(CallError::NoWorld)
+                Err(InteropError::NoWorld)
             ));
 
             // assets too, by the id of their `Assets<T>` kept on their table
@@ -705,7 +711,8 @@ mod test {
             let asset_type = level_handle.type_id();
             // SAFETY: the handle is to assets of `asset_type`
             let mut gravity =
-                unsafe { Reference::asset_by_id(level_handle, asset_type, &schema) }.unwrap();
+                unsafe { ReflectReference::asset_by_id(level_handle, asset_type, &schema) }
+                    .unwrap();
             let gravity_symbol = schema.symbols().symbol_of("gravity").unwrap();
             gravity
                 .field(&schema, MemberKey::Name(gravity_symbol))
@@ -731,10 +738,14 @@ mod test {
             assert_eq!(read.float, Some(-1.0));
             assert!(call(&or_default, &frame, &[Arg::Variant(option, 1)]).is_err());
             // borrowed in place from the schema's constant, never mutably
-            assert!(call(&is_none, &frame, &[Arg::Variant(option, 0)]).unwrap().nil);
+            assert!(
+                call(&is_none, &frame, &[Arg::Variant(option, 0)])
+                    .unwrap()
+                    .nil
+            );
             assert!(call(&is_none, &frame, &[Arg::Variant(option, 1)]).is_err());
             assert!(call(&take, &frame, &[Arg::Variant(option, 0)]).is_err());
-            let mut boxed = Reference::allocated_boxed(
+            let mut boxed = ReflectReference::allocated_boxed(
                 Box::new(Health {
                     current: 7.0,
                     max: 7.0,
@@ -756,8 +767,8 @@ mod test {
             );
             assert!(matches!(
                 conflict,
-                Err(CallError::Argument { position: 1, error })
-                    if matches!(*error, CallError::Reference(ReferenceError::CannotClaim { write: false }))
+                Err(InteropError::Argument { position: 1, error })
+                    if matches!(*error, InteropError::Reference(ReferenceError::CannotClaim { write: false }))
             ));
             assert!(call(&heal, &frame, &[Arg::reference(&whole), Arg::Float(1.0)]).is_ok());
 
@@ -765,23 +776,23 @@ mod test {
             let mismatch = call(&current, &frame, &[Arg::reference(&whole)]);
             assert!(matches!(
                 mismatch,
-                Err(CallError::Argument { position: 0, .. })
+                Err(InteropError::Argument { position: 0, .. })
             ));
             // SAFETY: as above
             let no_schema = unsafe { Frame::new(Some(guard.clone()), None) };
             assert!(matches!(
                 call(&current, &no_schema, &[Arg::reference(&current_field)]),
-                Err(CallError::NoSchema)
+                Err(InteropError::NoSchema)
             ));
 
             // fields read and written in place: values copied, options `nil` or their inner value, the rest references
-            let field = |reference: &Reference, name: &str| {
+            let field = |reference: &ReflectReference, name: &str| {
                 let mut reference = reference.clone();
                 let symbol = schema.symbols().symbol_of(name).unwrap();
                 reference.field(&schema, MemberKey::Name(symbol)).unwrap();
                 reference
             };
-            let get = |reference: &Reference| {
+            let get = |reference: &ReflectReference| {
                 let mut returned = Returned::default();
                 reprs
                     .get(&frame, reference, &mut returned)
@@ -793,7 +804,7 @@ mod test {
             assert_eq!(get(&max).unwrap().float, Some(12.0));
             assert!(matches!(
                 reprs.set(&frame, &max, Arg::Str("x")),
-                Err(CallError::Mismatch { .. })
+                Err(InteropError::Mismatch { .. })
             ));
 
             // another schema's indices mean other types: functions, reprs and places refuse it
@@ -802,22 +813,22 @@ mod test {
             let other_frame = unsafe { Frame::new(Some(guard.clone()), Some(&other)) };
             assert!(matches!(
                 current.resolve(&other),
-                Err(CallError::OtherSchema)
+                Err(InteropError::OtherSchema)
             ));
             assert!(matches!(
                 call(&current, &other_frame, &[Arg::reference(&current_field)]),
-                Err(CallError::OtherSchema)
+                Err(InteropError::OtherSchema)
             ));
             assert!(matches!(
                 reprs.set(&other_frame, &max, Arg::Integer(1)),
-                Err(CallError::OtherSchema)
+                Err(InteropError::OtherSchema)
             ));
             assert!(matches!(
                 max.clone().field(&other, MemberKey::Index(0)),
                 Err(PlaceError::OtherSchema)
             ));
 
-            let loadout = Reference::component::<Loadout>(entity, &schema).unwrap();
+            let loadout = ReflectReference::component::<Loadout>(entity, &schema).unwrap();
             let cap = field(&loadout, "cap");
             assert!(get(&cap).unwrap().nil);
             let nested = field(&loadout, "nested");
@@ -854,7 +865,7 @@ mod test {
             };
             assert!(matches!(
                 reprs.set(&frame, &field(&loadout, "array"), Arg::Table(&short)),
-                Err(CallError::Mismatch { .. })
+                Err(InteropError::Mismatch { .. })
             ));
             let copies = crate::test::Table {
                 sequence: &[Arg::reference(&base), Arg::reference(&base)],

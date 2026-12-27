@@ -4,7 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{DVec2, DVec3, IVec2, IVec3, UVec2, UVec3, Vec2, Vec3, Vec3A, Vec4};
 use bevy_mod_scripting_bindings::{
-    CallError, {R, Union, V},
+    InteropError, {R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -122,9 +122,9 @@ macro_rules! float_vector_functions {
             }
 
             /// The vector scaled to a length of `1`. Errors if the vector is zero, or not finite.
-            fn normalize(_self: R<$ty>) -> Result<V<$ty>, CallError> {
+            fn normalize(_self: R<$ty>) -> Result<V<$ty>, InteropError> {
                 _self.try_normalize().map(V).ok_or_else(|| {
-                    CallError::str("cannot normalize a vector of zero or non-finite length")
+                    InteropError::str("cannot normalize a vector of zero or non-finite length")
                 })
             }
 

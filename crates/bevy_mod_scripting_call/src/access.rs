@@ -1,6 +1,6 @@
 //! What a function claims in the world on every call, declared by its parameters when resolved.
 
-use crate::CallError;
+use crate::InteropError;
 use bevy_ecs::component::ComponentId;
 use bevy_mod_scripting_world::{CallScope, WorldAccessRange};
 
@@ -26,9 +26,9 @@ impl CallAccess {
     }
 
     /// Declares a read, failing if another parameter writes it.
-    pub fn read(&mut self, component_id: ComponentId) -> Result<(), CallError> {
+    pub fn read(&mut self, component_id: ComponentId) -> Result<(), InteropError> {
         if self.writes.contains(&component_id) {
-            return Err(CallError::CannotClaim {
+            return Err(InteropError::CannotClaim {
                 component_id,
                 write: false,
             });
@@ -38,9 +38,9 @@ impl CallAccess {
     }
 
     /// Declares a write, failing if another parameter reads or writes it.
-    pub fn write(&mut self, component_id: ComponentId) -> Result<(), CallError> {
+    pub fn write(&mut self, component_id: ComponentId) -> Result<(), InteropError> {
         if self.reads.contains(&component_id) || self.writes.contains(&component_id) {
-            return Err(CallError::CannotClaim {
+            return Err(InteropError::CannotClaim {
                 component_id,
                 write: true,
             });
@@ -60,7 +60,7 @@ impl CallAccess {
     }
 
     /// Claims the access in `scope`, released when it ends.
-    pub(crate) fn claim(&self, scope: &CallScope<'_>) -> Result<(), CallError> {
+    pub(crate) fn claim(&self, scope: &CallScope<'_>) -> Result<(), InteropError> {
         let claims = self.reads.iter().map(|id| (*id, false));
         for (component_id, write) in claims.chain(self.writes.iter().map(|id| (*id, true))) {
             let range = WorldAccessRange::ComponentOrResource(component_id);
@@ -70,7 +70,7 @@ impl CallAccess {
                 scope.claim_read_access(range)
             };
             if !claimed {
-                return Err(CallError::CannotClaim {
+                return Err(InteropError::CannotClaim {
                     component_id,
                     write,
                 });

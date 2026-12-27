@@ -3,7 +3,7 @@
 use std::any::Any;
 
 use bevy_ecs::world::WorldId;
-use bevy_mod_scripting_bindings::{CallError, WorldExtensions};
+use bevy_mod_scripting_bindings::{InteropError, WorldExtensions};
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_world::WorldGuard;
 
@@ -18,18 +18,18 @@ impl<T: 'static + Send + Any> Context for T {}
 
 /// Initializer run once after creating a context but before executing it for the first time as well as after re-loading the script
 pub type ContextInitializer<P> =
-    fn(&ScriptAttachment, &mut <P as IntoScriptPluginParams>::C) -> Result<(), CallError>;
+    fn(&ScriptAttachment, &mut <P as IntoScriptPluginParams>::C) -> Result<(), InteropError>;
 
 /// Initializer run every time before executing or loading/re-loading a script
 pub type ContextPreHandlingInitializer<P> =
-    fn(&ScriptAttachment, &mut <P as IntoScriptPluginParams>::C) -> Result<(), CallError>;
+    fn(&ScriptAttachment, &mut <P as IntoScriptPluginParams>::C) -> Result<(), InteropError>;
 
 /// A strategy for loading contexts
 pub type ContextLoadFn<P> = fn(
     attachment: &ScriptAttachment,
     content: &[u8],
     world_id: WorldId,
-) -> Result<<P as IntoScriptPluginParams>::C, CallError>;
+) -> Result<<P as IntoScriptPluginParams>::C, InteropError>;
 
 /// A strategy for reloading contexts
 pub type ContextReloadFn<P> = fn(
@@ -37,7 +37,7 @@ pub type ContextReloadFn<P> = fn(
     content: &[u8],
     previous_context: &mut <P as IntoScriptPluginParams>::C,
     world_id: WorldId,
-) -> Result<(), CallError>;
+) -> Result<(), InteropError>;
 
 /// A utility trait for types implementing `IntoScriptPluginParams`.
 ///
@@ -48,7 +48,7 @@ pub trait ScriptingLoader<P: IntoScriptPluginParams> {
         attachment: &ScriptAttachment,
         content: &[u8],
         world: WorldGuard,
-    ) -> Result<P::C, CallError>;
+    ) -> Result<P::C, InteropError>;
 
     /// Reloads a script context using the provided reloader function
     fn reload(
@@ -56,7 +56,7 @@ pub trait ScriptingLoader<P: IntoScriptPluginParams> {
         content: &[u8],
         previous_context: &mut P::C,
         world: WorldGuard,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 }
 
 impl<P: IntoScriptPluginParams> ScriptingLoader<P> for P {
@@ -64,7 +64,7 @@ impl<P: IntoScriptPluginParams> ScriptingLoader<P> for P {
         attachment: &ScriptAttachment,
         content: &[u8],
         world: WorldGuard,
-    ) -> Result<P::C, CallError> {
+    ) -> Result<P::C, InteropError> {
         WorldGuard::with_existing_static_guard(world.clone(), |world| {
             world.set_current_attachment(attachment.clone());
             let world_id = world.id();
@@ -77,7 +77,7 @@ impl<P: IntoScriptPluginParams> ScriptingLoader<P> for P {
         content: &[u8],
         previous_context: &mut P::C,
         world: WorldGuard,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         WorldGuard::with_existing_static_guard(world, |world| {
             world.set_current_attachment(attachment.clone());
             let world_id = world.id();

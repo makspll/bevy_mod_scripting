@@ -1,10 +1,10 @@
 //! Functions callable by scripts.
 
-use crate::{Args, CallError, Reprs, Sink};
-use std::any::Any;
+use crate::{Args, InteropError, Reprs, Sink};
 use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_schema::Schema;
 use bevy_mod_scripting_world::WorldGuard;
+use std::any::Any;
 
 /// What a call is given besides its arguments. Only functions asking for it touch it. The default has neither world
 /// nor schema, and an unknown language.
@@ -21,7 +21,7 @@ impl<'w> Frame<'w> {
     ///
     /// # Safety
     /// `schema` was built from `world`: its component ids are `world`'s. Which schema functions, references and
-    /// [`crate::Reprs`] were resolved against is checked when they're used ([`CallError::OtherSchema`]).
+    /// [`crate::Reprs`] were resolved against is checked when they're used ([`InteropError::OtherSchema`]).
     pub unsafe fn new(world: Option<WorldGuard<'w>>, schema: Option<&'w Schema>) -> Self {
         Self {
             world,
@@ -53,19 +53,19 @@ impl<'w> Frame<'w> {
         self
     }
 
-    /// The reprs, or [`CallError::NoSchema`].
-    pub fn reprs(&self) -> Result<&'w Reprs, CallError> {
-        self.reprs.ok_or(CallError::NoSchema)
+    /// The reprs, or [`InteropError::NoSchema`].
+    pub fn reprs(&self) -> Result<&'w Reprs, InteropError> {
+        self.reprs.ok_or(InteropError::NoSchema)
     }
 
-    /// The world, or [`CallError::NoWorld`].
-    pub fn world(&self) -> Result<&WorldGuard<'w>, CallError> {
-        self.world.as_ref().ok_or(CallError::NoWorld)
+    /// The world, or [`InteropError::NoWorld`].
+    pub fn world(&self) -> Result<&WorldGuard<'w>, InteropError> {
+        self.world.as_ref().ok_or(InteropError::NoWorld)
     }
 
-    /// The schema, or [`CallError::NoSchema`].
-    pub fn schema(&self) -> Result<&'w Schema, CallError> {
-        self.schema.ok_or(CallError::NoSchema)
+    /// The schema, or [`InteropError::NoSchema`].
+    pub fn schema(&self) -> Result<&'w Schema, InteropError> {
+        self.schema.ok_or(InteropError::NoSchema)
     }
 }
 
@@ -78,11 +78,11 @@ pub trait Callable: Send + Sync + 'static {
         frame: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
 
     /// Resolves what the function needs from the schema (the types of its references), once, when the registry is
-    /// frozen. Calls before it fail with [`CallError::Unresolved`], if the function needs anything.
-    fn resolve(&self, schema: &Schema) -> Result<(), CallError> {
+    /// frozen. Calls before it fail with [`InteropError::Unresolved`], if the function needs anything.
+    fn resolve(&self, schema: &Schema) -> Result<(), InteropError> {
         let _ = schema;
         Ok(())
     }

@@ -4,7 +4,7 @@ use bevy_ecs::{ptr::OwningPtr, query::QueryBuilder};
 use bevy_mod_scripting_world::WorldGuard;
 
 use super::DynamicComponent;
-use crate::{PartialReflectExt, ReflectNoConstructor, WorldExtensions, error::CallError};
+use crate::{PartialReflectExt, ReflectNoConstructor, WorldExtensions, error::InteropError};
 use ::{
     bevy_ecs::{
         change_detection::Tick,
@@ -20,7 +20,7 @@ use ::{
     },
 };
 use bevy_mod_scripting_call::{Arg, Frame, FromArg, IntoSink, ScriptTypeDescriptor, Sink, V};
-use bevy_mod_scripting_reference::Reference;
+use bevy_mod_scripting_reference::ReflectReference;
 use bevy_mod_scripting_schema::{ComponentKind, Schema, TypeIndex};
 use std::{any::TypeId, sync::Arc};
 
@@ -46,13 +46,13 @@ fn component_kind_of(
     schema: &Schema,
     type_index: TypeIndex,
     world: Option<&WorldGuard>,
-) -> Result<(TypeId, Option<ComponentKind>), CallError> {
+) -> Result<(TypeId, Option<ComponentKind>), InteropError> {
     let table = schema
         .type_table(type_index)
-        .ok_or(CallError::str("the type is not in the schema"))?;
+        .ok_or(InteropError::str("the type is not in the schema"))?;
     let type_id = table
         .type_id()
-        .ok_or(CallError::str("the type is not a Rust type"))?;
+        .ok_or(InteropError::str("the type is not a Rust type"))?;
     let kind = match (table.component, world) {
         (None, Some(world)) => {
             ComponentKind::registered(world.as_unsafe_world_cell()?.components(), type_id)
@@ -67,10 +67,10 @@ pub(crate) fn missing_type_data_in(
     registry: &TypeRegistry,
     type_id: TypeId,
     type_data: &str,
-) -> CallError {
+) -> InteropError {
     match registry.get_type_info(type_id) {
-        Some(type_info) => CallError::missing_type_data(type_info.type_path(), type_data),
-        None => CallError::missing_type_data(format!("{type_id:?}"), type_data),
+        Some(type_info) => InteropError::missing_type_data(type_info.type_path(), type_data),
+        None => InteropError::missing_type_data(format!("{type_id:?}"), type_data),
     }
 }
 
@@ -79,8 +79,8 @@ pub(crate) fn missing_type_data(
     schema: &Schema,
     type_index: TypeIndex,
     type_data: &str,
-) -> CallError {
-    CallError::missing_type_data(type_name(schema, type_index), type_data)
+) -> InteropError {
+    InteropError::missing_type_data(type_name(schema, type_index), type_data)
 }
 
 /// The name of the type `type_index`, for errors.
@@ -132,7 +132,7 @@ pub struct BundleType {
 #[profiling::all_functions]
 impl ResourceType {
     /// The resource `type_index` is, from its table. Components which aren't resources are an error.
-    pub fn of(schema: &Schema, type_index: TypeIndex) -> Result<Self, CallError> {
+    pub fn of(schema: &Schema, type_index: TypeIndex) -> Result<Self, InteropError> {
         Self::with_world(schema, type_index, None)
     }
 
@@ -141,7 +141,7 @@ impl ResourceType {
         schema: &Schema,
         world: &WorldGuard,
         type_index: TypeIndex,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         Self::with_world(schema, type_index, Some(world))
     }
 
@@ -149,14 +149,14 @@ impl ResourceType {
         schema: &Schema,
         type_index: TypeIndex,
         world: Option<&WorldGuard>,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         match component_kind_of(schema, type_index, world)? {
             (type_id, Some(ComponentKind::Resource(resource_id))) => Ok(Self {
                 type_index,
                 type_id,
                 resource_id,
             }),
-            (_, Some(ComponentKind::Component(_))) => Err(CallError::string(format!(
+            (_, Some(ComponentKind::Component(_))) => Err(InteropError::string(format!(
                 "`{}` is a component, not a resource",
                 type_name(schema, type_index)
             ))),
@@ -184,7 +184,7 @@ impl ResourceType {
 #[profiling::all_functions]
 impl ComponentType {
     /// The Rust component `type_index` is, from its table. Resources are an error.
-    pub fn of(schema: &Schema, type_index: TypeIndex) -> Result<Self, CallError> {
+    pub fn of(schema: &Schema, type_index: TypeIndex) -> Result<Self, InteropError> {
         Self::with_world(schema, type_index, None)
     }
 
@@ -194,7 +194,7 @@ impl ComponentType {
         schema: &Schema,
         world: &WorldGuard,
         type_index: TypeIndex,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         Self::with_world(schema, type_index, Some(world))
     }
 
@@ -202,7 +202,7 @@ impl ComponentType {
         schema: &Schema,
         type_index: TypeIndex,
         world: Option<&WorldGuard>,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         match component_kind_of(schema, type_index, world)? {
             (type_id, Some(ComponentKind::Component(component_id))) => Ok(Self {
                 type_index,
@@ -210,7 +210,7 @@ impl ComponentType {
                 component_id,
                 script_path: None,
             }),
-            (_, Some(ComponentKind::Resource(_))) => Err(CallError::string(format!(
+            (_, Some(ComponentKind::Resource(_))) => Err(InteropError::string(format!(
                 "`{}` is a resource, not a component",
                 type_name(schema, type_index)
             ))),
@@ -219,7 +219,7 @@ impl ComponentType {
     }
 
     /// The component `C`.
-    pub fn of_type<C: Component>(schema: &Schema) -> Result<Self, CallError> {
+    pub fn of_type<C: Component>(schema: &Schema) -> Result<Self, InteropError> {
         Self::of(schema, type_index_of::<C>(schema)?)
     }
 
@@ -232,7 +232,7 @@ impl ComponentType {
         schema: &Schema,
         component_id: ComponentId,
         path: &str,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         Ok(Self {
             type_index: type_index_of::<DynamicComponent>(schema)?,
             type_id: TypeId::of::<DynamicComponent>(),
@@ -263,11 +263,15 @@ impl ComponentType {
     }
 
     /// Removes an instance of this component from the given entity
-    pub fn remove_from_entity(&self, world: WorldGuard, entity: Entity) -> Result<(), CallError> {
+    pub fn remove_from_entity(
+        &self,
+        world: WorldGuard,
+        entity: Entity,
+    ) -> Result<(), InteropError> {
         world.with_world_mut(|world| {
             let mut entity = world
                 .get_entity_mut(entity)
-                .map_err(|_| CallError::missing_entity(entity))?;
+                .map_err(|_| InteropError::missing_entity(entity))?;
             entity.remove_by_id(self.component_id);
             Ok(())
         })?
@@ -281,7 +285,7 @@ impl ComponentType {
         world: WorldGuard,
         entity: Entity,
         instance: Box<dyn Reflect>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         if self.is_script_component() {
             // if dynamic we already know the type i.e. `ScriptComponent`
             // so we can just insert it
@@ -289,9 +293,9 @@ impl ComponentType {
             world.with_world_mut(|world| {
                 let mut entity = world
                     .get_entity_mut(entity)
-                    .map_err(|_| CallError::missing_entity(entity))?;
+                    .map_err(|_| InteropError::missing_entity(entity))?;
                 let cast = instance.downcast::<DynamicComponent>().map_err(|v| {
-                    CallError::type_mismatch(TypeId::of::<DynamicComponent>(), Some(v.type_id()))
+                    InteropError::type_mismatch(TypeId::of::<DynamicComponent>(), Some(v.type_id()))
                 })?;
                 // move the value out of the box so its allocation is freed, `OwningPtr::make` ensures
                 // the value itself is not dropped here, as ownership passes to the world
@@ -318,7 +322,7 @@ impl ComponentType {
             world.with_world_mut(|world| {
                 let mut entity = world
                     .get_entity_mut(entity)
-                    .map_err(|_| CallError::missing_entity(entity))?;
+                    .map_err(|_| InteropError::missing_entity(entity))?;
                 {
                     let registry = type_registry.read();
                     component_data.insert(&mut entity, instance.as_partial_reflect(), &registry);
@@ -332,7 +336,7 @@ impl ComponentType {
 #[profiling::all_functions]
 impl BundleType {
     /// The bundle `type_index` is, if its type has `ReflectBundle` type data.
-    pub fn of(schema: &Schema, type_index: TypeIndex) -> Result<Self, CallError> {
+    pub fn of(schema: &Schema, type_index: TypeIndex) -> Result<Self, InteropError> {
         let type_id = crate::rust_type_id(schema, type_index)?;
         if !schema
             .type_table(type_index)
@@ -356,7 +360,7 @@ impl BundleType {
         &self,
         world: WorldGuard,
         instance: Box<dyn PartialReflect>,
-    ) -> Result<Box<dyn Reflect>, CallError> {
+    ) -> Result<Box<dyn Reflect>, InteropError> {
         let instance = match instance.try_into_reflect() {
             Ok(instance) if instance.as_any().type_id() == self.type_id => instance,
             Ok(instance) => {
@@ -375,9 +379,9 @@ impl BundleType {
         world: WorldGuard,
         entity: Entity,
         instance: Box<dyn Reflect>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         if instance.as_any().type_id() != self.type_id {
-            return Err(CallError::type_mismatch(
+            return Err(InteropError::type_mismatch(
                 self.type_id,
                 Some(instance.as_any().type_id()),
             ));
@@ -406,7 +410,7 @@ impl BundleType {
         world.with_world_mut(|world| {
             let mut entity = world
                 .get_entity_mut(entity)
-                .map_err(|_| CallError::missing_entity(entity))?;
+                .map_err(|_| InteropError::missing_entity(entity))?;
             let registry = type_registry.read();
             reflect_bundle.insert(&mut entity, instance.as_partial_reflect(), &registry);
             Ok(())
@@ -415,10 +419,10 @@ impl BundleType {
 }
 
 /// The type index of `T`, or an error naming it.
-fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, CallError> {
+fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, InteropError> {
     schema
         .type_index_of(TypeId::of::<T>())
-        .ok_or(CallError::NoTypeTable(std::any::type_name::<T>()))
+        .ok_or(InteropError::NoTypeTable(std::any::type_name::<T>()))
 }
 
 /// Resources and bundles are passed as the type: `Arg::Type`, written as one.
@@ -427,15 +431,19 @@ macro_rules! impl_type_arg {
         impl FromArg for $ty {
             type Resolved = ();
 
-            unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+            unsafe fn resolve(_: &Schema) -> Result<(), InteropError> {
                 Ok(())
             }
 
-            unsafe fn from_arg(arg: Arg<'_>, _: (), frame: &Frame<'_>) -> Result<Self, CallError> {
+            unsafe fn from_arg(
+                arg: Arg<'_>,
+                _: (),
+                frame: &Frame<'_>,
+            ) -> Result<Self, InteropError> {
                 let Arg::Type(type_index) = arg else {
-                    return Err(CallError::mismatch::<Self>(arg.kind()));
+                    return Err(InteropError::mismatch::<Self>(arg.kind()));
                 };
-                let of: fn(&Frame<'_>, TypeIndex) -> Result<Self, CallError> = $of;
+                let of: fn(&Frame<'_>, TypeIndex) -> Result<Self, InteropError> = $of;
                 of(frame, type_index)
             }
 
@@ -447,7 +455,7 @@ macro_rules! impl_type_arg {
         impl IntoSink for $ty {
             type Resolved = ();
 
-            unsafe fn resolve(_: &Schema) -> Result<(), CallError> {
+            unsafe fn resolve(_: &Schema) -> Result<(), InteropError> {
                 Ok(())
             }
 
@@ -456,7 +464,7 @@ macro_rules! impl_type_arg {
                 _: (),
                 sink: &mut dyn Sink,
                 _: &Frame<'_>,
-            ) -> Result<(), CallError> {
+            ) -> Result<(), InteropError> {
                 sink.type_index(self.type_index);
                 Ok(())
             }
@@ -482,7 +490,7 @@ impl_type_arg!(BundleType, |frame, type_index| BundleType::of(
 impl FromArg for ComponentType {
     type Resolved = <V<ComponentType> as FromArg>::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { <V<ComponentType> as FromArg>::resolve(schema) }
     }
@@ -491,7 +499,7 @@ impl FromArg for ComponentType {
         arg: Arg<'_>,
         resolved: Self::Resolved,
         frame: &Frame<'_>,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         match arg {
             Arg::Type(type_index) => Self::in_world(frame.schema()?, frame.world()?, type_index),
             // SAFETY: the caller's guarantee
@@ -508,7 +516,7 @@ impl FromArg for ComponentType {
 impl IntoSink for ComponentType {
     type Resolved = <V<ComponentType> as IntoSink>::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { <V<ComponentType> as IntoSink>::resolve(schema) }
     }
@@ -518,7 +526,7 @@ impl IntoSink for ComponentType {
         resolved: Self::Resolved,
         sink: &mut dyn Sink,
         frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         if !self.is_script_component() {
             sink.type_index(self.type_index);
             return Ok(());
@@ -709,7 +717,7 @@ impl ScriptQueryBuilder {
                 .then(|| {
                     // Safety: the type and component id come from the same `ComponentType`
                     unsafe {
-                        Reference::component_by_id(
+                        ReflectReference::component_by_id(
                             entity.id(),
                             c.component_id(),
                             c.type_id(),
@@ -814,13 +822,13 @@ pub struct ScriptQueryResult {
     /// The entity that matched the query.
     pub entity: Entity,
     /// The components that matched the query, `None` for absent optional components.
-    pub components: Vec<Option<Reference>>,
+    pub components: Vec<Option<ReflectReference>>,
 }
 
 impl IntoSink for ScriptQueryResult {
     type Resolved = <V<Entity> as IntoSink>::Resolved;
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { <V<Entity> as IntoSink>::resolve(schema) }
     }
@@ -830,7 +838,7 @@ impl IntoSink for ScriptQueryResult {
         resolved: Self::Resolved,
         sink: &mut dyn Sink,
         frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let entity = self.entity;
         let mut components = self.components.into_iter();
         sink.list(components.len() + 1, &mut |list| {

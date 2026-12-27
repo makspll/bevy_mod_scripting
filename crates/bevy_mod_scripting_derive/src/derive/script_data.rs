@@ -84,7 +84,7 @@ fn resolution(
     let items = quote! {
         type Resolved = (#( <#parts as #conversion>::Resolved, )*);
 
-        unsafe fn resolve(schema: &#bms::Schema) -> Result<Self::Resolved, #bms::CallError> {
+        unsafe fn resolve(schema: &#bms::Schema) -> Result<Self::Resolved, #bms::InteropError> {
             let _ = schema;
             // SAFETY: the caller's guarantee, for each part
             Ok((#( unsafe { <#parts as #conversion>::resolve(schema) }?, )*))

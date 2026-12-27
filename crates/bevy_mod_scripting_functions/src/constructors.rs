@@ -4,8 +4,8 @@ use std::borrow::Cow;
 
 use bevy_app::{App, Plugin};
 use bevy_mod_scripting_bindings::{
-    CallError, EnumVariant, EnumVariantExt, FunctionCallContext, FunctionGroup, Receiver,
-    ReflectNoConstructor, SelfFields, SelfValue, TypeIndex, construct::construct_reference,
+    BoundFields, BoundValue, EnumVariantExt, EnumVariantRef, FunctionCallContext, FunctionGroup,
+    InteropError, Receiver, ReflectNoConstructor, TypeIndex, construct::construct_reference,
     function::namespace::NamespaceBuilder, type_info_of,
 };
 use bevy_reflect::TypeRegistration;
@@ -25,8 +25,8 @@ fn constructible(registration: &TypeRegistration) -> bool {
 fn construct_type(
     ctxt: FunctionCallContext,
     type_index: TypeIndex,
-    payload: SelfFields,
-) -> Result<SelfValue, CallError> {
+    payload: BoundFields,
+) -> Result<BoundValue, InteropError> {
     construct_reference(
         ctxt,
         type_info_of(&ctxt, type_index)?,
@@ -34,15 +34,15 @@ fn construct_type(
         payload.0,
         ctxt.convert_to_0_indexed(),
     )
-    .map(SelfValue::new)
+    .map(BoundValue::new)
 }
 
 /// The constructor of a variant, bound to the variant it's reached on, i.e. `MyEnum.Variant.new{...}`.
 fn construct_variant(
     ctxt: FunctionCallContext,
-    variant: EnumVariant,
-    payload: SelfFields,
-) -> Result<SelfValue, CallError> {
+    variant: EnumVariantRef,
+    payload: BoundFields,
+) -> Result<BoundValue, InteropError> {
     construct_reference(
         ctxt,
         variant.type_info(&ctxt)?,
@@ -50,7 +50,7 @@ fn construct_variant(
         payload.0,
         ctxt.convert_to_0_indexed(),
     )
-    .map(SelfValue::new)
+    .map(BoundValue::new)
 }
 
 /// Adds a type level constructor to scripts, i.e. `MyType.new{ field = value }`, and to enum variants, i.e. `MyEnum.Variant.new{ field = value }`.

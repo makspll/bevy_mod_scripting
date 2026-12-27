@@ -9,7 +9,7 @@ use bevy_ecs::{
     world::WorldId,
 };
 use bevy_mod_scripting_bindings::{
-    AppScriptCallbackRunners, CallError, CurrentScriptAttachment, ScriptCallbackResults,
+    AppScriptCallbackRunners, CurrentScriptAttachment, InteropError, ScriptCallbackResults,
     ScriptValue, WorldExtensions,
 };
 use bevy_mod_scripting_display::{DisplayProxy, WithTypeInfo};
@@ -52,7 +52,7 @@ pub type HandlerFn<P> = fn(
     callback: &CallbackLabel,
     context: &mut <P as IntoScriptPluginParams>::C,
     world_id: WorldId,
-) -> Result<ScriptValue, CallError>;
+) -> Result<ScriptValue, InteropError>;
 
 /// A utility trait, implemented for all types implementing `IntoScriptPluginParams`.
 ///
@@ -74,7 +74,7 @@ pub trait ScriptingHandler<P: IntoScriptPluginParams> {
         script_ctxt: &Arc<Mutex<P::C>>,
         script_callbacks: ScriptCallbacks<P>,
         world: WorldGuard,
-    ) -> Result<ScriptValue, CallError>;
+    ) -> Result<ScriptValue, InteropError>;
 }
 
 impl<P: IntoScriptPluginParams> ScriptingHandler<P> for P {
@@ -86,7 +86,7 @@ impl<P: IntoScriptPluginParams> ScriptingHandler<P> for P {
         script_ctxt: &Arc<Mutex<P::C>>,
         script_callbacks: ScriptCallbacks<P>,
         world: WorldGuard,
-    ) -> Result<ScriptValue, CallError> {
+    ) -> Result<ScriptValue, InteropError> {
         let result = {
             let _executing = ExecutingContext::enter(script_ctxt).map_err(|reason| {
                 // the guard still carries the attachment of the callback which is running right now
@@ -138,9 +138,9 @@ pub fn run_callback_on_recipients<P: IntoScriptPluginParams>(
     recipients: &Recipients,
     label: &str,
     args: Vec<ScriptValue>,
-) -> Result<ScriptCallbackResults, CallError> {
+) -> Result<ScriptCallbackResults, InteropError> {
     let label = CallbackLabel::new(label)
-        .ok_or_else(|| CallError::string(format!("`{label}` is not a valid callback name")))?;
+        .ok_or_else(|| InteropError::string(format!("`{label}` is not a valid callback name")))?;
     let specific = matches!(
         recipients,
         Recipients::ScriptEntity(_, _) | Recipients::StaticScript(_)
@@ -159,7 +159,7 @@ pub fn run_callback_on_recipients<P: IntoScriptPluginParams>(
                     script_callbacks.clone(),
                     world.clone(),
                 ),
-                None if specific => Err(CallError::string(format!(
+                None if specific => Err(InteropError::string(format!(
                     "Cannot run callback `{label}` on script {attachment}: the script is not loaded, its context is: {context}"
                 ))),
                 None => return None,
@@ -228,7 +228,7 @@ pub fn run_queued_callbacks(world: WorldGuard) {
     drop(running);
 
     if runners.has_queued() {
-        errors.push(ScriptError::from(CallError::string(format!(
+        errors.push(ScriptError::from(InteropError::string(format!(
             "Stopped running queued callbacks after {MAX_QUEUED_CALLBACKS_PER_RUN}, the rest will run later. \
             Callbacks may be queueing each other endlessly."
         ))));
@@ -330,7 +330,7 @@ impl CannotEnter {
         caller: Option<&ScriptAttachment>,
         target: &ScriptAttachment,
         callback: &CallbackLabel,
-    ) -> CallError {
+    ) -> InteropError {
         const QUEUE_HINT: &str = "Use `queue_script_callback` instead, to run it as soon as the current callback finishes.";
         const SHARED_CONTEXT_NOTE: &str = "Note: whether scripts share a context depends on the context policy of the scripting plugin, \
             e.g. with `ContextPolicy::shared()` all scripts share one context, with `per_entity()` all scripts on an entity do, \
@@ -358,8 +358,8 @@ impl CannotEnter {
         };
         match self {
             // waiting would not help, the chain is too deep either way
-            CannotEnter::TooDeep => CallError::string(message),
-            _ => CallError::context_busy(message),
+            CannotEnter::TooDeep => InteropError::string(message),
+            _ => InteropError::context_busy(message),
         }
     }
 }
@@ -413,7 +413,7 @@ pub(crate) fn event_handler_inner<P: IntoScriptPluginParams>(
     guard: WorldAccessGuard,
 ) {
     let mut errors = Vec::default();
-    let events: Result<Vec<ScriptCallbackMessage>, CallError> =
+    let events: Result<Vec<ScriptCallbackMessage>, InteropError> =
         guard.with_resource(|events: &Messages<ScriptCallbackMessage>| {
             event_cursor
                 .read(events)
@@ -606,7 +606,7 @@ mod test {
         callbacks: &ScriptCallbacks<TestPlugin>,
         attachment: &ScriptAttachment,
         label: &str,
-        callback: impl Fn() -> Result<ScriptValue, CallError> + Send + Sync + 'static,
+        callback: impl Fn() -> Result<ScriptValue, InteropError> + Send + Sync + 'static,
     ) {
         callbacks.callbacks.write().insert(
             (attachment.clone(), label.to_owned()),
@@ -627,7 +627,7 @@ mod test {
         attachment: &ScriptAttachment,
         label: &str,
         callbacks: &ScriptCallbacks<TestPlugin>,
-    ) -> Result<ScriptValue, CallError> {
+    ) -> Result<ScriptValue, InteropError> {
         with_guard(|guard| {
             TestPlugin::handle(
                 vec![],
@@ -864,7 +864,7 @@ mod test {
     fn run_on_recipients(
         recipients: Recipients,
         label: &str,
-    ) -> Result<ScriptCallbackResults, CallError> {
+    ) -> Result<ScriptCallbackResults, InteropError> {
         let (contexts, callbacks) = make_contexts();
         with_guard(|guard| {
             run_callback_on_recipients(&contexts, &callbacks, guard, &recipients, label, vec![])
@@ -1016,7 +1016,11 @@ mod test {
     }
 
     /// Runs the callback on script `n` with an exclusive guard, as the handler systems do
-    fn run_in_app_exclusive(app: &mut App, n: u128, label: &str) -> Result<ScriptValue, CallError> {
+    fn run_in_app_exclusive(
+        app: &mut App,
+        n: u128,
+        label: &str,
+    ) -> Result<ScriptValue, InteropError> {
         let world = app.world_mut();
         let (context, callbacks) = loaded_context(world, n);
         let cache = WorldAccessGuard::setup_cache(world, CurrentScriptAttachment::empty());

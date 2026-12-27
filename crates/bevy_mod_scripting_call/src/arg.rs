@@ -1,6 +1,6 @@
 //! Arguments, borrowed from the language's own values for the duration of a call.
 
-use crate::{CallError, Callable, Frame, Sink};
+use crate::{Callable, Frame, InteropError, Sink};
 use bevy_mod_scripting_reference::ReflectBase;
 use bevy_mod_scripting_schema::{Place, TypeIndex};
 use std::{fmt, sync::Arc};
@@ -76,7 +76,7 @@ impl<'a> ReferenceArg<'a> {
     ///
     /// # Safety
     /// `place` starts at the type of the value `root` is rooted in. [`Arg::reference`] builds one safely from a
-    /// [`bevy_mod_scripting_reference::Reference`].
+    /// [`bevy_mod_scripting_reference::ReflectReference`].
     pub unsafe fn new(root: &'a ReflectBase, place: &'a Place) -> Self {
         Self { root, place }
     }
@@ -119,7 +119,7 @@ pub enum ArgKind {
 
 /// Visits one argument. Views pass values through a callback since a language value can't always be borrowed
 /// past the call that reads it (a Lua value lives on the stack).
-pub type ArgVisitor<'f> = dyn FnMut(Arg<'_>) -> Result<(), CallError> + 'f;
+pub type ArgVisitor<'f> = dyn FnMut(Arg<'_>) -> Result<(), InteropError> + 'f;
 
 /// The arguments of a call, implemented by each language over its own values.
 pub trait Args {
@@ -130,7 +130,7 @@ pub trait Args {
         self.len() == 0
     }
     /// Calls `visit` with the argument at `index`, which is below [`Args::len`].
-    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), CallError>;
+    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError>;
 }
 
 impl dyn Args + '_ {
@@ -143,14 +143,14 @@ impl dyn Args + '_ {
         index: usize,
         resolved: T::Resolved,
         frame: &Frame<'_>,
-    ) -> Result<T, CallError> {
+    ) -> Result<T, InteropError> {
         let mut converted = None;
         self.with_arg(index, &mut |arg| {
             // SAFETY: the caller's guarantee
             converted = Some(unsafe { T::from_arg(arg, resolved, frame) }?);
             Ok(())
         })?;
-        converted.ok_or(CallError::ArgumentCount {
+        converted.ok_or(InteropError::ArgumentCount {
             expected: index + 1,
             received: self.len(),
         })
@@ -163,10 +163,10 @@ impl Args for &[Arg<'_>] {
         <[Arg<'_>]>::len(self)
     }
 
-    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError> {
         match <[Arg<'_>]>::get(self, index) {
             Some(arg) => visit(*arg),
-            None => Err(CallError::ArgumentCount {
+            None => Err(InteropError::ArgumentCount {
                 expected: index + 1,
                 received: <[Arg<'_>]>::len(self),
             }),
@@ -183,14 +183,14 @@ pub trait ArgTable {
         self.len() == 0
     }
     /// Calls `visit` with the sequence element at `index`; `false` if there is none.
-    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError>;
+    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError>;
     /// Calls `visit` with the value under `key`; `false` if there is none.
-    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError>;
+    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError>;
     /// Calls `visit` with every key and value, in no particular order.
     fn for_each(
         &self,
-        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
-    ) -> Result<(), CallError>;
+        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError>;
 }
 
 /// A function argument: callable during the call, retained to keep it past the call.
@@ -201,7 +201,7 @@ pub trait ArgFunction {
         frame: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
-    ) -> Result<(), CallError>;
+    ) -> Result<(), InteropError>;
     /// Keeps the function past the call (for Lua, a registry reference).
     fn retain(&self) -> Arc<dyn Callable>;
 }
@@ -212,7 +212,7 @@ impl ArgFunction for Arc<dyn Callable> {
         frame: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         Callable::call(&**self, frame, args, sink)
     }
 

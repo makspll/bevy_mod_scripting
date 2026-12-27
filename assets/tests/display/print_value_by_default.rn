@@ -34,7 +34,7 @@ pub fn main() {
         "Vec3 display incorrect, expected Vec3 {{ x: 1.0, y: 2.0, z: 3.0 }} but got {}", vec.display());
 
     // multiline
-    let expected_vec3_debug = " Reference {
+    let expected_vec3_debug = " ReflectReference {
     base: Owned(
         ReflectAllocationId(*anything*),
     ),
@@ -46,7 +46,7 @@ pub fn main() {
 
     let test_resource = world.get_resource(world.get_type_by_name("test_utils::test_data::TestResource"));
 
-    let expected_test_resource_debug = "Reference {
+    let expected_test_resource_debug = "ReflectReference {
     base: Resource(
         ComponentId(
             test_utils::test_data::TestResource,

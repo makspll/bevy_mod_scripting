@@ -4,7 +4,7 @@
 use bevy_animation::{AnimationPlayer, graph::AnimationNodeIndex};
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    CallError, {M, R},
+    InteropError, {M, R},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -71,13 +71,13 @@ impl AnimationPlayer {
         mut _self: M<AnimationPlayer>,
         node: R<AnimationNodeIndex>,
         speed: f32,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         match _self.animation_mut(*node) {
             Some(animation) => {
                 animation.set_speed(speed);
                 Ok(())
             }
-            None => Err(CallError::str("the animation is not playing")),
+            None => Err(InteropError::str("the animation is not playing")),
         }
     }
 
@@ -85,13 +85,13 @@ impl AnimationPlayer {
     fn set_repeat_forever(
         mut _self: M<AnimationPlayer>,
         node: R<AnimationNodeIndex>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         match _self.animation_mut(*node) {
             Some(animation) => {
                 animation.repeat();
                 Ok(())
             }
-            None => Err(CallError::str("the animation is not playing")),
+            None => Err(InteropError::str("the animation is not playing")),
         }
     }
 
@@ -100,13 +100,13 @@ impl AnimationPlayer {
         mut _self: M<AnimationPlayer>,
         node: R<AnimationNodeIndex>,
         seconds: f32,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         match _self.animation_mut(*node) {
             Some(animation) => {
                 animation.seek_to(seconds);
                 Ok(())
             }
-            None => Err(CallError::str("the animation is not playing")),
+            None => Err(InteropError::str("the animation is not playing")),
         }
     }
 }

@@ -9,12 +9,10 @@
 //! set t.translation = v: v read into an owned value, then write-claim the root and apply it by reflection
 //! ```
 
-use crate::{Arg, ArgTable, CallError, Frame, FromArg, IntoSink, ReferenceArg, Sink};
+use crate::{Arg, ArgTable, Frame, FromArg, InteropError, IntoSink, ReferenceArg, Sink};
 use bevy_ecs::ptr::{Ptr, PtrMut};
-use bevy_mod_scripting_reference::{Reference, ReferenceError};
-use bevy_mod_scripting_schema::{
-    ElementKey, MemberKey, PlaceError, Schema, SchemaId, TypeIndex,
-};
+use bevy_mod_scripting_reference::{ReferenceError, ReflectReference};
+use bevy_mod_scripting_schema::{ElementKey, MemberKey, PlaceError, Schema, SchemaId, TypeIndex};
 use bevy_platform::collections::HashMap as BevyHashMap;
 use bevy_reflect::{
     PartialReflect, Reflect, ReflectMut, Type, TypeInfo, TypeRegistry,
@@ -58,11 +56,11 @@ pub enum ScriptRepr {
 /// The typed conversions of a value type, see [`ReprRegistry::register_value`].
 #[derive(Clone, Copy)]
 pub struct ValueRepr {
-    read: unsafe fn(Ptr<'_>, &mut dyn Sink, &Frame<'_>) -> Result<(), CallError>,
-    write: unsafe fn(&Frame<'_>, &Reference, Arg<'_>) -> Result<(), CallError>,
+    read: unsafe fn(Ptr<'_>, &mut dyn Sink, &Frame<'_>) -> Result<(), InteropError>,
+    write: unsafe fn(&Frame<'_>, &ReflectReference, Arg<'_>) -> Result<(), InteropError>,
     /// Into a value already write-claimed, an element of a list or array being written
-    write_in_place: unsafe fn(PtrMut<'_>, Arg<'_>, &Frame<'_>) -> Result<(), CallError>,
-    boxed: fn(Arg<'_>, &Frame<'_>) -> Result<Box<dyn PartialReflect>, CallError>,
+    write_in_place: unsafe fn(PtrMut<'_>, Arg<'_>, &Frame<'_>) -> Result<(), InteropError>,
+    boxed: fn(Arg<'_>, &Frame<'_>) -> Result<Box<dyn PartialReflect>, InteropError>,
     /// `size_of::<T>()`: the stride of arrays of it
     size: usize,
 }
@@ -85,8 +83,8 @@ impl ValueRepr {
 /// The typed conversions of a container of values, see [`ScriptRepr::Container`].
 #[derive(Clone, Copy)]
 pub struct ContainerRepr {
-    write: unsafe fn(&Frame<'_>, &Reference, Arg<'_>) -> Result<(), CallError>,
-    boxed: fn(Arg<'_>, &Frame<'_>) -> Result<Box<dyn PartialReflect>, CallError>,
+    write: unsafe fn(&Frame<'_>, &ReflectReference, Arg<'_>) -> Result<(), InteropError>,
+    boxed: fn(Arg<'_>, &Frame<'_>) -> Result<Box<dyn PartialReflect>, InteropError>,
 }
 
 impl ContainerRepr {
@@ -118,7 +116,7 @@ unsafe fn read_value<T: IntoSink<Resolved = ()> + Clone>(
     value: Ptr<'_>,
     sink: &mut dyn Sink,
     frame: &Frame<'_>,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     // SAFETY: the caller's guarantee; `()` is what `T` resolves to whatever the schema
     unsafe { value.deref::<T>().clone().into_sink((), sink, frame) }
 }
@@ -129,9 +127,9 @@ unsafe fn read_value<T: IntoSink<Resolved = ()> + Clone>(
 /// `reference` reaches a `T`.
 unsafe fn write_value<T: FromArg<Resolved: NothingResolved>>(
     frame: &Frame<'_>,
-    reference: &Reference,
+    reference: &ReflectReference,
     arg: Arg<'_>,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     // SAFETY: what `T` resolves to doesn't depend on the schema
     let converted = unsafe { T::from_arg(arg, T::Resolved::NOTHING, frame) }?;
     with_target(frame, reference, |target| {
@@ -147,7 +145,7 @@ unsafe fn write_in_place_value<T: FromArg<Resolved = ()>>(
     target: PtrMut<'_>,
     arg: Arg<'_>,
     frame: &Frame<'_>,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     // SAFETY: `()` is what `T` resolves to whatever the schema
     let converted = unsafe { T::from_arg(arg, (), frame) }?;
     // SAFETY: the caller's guarantee
@@ -158,7 +156,7 @@ unsafe fn write_in_place_value<T: FromArg<Resolved = ()>>(
 fn boxed_value<T: FromArg<Resolved: NothingResolved> + PartialReflect>(
     arg: Arg<'_>,
     frame: &Frame<'_>,
-) -> Result<Box<dyn PartialReflect>, CallError> {
+) -> Result<Box<dyn PartialReflect>, InteropError> {
     // SAFETY: what `T` resolves to doesn't depend on the schema
     Ok(Box::new(unsafe {
         T::from_arg(arg, T::Resolved::NOTHING, frame)
@@ -297,11 +295,11 @@ impl Reprs {
             .unwrap_or(ScriptRepr::Reference)
     }
 
-    /// [`CallError::OtherSchema`] unless the frame's schema is the one the reprs were built from.
-    fn check_schema(&self, frame: &Frame<'_>) -> Result<(), CallError> {
+    /// [`InteropError::OtherSchema`] unless the frame's schema is the one the reprs were built from.
+    fn check_schema(&self, frame: &Frame<'_>) -> Result<(), InteropError> {
         match self.schema.matches(frame.schema()?.id()) {
             true => Ok(()),
-            false => Err(CallError::OtherSchema),
+            false => Err(InteropError::OtherSchema),
         }
     }
 
@@ -312,8 +310,8 @@ impl Reprs {
             .flatten()
     }
 
-    fn mismatch(&self, type_index: TypeIndex, arg: Arg<'_>) -> CallError {
-        CallError::Mismatch {
+    fn mismatch(&self, type_index: TypeIndex, arg: Arg<'_>) -> InteropError {
+        InteropError::Mismatch {
             expected: self.type_info(type_index).map_or(
                 "a value of a type unknown to the schema",
                 TypeInfo::type_path,
@@ -326,9 +324,9 @@ impl Reprs {
     pub fn get(
         &self,
         frame: &Frame<'_>,
-        reference: &Reference,
+        reference: &ReflectReference,
         sink: &mut dyn Sink,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         self.check_schema(frame)?;
         match self.repr(reference.place().end_type()) {
             ScriptRepr::Reference | ScriptRepr::Container(_) => {
@@ -341,7 +339,7 @@ impl Reprs {
                 world
                     .with_read_access(base, || {
                         // SAFETY: read-claimed for the closure; the place starts at the root's type (an invariant of
-                        // `Reference`) and ends at the value type's
+                        // `ReflectReference`) and ends at the value type's
                         unsafe {
                             let end = reference
                                 .place()
@@ -369,7 +367,7 @@ impl Reprs {
                     }
                     // the rest find `None` in their own walk
                     _ => match self.get(frame, &some_reference, sink) {
-                        Err(CallError::Reference(ReferenceError::Place(error)))
+                        Err(InteropError::Reference(ReferenceError::Place(error)))
                             if is_none(&error, option_type) =>
                         {
                             sink.unit();
@@ -386,9 +384,9 @@ impl Reprs {
     fn is_some(
         &self,
         frame: &Frame<'_>,
-        some: &Reference,
+        some: &ReflectReference,
         option_type: TypeIndex,
-    ) -> Result<bool, CallError> {
+    ) -> Result<bool, InteropError> {
         let (world, schema) = (frame.world()?, frame.schema()?);
         let base = some.base();
         let walked = world
@@ -413,9 +411,9 @@ impl Reprs {
     pub fn set(
         &self,
         frame: &Frame<'_>,
-        reference: &Reference,
+        reference: &ReflectReference,
         value: Arg<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         self.check_schema(frame)?;
         let end_type = reference.place().end_type();
         match (self.repr(end_type), value) {
@@ -438,7 +436,7 @@ impl Reprs {
         with_reflect_mut(frame, reference, |target| {
             target
                 .try_apply(converted.as_ref())
-                .map_err(|error| CallError::Custom(Box::new(error)))
+                .map_err(|error| InteropError::Custom(Box::new(error)))
         })
     }
 
@@ -449,7 +447,7 @@ impl Reprs {
         frame: &Frame<'_>,
         type_index: TypeIndex,
         arg: Arg<'_>,
-    ) -> Result<Box<dyn PartialReflect>, CallError> {
+    ) -> Result<Box<dyn PartialReflect>, InteropError> {
         match (self.repr(type_index), arg) {
             (ScriptRepr::Value(value), arg) => (value.boxed)(arg, frame),
             (_, Arg::Reference(source)) if source.place().end_type() == type_index => {
@@ -495,10 +493,10 @@ impl Reprs {
     fn set_from_table(
         &self,
         frame: &Frame<'_>,
-        reference: &Reference,
+        reference: &ReflectReference,
         type_index: TypeIndex,
         table: &dyn ArgTable,
-    ) -> Result<bool, CallError> {
+    ) -> Result<bool, InteropError> {
         let schema = frame.schema()?;
         let mismatch = || self.mismatch(type_index, Arg::Table(table));
         match self.type_info(type_index) {
@@ -524,7 +522,7 @@ impl Reprs {
                                 (value.write_in_place)(slot.reborrow(), arg, frame)
                             })?;
                             if !found {
-                                return Err(CallError::MissingElement { index });
+                                return Err(InteropError::MissingElement { index });
                             }
                         }
                         Ok(())
@@ -541,7 +539,7 @@ impl Reprs {
                     with_reflect_mut(frame, &element_reference, |target| {
                         target
                             .try_apply(&*value)
-                            .map_err(|error| CallError::Custom(Box::new(error)))
+                            .map_err(|error| InteropError::Custom(Box::new(error)))
                     })?;
                 }
                 Ok(true)
@@ -598,11 +596,11 @@ impl Reprs {
     fn set_list(
         &self,
         frame: &Frame<'_>,
-        reference: &Reference,
+        reference: &ReflectReference,
         type_index: TypeIndex,
         element: TypeIndex,
         table: &dyn ArgTable,
-    ) -> Result<bool, CallError> {
+    ) -> Result<bool, InteropError> {
         let schema = frame.schema()?;
         let length = table.len();
         let mismatch = || self.mismatch(type_index, Arg::Table(table));
@@ -620,7 +618,7 @@ impl Reprs {
                         None => push(target, (value.boxed)(arg, frame)?).ok_or_else(mismatch),
                     })?;
                     if !found {
-                        return Err(CallError::MissingElement { index });
+                        return Err(InteropError::MissingElement { index });
                     }
                 }
                 Ok(())
@@ -640,7 +638,7 @@ impl Reprs {
                 match slot(target, index) {
                     Some(slot) => slot
                         .try_apply(&*value)
-                        .map_err(|error| CallError::Custom(Box::new(error)))?,
+                        .map_err(|error| InteropError::Custom(Box::new(error)))?,
                     None => push(target, value).ok_or_else(mismatch)?,
                 }
             }
@@ -655,7 +653,7 @@ impl Reprs {
         frame: &Frame<'_>,
         element: TypeIndex,
         table: &dyn ArgTable,
-    ) -> Result<Vec<Box<dyn PartialReflect>>, CallError> {
+    ) -> Result<Vec<Box<dyn PartialReflect>>, InteropError> {
         let mut elements = Vec::with_capacity(table.len());
         for index in 0..table.len() {
             let found = table.with_index(index, &mut |arg| {
@@ -663,7 +661,7 @@ impl Reprs {
                 Ok(())
             })?;
             if !found {
-                return Err(CallError::MissingElement { index });
+                return Err(InteropError::MissingElement { index });
             }
         }
         Ok(elements)
@@ -676,7 +674,7 @@ impl Reprs {
         key: TypeIndex,
         value: TypeIndex,
         table: &dyn ArgTable,
-    ) -> Result<Vec<(Box<dyn PartialReflect>, Box<dyn PartialReflect>)>, CallError> {
+    ) -> Result<Vec<(Box<dyn PartialReflect>, Box<dyn PartialReflect>)>, InteropError> {
         let mut entries = Vec::new();
         table.for_each(&mut |entry_key, entry_value| {
             entries.push((
@@ -699,7 +697,7 @@ impl Reprs {
         frame: &Frame<'_>,
         type_index: TypeIndex,
         table: &dyn ArgTable,
-    ) -> Result<Box<dyn PartialReflect>, CallError> {
+    ) -> Result<Box<dyn PartialReflect>, InteropError> {
         let schema = frame.schema()?;
         let type_info = self.type_info(type_index);
         Ok(match type_info {
@@ -762,7 +760,7 @@ impl Reprs {
                         Ok(())
                     })?;
                     if !found {
-                        return Err(CallError::MissingElement { index });
+                        return Err(InteropError::MissingElement { index });
                     }
                 }
                 dynamic.set_represented_type(type_info);
@@ -777,7 +775,7 @@ impl Reprs {
                         Ok(())
                     })?;
                     if !found {
-                        return Err(CallError::MissingElement { index });
+                        return Err(InteropError::MissingElement { index });
                     }
                 }
                 dynamic.set_represented_type(type_info);
@@ -789,10 +787,10 @@ impl Reprs {
 }
 
 /// The type index of a container's element (or key) type.
-fn element_index(schema: &Schema, element: Type) -> Result<TypeIndex, CallError> {
+fn element_index(schema: &Schema, element: Type) -> Result<TypeIndex, InteropError> {
     schema
         .type_index_of(element.id())
-        .ok_or(CallError::NoTypeTable(element.path()))
+        .ok_or(InteropError::NoTypeTable(element.path()))
 }
 
 /// Whether `value` is of the concrete type of `type_index`, which lists, maps and sets take without converting
@@ -809,7 +807,7 @@ fn concrete_mut<'a>(
     schema: &Schema,
     type_index: TypeIndex,
     value: &'a mut dyn PartialReflect,
-) -> Result<PtrMut<'a>, CallError> {
+) -> Result<PtrMut<'a>, InteropError> {
     let table_type_id = table_type_id(schema, type_index);
     value
         .try_as_reflect_mut()
@@ -859,9 +857,9 @@ fn push(target: &mut dyn PartialReflect, value: Box<dyn PartialReflect>) -> Opti
 /// Runs `read` with the value `reference` reaches, as reflection, its root read-claimed meanwhile.
 pub fn with_reflect<O>(
     frame: &Frame<'_>,
-    reference: &Reference,
-    read: impl FnOnce(&dyn PartialReflect) -> Result<O, CallError>,
-) -> Result<O, CallError> {
+    reference: &ReflectReference,
+    read: impl FnOnce(&dyn PartialReflect) -> Result<O, InteropError>,
+) -> Result<O, InteropError> {
     let (world, schema) = (frame.world()?, frame.schema()?);
     let (base, place) = (reference.base(), reference.place());
     world
@@ -877,9 +875,9 @@ pub fn with_reflect<O>(
 /// Runs `write` with the value `reference` reaches, as reflection, its root write-claimed meanwhile.
 pub fn with_reflect_mut<O>(
     frame: &Frame<'_>,
-    reference: &Reference,
-    write: impl FnOnce(&mut dyn PartialReflect) -> Result<O, CallError>,
-) -> Result<O, CallError> {
+    reference: &ReflectReference,
+    write: impl FnOnce(&mut dyn PartialReflect) -> Result<O, InteropError>,
+) -> Result<O, InteropError> {
     let (world, schema) = (frame.world()?, frame.schema()?);
     let (base, place) = (reference.base(), reference.place());
     world
@@ -896,23 +894,23 @@ pub fn with_reflect_mut<O>(
 /// cloned).
 pub fn copied_value(
     frame: &Frame<'_>,
-    reference: &Reference,
-) -> Result<Box<dyn PartialReflect>, CallError> {
+    reference: &ReflectReference,
+) -> Result<Box<dyn PartialReflect>, InteropError> {
     with_reflect(frame, reference, |value| {
         value
             .reflect_clone()
             .map(|value| value.into_partial_reflect())
             .or_else(|_| value.to_dynamic())
-            .map_err(|error| CallError::Custom(Box::new(error)))
+            .map_err(|error| InteropError::Custom(Box::new(error)))
     })
 }
 
 /// Runs `write` with a pointer to the place `reference` reaches, its root write-claimed meanwhile.
 fn with_target(
     frame: &Frame<'_>,
-    reference: &Reference,
-    write: impl FnOnce(PtrMut<'_>) -> Result<(), CallError>,
-) -> Result<(), CallError> {
+    reference: &ReflectReference,
+    write: impl FnOnce(PtrMut<'_>) -> Result<(), InteropError>,
+) -> Result<(), InteropError> {
     let (world, schema) = (frame.world()?, frame.schema()?);
     let base = reference.base();
     world
@@ -938,7 +936,7 @@ fn is_none(error: &PlaceError, option_type: TypeIndex) -> bool {
 fn copied(
     frame: &Frame<'_>,
     source: ReferenceArg<'_>,
-) -> Result<Box<dyn PartialReflect>, CallError> {
+) -> Result<Box<dyn PartialReflect>, InteropError> {
     let (world, schema) = (frame.world()?, frame.schema()?);
     let (base, place) = (source.root(), source.place());
     world
@@ -950,7 +948,7 @@ fn copied(
                 .reflect_clone()
                 .map(|value| value.into_partial_reflect())
                 .or_else(|_| value.to_dynamic())
-                .map_err(|error| CallError::Custom(Box::new(error)))
+                .map_err(|error| InteropError::Custom(Box::new(error)))
         })
         .map_err(|_| ReferenceError::CannotClaim { write: false })?
 }

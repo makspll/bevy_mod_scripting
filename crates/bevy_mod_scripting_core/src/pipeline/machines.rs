@@ -7,7 +7,7 @@ use std::{
 use bevy_ecs::{event::Event, world::Mut};
 use bevy_log::trace;
 use bevy_mod_scripting_bindings::{
-    CallError, CurrentScriptAttachment, ScriptValue, WorldExtensions,
+    CurrentScriptAttachment, InteropError, ScriptValue, WorldExtensions,
 };
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_world::{WorldAccessGuard, WorldGuard};
@@ -515,7 +515,7 @@ impl<P: IntoScriptPluginParams> MachineState<P> for ContextAssigned<P> {
             Err(_) => {
                 drop(contexts_guard);
                 _ = world.write_message(ScriptErrorMessage::new(
-                    ScriptError::from(CallError::str("no context policy matched"))
+                    ScriptError::from(InteropError::str("no context policy matched"))
                         .with_language(P::LANGUAGE),
                 ))
             }

@@ -25,7 +25,7 @@ callback_labels!(OnEvent => "on_event");
 
 fn send_event(script_schema: Res<ScriptSchema>, mut writer: MessageWriter<ScriptCallbackMessage>) {
     // allocated values live as long as references to them
-    let payload = Reference::allocated(MyReflectType, &script_schema.schema).expect("the type is registered");
+    let payload = ReflectReference::allocated(MyReflectType, &script_schema.schema).expect("the type is registered");
 
     writer.write(ScriptCallbackMessage::new_for_all_scripts(
         OnEvent,
@@ -34,7 +34,7 @@ fn send_event(script_schema: Res<ScriptSchema>, mut writer: MessageWriter<Script
 }
 ```
 
-The second argument is the list of arguments the callback receives. Any registered `Reflect` type can be sent as a `Reference`, and the other `ScriptValue` variants carry plain data, i.e. `ScriptValue::Integer(5)`.
+The second argument is the list of arguments the callback receives. Any registered `Reflect` type can be sent as a `ReflectReference`, and the other `ScriptValue` variants carry plain data, i.e. `ScriptValue::Integer(5)`.
 
 Besides `new_for_all_scripts`, messages can target one script (`new_for_static_script`, `new_for_script_entity`) or each context once (`new_for_all_contexts`).
 

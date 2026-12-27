@@ -119,7 +119,7 @@ You can use this as follows:
                 let world = ctx.world()?;
                 let should_use_0_indexing = ctx.convert_to_0_indexed();
                 println!("{should_use_0_indexing} {s}");
-                Ok::<_, CallError>(())
+                Ok::<_, InteropError>(())
             },
         );
 ```
@@ -166,7 +166,7 @@ enum Speed {
 
 #[script_bindings(in_namespace = "game")]
 impl GameFunctions {
-    fn spawn(ctxt: FunctionCallContext, options: SpawnOptions) -> Result<V<Entity>, CallError> { .. }
+    fn spawn(ctxt: FunctionCallContext, options: SpawnOptions) -> Result<V<Entity>, InteropError> { .. }
 }
 ```
 
@@ -201,7 +201,7 @@ Reflection only knows concrete types (`Handle<Image>`, `Time<Virtual>`), so gene
 
 Two wrappers carry the markers in signatures:
 
-- `ValueOf<T, R>`: a value converted as `R`, a `Reference` unless given, documented as a `T`.
+- `ValueOf<T, R>`: a value converted as `R`, a `ReflectReference` unless given, documented as a `T`.
 - `TypeOf<R, A>`: a type argument converted as `R`, documented as the parameter `A`.
 
 Scripts pass types as themselves (`Transform`, as `import_namespace` gives it). Take them as:
@@ -220,7 +220,7 @@ fn get_component(
     ctxt: FunctionCallContext,
     entity: V<Entity>,
     registration: TypeOf<ComponentType, A>,
-) -> Result<Option<ValueOf<A>>, CallError>
+) -> Result<Option<ValueOf<A>>, InteropError>
 ```
 
 ```lua
@@ -266,7 +266,7 @@ app.register_type::<M>()
 
 ## Fallible functions
 
-Functions return `Result<T, CallError>` to raise an error in the script. `CallError::str` and `CallError::string` make one from a message, `CallError::external` wraps any other error.
+Functions return `Result<T, InteropError>` to raise an error in the script. `InteropError::str` and `InteropError::string` make one from a message, `InteropError::external` wraps any other error.
 
 ## Reserved Functions
 
@@ -302,9 +302,9 @@ The type in the `impl` block you apply `script_bindings` to (or the one passed t
 |----------------------|--------------|----------|
 | `impl MyType` | `MyType` values and the `MyType` type, as imported from its namespace | whatever you declare |
 | `impl Marker`, `in_namespace = "my_game"` | the namespace, i.e. `import_namespace("my_game")` | whatever you declare |
-| `impl Marker`, `on_values` | every value of the types the group applies to, after their own functions | the value (`Reference`) |
+| `impl Marker`, `on_values` | every value of the types the group applies to, after their own functions | the value (`ReflectReference`) |
 | `impl Marker`, `on_types` | every type the group applies to, after its own functions and variants | the type (`TypeIndex`), filled in automatically |
-| `impl Marker`, `on_variants` | every variant of the enums the group applies to | the variant (`EnumVariant`), filled in automatically |
+| `impl Marker`, `on_variants` | every variant of the enums the group applies to | the variant (`EnumVariantRef`), filled in automatically |
 
 The marker is any type of yours naming the functions, i.e. `pub enum AssetFunctions {}`; it never becomes a script type.
 
@@ -317,14 +317,14 @@ pub enum AssetFunctions {}
 
 #[script_bindings(on_types(applies_to = ReflectAsset))]
 impl AssetFunctions {
-    fn load(ctxt: FunctionCallContext, asset_type: TypeOf<TypeIndex, A>, path: String) -> Result<ValueOf<Handle<A>>, CallError> { .. }
+    fn load(ctxt: FunctionCallContext, asset_type: TypeOf<TypeIndex, A>, path: String) -> Result<ValueOf<Handle<A>>, InteropError> { .. }
 }
 
 fn is_list(registration: &TypeRegistration) -> bool { .. }
 
 #[script_bindings(on_values(applies_if = is_list))]
 impl ListFunctions {
-    fn push(ctxt: FunctionCallContext, list: Reference, value: ScriptValue) -> Result<(), CallError> { .. }
+    fn push(ctxt: FunctionCallContext, list: ReflectReference, value: ScriptValue) -> Result<(), InteropError> { .. }
 }
 ```
 
@@ -340,7 +340,7 @@ The `new` constructor is a group, see [Constructing Arbitrary Types](../Scriptin
 
 #### Signatures which depend on the type
 
-A group function's signature can refer to the type it is bound to, using the placeholder types `SelfValue` (a value of the type) and `SelfFields` (a table of the type's fields).
+A group function's signature can refer to the type it is bound to, using the placeholder types `BoundValue` (a value of the type) and `BoundFields` (a table of the type's fields).
 Wherever the function is bound to a type, these are replaced with the type, so the documentation and the Lua language server files show, for example, `MyStruct.new(payload: MyStruct.Fields): MyStruct` rather than a generic table and reference.
 The same placeholders work for groups on variants, which are bound to each variant of each enum when the LAD file is built (as functions in the `Variant` namespace). Placeholders left unbound are documented as what they are at runtime, a `ReflectReference` and a table.
 

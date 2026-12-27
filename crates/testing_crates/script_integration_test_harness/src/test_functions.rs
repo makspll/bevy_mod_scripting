@@ -7,19 +7,14 @@ use ::{
     bevy_app::App,
     bevy_asset::Assets,
     bevy_ecs::{
-        change_detection::Mut,
-        component::Component,
-        entity::Entity,
-        reflect::ReflectComponent,
-        resource::Resource,
-        schedule::Schedules,
-        world::World,
+        change_detection::Mut, component::Component, entity::Entity, reflect::ReflectComponent,
+        resource::Resource, schedule::Schedules, world::World,
     },
     bevy_reflect::Reflect,
 };
 use bevy_mod_scripting_bindings::{
-    Arg, CallError, Callable, FunctionCallContext, R, Reference, ScriptValue, TypeIndex, V,
-    WorldExtensions, function::namespace::NamespaceBuilder, globals::core::WORLD_NAMESPACE,
+    Arg, Callable, FunctionCallContext, InteropError, R, ReflectReference, ScriptValue, TypeIndex,
+    V, WorldExtensions, function::namespace::NamespaceBuilder, globals::core::WORLD_NAMESPACE,
 };
 use bevy_system_reflection::{ReflectSchedule, ReflectSystemGraph};
 use rand::{Rng, SeedableRng};
@@ -51,10 +46,10 @@ struct MockResource;
 enum TestUtils {}
 
 /// The type index of `T`.
-fn type_index<T: 'static>(ctxt: FunctionCallContext) -> Result<TypeIndex, CallError> {
+fn type_index<T: 'static>(ctxt: FunctionCallContext) -> Result<TypeIndex, InteropError> {
     ctxt.schema()?
         .type_index_of(std::any::TypeId::of::<T>())
-        .ok_or(CallError::NoTypeTable(std::any::type_name::<T>()))
+        .ok_or(InteropError::NoTypeTable(std::any::type_name::<T>()))
 }
 
 pub fn register_test_functions(app: &mut App) {
@@ -91,7 +86,7 @@ pub fn register_test_functions(app: &mut App) {
                             .map(|entity| entity.archetype().id().index())
                             .ok()
                     })?
-                    .ok_or_else(|| CallError::string(format!("missing entity: {}", *entity)))
+                    .ok_or_else(|| InteropError::string(format!("missing entity: {}", *entity)))
             },
         )
         .register(
@@ -126,7 +121,7 @@ pub fn register_test_functions(app: &mut App) {
                 let result = f.call(s.frame(), &no_args, &mut ScriptValue::Unit);
                 let err = match result {
                     Ok(_) => {
-                        return Err(CallError::str(
+                        return Err(InteropError::str(
                             "Expected function to throw error, but it did not.",
                         ));
                     }
@@ -137,7 +132,7 @@ pub fn register_test_functions(app: &mut App) {
                 if regex.is_match(&err) {
                     Ok(())
                 } else {
-                    Err(CallError::string(format!(
+                    Err(InteropError::string(format!(
                         "Expected error message to match the regex: \n{}\n\nBut got:\n{}",
                         regex.as_str(),
                         err
@@ -200,7 +195,10 @@ pub fn register_test_functions(app: &mut App) {
         )
         .register(
             "create_test_asset",
-            |s: FunctionCallContext, value: i32, name: String| -> Result<Reference, CallError> {
+            |s: FunctionCallContext,
+             value: i32,
+             name: String|
+             -> Result<ReflectReference, InteropError> {
                 let world = s.world()?;
                 let test_asset = TestAsset::new(value, name);
                 let handle = world.with_resource_mut(|mut assets: Mut<Assets<TestAsset>>| {
@@ -217,18 +215,19 @@ fn assert_on_schedule_graph(
     schedule: &ReflectSchedule,
     failure_message: String,
     check: impl FnOnce(&ReflectSystemGraph) -> Result<bool, String>,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     let world = ctx.world()?;
     let holds = world.with_resource(|schedules: &Schedules| {
         let sched = schedules
             .get(*schedule.label())
-            .ok_or_else(|| CallError::missing_schedule(schedule.identifier()))?;
-        check(&bevy_system_reflection::schedule_to_reflect_graph(sched)).map_err(CallError::string)
+            .ok_or_else(|| InteropError::missing_schedule(schedule.identifier()))?;
+        check(&bevy_system_reflection::schedule_to_reflect_graph(sched))
+            .map_err(InteropError::string)
     })??;
     if holds {
         Ok(())
     } else {
-        Err(CallError::string(format!(
+        Err(InteropError::string(format!(
             "{failure_message} in schedule `{}`",
             schedule.identifier()
         )))

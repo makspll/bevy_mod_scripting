@@ -7,7 +7,7 @@ use bevy_color::{
 };
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    CallError, {M, R, V},
+    InteropError, {M, R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -240,10 +240,10 @@ impl Color {
     }
 
     /// A color from a hex string such as `"#ff8800"` or `"#ff880080"`, or an error if the string is not valid hex.
-    fn hex(hex: String) -> Result<V<Color>, CallError> {
+    fn hex(hex: String) -> Result<V<Color>, InteropError> {
         Srgba::hex(&hex)
             .map(|c| V(Color::Srgba(c)))
-            .map_err(|e| CallError::string(format!("invalid hex color `{hex}`: {e}")))
+            .map_err(|e| InteropError::string(format!("invalid hex color `{hex}`: {e}")))
     }
 
     /// A named CSS color such as `"rebecca_purple"` (case-insensitive), or nil if there is no color with that name.

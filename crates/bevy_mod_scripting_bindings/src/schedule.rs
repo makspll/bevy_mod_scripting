@@ -168,5 +168,4 @@ mod tests {
             "bevy_mod_scripting_bindings::schedule::tests::test_system"
         );
     }
-
 }

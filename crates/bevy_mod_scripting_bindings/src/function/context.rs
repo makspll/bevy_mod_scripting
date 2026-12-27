@@ -1,9 +1,9 @@
 //! [`FunctionCallContext`]: what a function asks the call for, besides its arguments.
 
-use crate::{PartialReflectExt, Reference};
+use crate::{PartialReflectExt, ReflectReference};
 use bevy_asset::{ReflectHandle, UntypedHandle};
 use bevy_mod_scripting_call::{
-    Args, CallAccess, CallError, CallParam, Frame, IntoSink, Reprs, ScriptTypeDescriptor,
+    Args, CallAccess, CallParam, Frame, InteropError, IntoSink, Reprs, ScriptTypeDescriptor,
     with_reflect,
 };
 use bevy_mod_scripting_schema::Schema;
@@ -15,7 +15,7 @@ use std::any::TypeId;
 /// The call's frame, injected (scripts don't pass it): the world and the schema references are walked with.
 ///
 /// ```rust,ignore
-/// fn spawn(ctxt: FunctionCallContext) -> Result<V<Entity>, CallError> {
+/// fn spawn(ctxt: FunctionCallContext) -> Result<V<Entity>, InteropError> {
 ///     Ok(V(ctxt.world()?.spawn()?))
 /// }
 /// ```
@@ -30,18 +30,18 @@ impl<'s> FunctionCallContext<'s> {
         Self { frame }
     }
 
-    /// The world, or [`CallError::NoWorld`].
-    pub fn world(&self) -> Result<WorldGuard<'s>, CallError> {
+    /// The world, or [`InteropError::NoWorld`].
+    pub fn world(&self) -> Result<WorldGuard<'s>, InteropError> {
         self.frame.world().cloned()
     }
 
-    /// The schema, or [`CallError::NoSchema`].
-    pub fn schema(&self) -> Result<&'s Schema, CallError> {
+    /// The schema, or [`InteropError::NoSchema`].
+    pub fn schema(&self) -> Result<&'s Schema, InteropError> {
         self.frame.schema()
     }
 
     /// How values cross into scripts, to convert them with.
-    pub fn reprs(&self) -> Result<&'s Reprs, CallError> {
+    pub fn reprs(&self) -> Result<&'s Reprs, InteropError> {
         self.frame.reprs()
     }
 
@@ -56,7 +56,7 @@ impl<'s> FunctionCallContext<'s> {
     }
 
     /// `value` converted as a function would return it, kept as a [`ScriptValue`] (i.e. to put it in a table).
-    pub fn to_script_value<T: IntoSink>(&self, value: T) -> Result<ScriptValue, CallError> {
+    pub fn to_script_value<T: IntoSink>(&self, value: T) -> Result<ScriptValue, InteropError> {
         // SAFETY: resolved against the frame's schema
         unsafe {
             let resolved = T::resolve(self.schema()?)?;
@@ -72,51 +72,57 @@ impl<'s> FunctionCallContext<'s> {
         &self,
         type_id: TypeId,
         value: &ScriptValue,
-    ) -> Result<Box<dyn PartialReflect>, CallError> {
+    ) -> Result<Box<dyn PartialReflect>, InteropError> {
         let type_index = self
             .schema()?
             .type_index_of(type_id)
-            .ok_or(CallError::NoTypeTable("a value passed by a script"))?;
+            .ok_or(InteropError::NoTypeTable("a value passed by a script"))?;
         let reprs = self.reprs()?;
         let mut boxed = None;
         value.with_arg(&mut |arg| {
             boxed = Some(reprs.boxed(self.frame, type_index, arg)?);
             Ok(())
         })?;
-        boxed.ok_or(CallError::str("value not lent"))
+        boxed.ok_or(InteropError::str("value not lent"))
     }
 
     /// Allocates `value` for scripts, made concrete first if it's a dynamic stand-in (a `DynamicStruct`).
-    pub fn allocate(&self, value: Box<dyn PartialReflect>) -> Result<Reference, CallError> {
+    pub fn allocate(
+        &self,
+        value: Box<dyn PartialReflect>,
+    ) -> Result<ReflectReference, InteropError> {
         let value = match value.try_into_reflect() {
             Ok(value) => value.into_partial_reflect(),
             Err(dynamic) => <dyn PartialReflect>::from_reflect(dynamic.as_ref(), self.world()?)?
                 .into_partial_reflect(),
         };
-        Ok(Reference::allocated_boxed(value, self.schema()?)?)
+        Ok(ReflectReference::allocated_boxed(value, self.schema()?)?)
     }
 
     /// The handle `reference` points to, of any asset type, through its [`ReflectHandle`] type data.
-    pub fn asset_handle(&self, reference: &Reference) -> Result<UntypedHandle, CallError> {
+    pub fn asset_handle(
+        &self,
+        reference: &ReflectReference,
+    ) -> Result<UntypedHandle, InteropError> {
         let world = self.world()?;
         let type_registry = world.type_registry();
         with_reflect(self.frame, reference, |value| {
             let value = value.try_as_reflect().ok_or_else(|| {
-                CallError::str("an asset handle must be a reflected value, not a dynamic one")
+                InteropError::str("an asset handle must be a reflected value, not a dynamic one")
             })?;
             let handle_type_id = value.as_any().type_id();
             let type_registry = type_registry.read();
             let reflect_handle = type_registry
                 .get_type_data::<ReflectHandle>(handle_type_id)
                 .ok_or_else(|| {
-                    CallError::missing_type_data(value.reflect_type_path(), "ReflectHandle")
+                    InteropError::missing_type_data(value.reflect_type_path(), "ReflectHandle")
                         .with_context(
                             "ensure the asset is registered with `App::register_asset_reflect`",
                         )
                 })?;
             reflect_handle
                 .downcast_handle_untyped(value.as_any())
-                .ok_or_else(|| CallError::str("not an asset handle"))
+                .ok_or_else(|| InteropError::str("not an asset handle"))
         })
     }
 }
@@ -125,7 +131,7 @@ impl CallParam for FunctionCallContext<'_> {
     type Item<'s> = FunctionCallContext<'s>;
     type Resolved = ();
 
-    unsafe fn resolve(_: &Schema, _: &mut CallAccess) -> Result<(), CallError> {
+    unsafe fn resolve(_: &Schema, _: &mut CallAccess) -> Result<(), InteropError> {
         Ok(())
     }
 
@@ -136,7 +142,7 @@ impl CallParam for FunctionCallContext<'_> {
         _: (),
         frame: &'s Frame<'s>,
         _: Option<&'s CallScope<'_>>,
-    ) -> Result<FunctionCallContext<'s>, CallError> {
+    ) -> Result<FunctionCallContext<'s>, InteropError> {
         Ok(FunctionCallContext { frame })
     }
 

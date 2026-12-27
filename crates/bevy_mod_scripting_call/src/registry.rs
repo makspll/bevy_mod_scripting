@@ -6,7 +6,7 @@
 //! after:   append only                              Functions::append
 //! ```
 
-use crate::{CallError, Callable, IntoCallable, Signature};
+use crate::{Callable, InteropError, IntoCallable, Signature};
 use bevy_mod_scripting_schema::{FunctionId, Member, MemberKey, Schema, TypeIndex};
 use bevy_platform::collections::HashMap;
 use bevy_reflect::{TypeRegistration, TypeRegistry};
@@ -183,7 +183,11 @@ impl FunctionRegistry {
                     if let Some(type_index) = schema.type_index_of(type_id) {
                         schema.insert_method(type_index, function.name.clone(), id);
                         let symbol = schema.symbols_mut().intern(function.name.clone());
-                        schema.insert_vacant(type_index, MemberKey::Static(symbol), Member::Method(id));
+                        schema.insert_vacant(
+                            type_index,
+                            MemberKey::Static(symbol),
+                            Member::Method(id),
+                        );
                     }
                 }
                 FunctionScope::Group(marker) => match frozen.groups.get(&marker) {
@@ -198,12 +202,15 @@ impl FunctionRegistry {
             .type_tables()
             .iter()
             .flat_map(|table| {
-                table.members.iter().filter_map(|(key, member)| match (key, member) {
-                    (MemberKey::Name(name), Member::Variant { .. }) => {
-                        Some((table.type_index, MemberKey::Static(*name), member.clone()))
-                    }
-                    _ => None,
-                })
+                table
+                    .members
+                    .iter()
+                    .filter_map(|(key, member)| match (key, member) {
+                        (MemberKey::Name(name), Member::Variant { .. }) => {
+                            Some((table.type_index, MemberKey::Static(*name), member.clone()))
+                        }
+                        _ => None,
+                    })
             })
             .collect();
         for (type_index, key, member) in variants {
@@ -222,10 +229,15 @@ impl FunctionRegistry {
                 .type_tables()
                 .iter()
                 .filter(|table| {
-                    let registration = table.type_id().and_then(|type_id| type_registry.get(type_id));
+                    let registration = table
+                        .type_id()
+                        .and_then(|type_id| type_registry.get(type_id));
                     group.accepts(registration)
                         && (group.receiver != Receiver::Variant
-                            || table.members.iter().any(|(_, member)| matches!(member, Member::Variant { .. })))
+                            || table
+                                .members
+                                .iter()
+                                .any(|(_, member)| matches!(member, Member::Variant { .. })))
                 })
                 .map(|table| table.type_index)
                 .collect();
@@ -272,7 +284,7 @@ pub enum RegistryError {
         /// The function
         name: Cow<'static, str>,
         /// Why
-        error: CallError,
+        error: InteropError,
     },
     /// A function is in a [`FunctionScope::Group`] no group was registered for
     NoGroup(Cow<'static, str>),
@@ -303,7 +315,10 @@ impl fmt::Display for RegistryError {
             ),
             RegistryError::Unresolved { name, error } => write!(f, "{name}: {error}"),
             RegistryError::NoGroup(name) => {
-                write!(f, "{name}: registered in a group, but the group wasn't registered")
+                write!(
+                    f,
+                    "{name}: registered in a group, but the group wasn't registered"
+                )
             }
             RegistryError::GroupConflict {
                 name,

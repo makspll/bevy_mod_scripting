@@ -10,7 +10,7 @@ use bevy_asset::AssetPath;
 use bevy_ecs::world::{Mut, WorldId};
 use bevy_log::trace;
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::{CallError, FunctionScope, ScriptValue, WorldExtensions};
+use bevy_mod_scripting_bindings::{FunctionScope, InteropError, ScriptValue, WorldExtensions};
 use bevy_mod_scripting_core::{
     IntoScriptPluginParams, ScriptingPlugin,
     callbacks::ScriptCallbacks,
@@ -183,7 +183,7 @@ fn load_lua_content_into_context(
     context_key: &ScriptAttachment,
     content: &[u8],
     world_id: WorldId,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     let config = LuaScriptingPlugin::readonly_configuration(world_id);
     let initializers = config.context_initialization_callbacks;
     let pre_handling_initializers = config.pre_handling_callbacks;
@@ -218,7 +218,7 @@ pub fn lua_context_load(
     context_key: &ScriptAttachment,
     content: &[u8],
     world_id: WorldId,
-) -> Result<LuaContext, CallError> {
+) -> Result<LuaContext, InteropError> {
     #[cfg(feature = "unsafe_lua_modules")]
     let mut context = LuaContext(unsafe { Lua::unsafe_new() });
     #[cfg(not(feature = "unsafe_lua_modules"))]
@@ -248,7 +248,7 @@ pub fn lua_context_reload(
     content: &[u8],
     old_ctxt: &mut LuaContext,
     world_id: WorldId,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     load_lua_content_into_context(old_ctxt, context_key, content, world_id)?;
     Ok(())
 }
@@ -262,7 +262,7 @@ pub fn lua_handler(
     callback_label: &CallbackLabel,
     context: &mut LuaContext,
     world_id: WorldId,
-) -> Result<ScriptValue, CallError> {
+) -> Result<ScriptValue, InteropError> {
     let config = LuaScriptingPlugin::readonly_configuration(world_id);
 
     config
@@ -297,14 +297,14 @@ pub fn lua_handler(
     from_lua(&out)
 }
 
-/// A trait to convert between mlua::Error and CallError
+/// A trait to convert between mlua::Error and InteropError
 pub trait IntoInteropError {
-    /// Convert into CallError
-    fn to_bms_error(self) -> CallError;
+    /// Convert into InteropError
+    fn to_bms_error(self) -> InteropError;
 }
 
 impl IntoInteropError for mlua::Error {
-    fn to_bms_error(self) -> CallError {
+    fn to_bms_error(self) -> InteropError {
         match self {
             mlua::Error::CallbackError { traceback, cause }
                 if matches!(cause.as_ref(), mlua::Error::ExternalError(_)) =>
@@ -315,25 +315,25 @@ impl IntoInteropError for mlua::Error {
             // a busy context is retried by the caller, which tells it apart by its kind
             mlua::Error::ExternalError(ref error)
                 if error
-                    .downcast_ref::<CallError>()
-                    .is_some_and(CallError::is_context_busy) =>
+                    .downcast_ref::<InteropError>()
+                    .is_some_and(InteropError::is_context_busy) =>
             {
-                CallError::context_busy(error.to_string())
+                InteropError::context_busy(error.to_string())
             }
-            e => CallError::external(e),
+            e => InteropError::external(e),
         }
     }
 }
 
-/// A trait to convert between CallError and mlua::Error
+/// A trait to convert between InteropError and mlua::Error
 pub trait IntoMluaError {
     /// Convert into mlua::Error
     fn to_lua_error(self) -> mlua::Error;
 }
 
-impl<T: Into<CallError>> IntoMluaError for T {
+impl<T: Into<InteropError>> IntoMluaError for T {
     fn to_lua_error(self) -> mlua::Error {
-        let error: CallError = self.into();
+        let error: InteropError = self.into();
         mlua::Error::external(error)
     }
 }
@@ -416,7 +416,7 @@ mod test {
     #[test]
     fn allocated_values_holding_lua_values_can_be_freed_by_lua_gc() {
         use bevy_ecs::{reflect::AppTypeRegistry, world::World};
-        use bevy_mod_scripting_bindings::{Reference, ScriptSchema};
+        use bevy_mod_scripting_bindings::{ReflectReference, ScriptSchema};
         use bindings::reference::LuaReflectReference;
         use mlua::IntoLua;
 
@@ -438,7 +438,7 @@ mod test {
                 .create_function(move |_, ()| Ok(std::sync::Arc::strong_count(&captured)))
                 .unwrap();
             let value = from_lua(&Value::Function(function)).unwrap();
-            let reference = Reference::allocated(value, &schema).unwrap();
+            let reference = ReflectReference::allocated(value, &schema).unwrap();
             let userdata = LuaReflectReference(reference).into_lua(&lua).unwrap();
             lua.globals().set("held", userdata).unwrap();
             lua.globals().set("held", Value::Nil).unwrap();

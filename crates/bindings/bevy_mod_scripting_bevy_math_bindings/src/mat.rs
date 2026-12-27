@@ -4,7 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use bevy_mod_scripting_bindings::{
-    CallError, {R, UnionV, Union, V},
+    InteropError, {R, Union, UnionV, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -52,17 +52,19 @@ impl Mat3 {
     }
 
     /// The column at `index`, starting from `0`. Errors if `index` is out of range.
-    fn col(_self: R<Mat3>, index: usize) -> Result<V<Vec3>, CallError> {
+    fn col(_self: R<Mat3>, index: usize) -> Result<V<Vec3>, InteropError> {
         if index > 2 {
-            return Err(CallError::str("column index out of range, expected 0 to 2"));
+            return Err(InteropError::str(
+                "column index out of range, expected 0 to 2",
+            ));
         }
         Ok(V(_self.col(index)))
     }
 
     /// The row at `index`, starting from `0`. Errors if `index` is out of range.
-    fn row(_self: R<Mat3>, index: usize) -> Result<V<Vec3>, CallError> {
+    fn row(_self: R<Mat3>, index: usize) -> Result<V<Vec3>, InteropError> {
         if index > 2 {
-            return Err(CallError::str("row index out of range, expected 0 to 2"));
+            return Err(InteropError::str("row index out of range, expected 0 to 2"));
         }
         Ok(V(_self.row(index)))
     }
@@ -83,10 +85,7 @@ impl Mat3 {
     }
 
     /// Multiplies by a matrix, or transforms a vector, or scales every component by a number.
-    fn mul(
-        _self: R<Mat3>,
-        rhs: Union<R<Mat3>, Union<R<Vec3>, f32>>,
-    ) -> UnionV<V<Mat3>, V<Vec3>> {
+    fn mul(_self: R<Mat3>, rhs: Union<R<Mat3>, Union<R<Vec3>, f32>>) -> UnionV<V<Mat3>, V<Vec3>> {
         match rhs.into_left() {
             Ok(m) => UnionV::new_left(V(*_self * *m)),
             Err(rest) => match rest.into_left() {
@@ -184,17 +183,19 @@ impl Mat4 {
     }
 
     /// The column at `index`, starting from `0`. Errors if `index` is out of range.
-    fn col(_self: R<Mat4>, index: usize) -> Result<V<Vec4>, CallError> {
+    fn col(_self: R<Mat4>, index: usize) -> Result<V<Vec4>, InteropError> {
         if index > 3 {
-            return Err(CallError::str("column index out of range, expected 0 to 3"));
+            return Err(InteropError::str(
+                "column index out of range, expected 0 to 3",
+            ));
         }
         Ok(V(_self.col(index)))
     }
 
     /// The row at `index`, starting from `0`. Errors if `index` is out of range.
-    fn row(_self: R<Mat4>, index: usize) -> Result<V<Vec4>, CallError> {
+    fn row(_self: R<Mat4>, index: usize) -> Result<V<Vec4>, InteropError> {
         if index > 3 {
-            return Err(CallError::str("row index out of range, expected 0 to 3"));
+            return Err(InteropError::str("row index out of range, expected 0 to 3"));
         }
         Ok(V(_self.row(index)))
     }
@@ -215,10 +216,7 @@ impl Mat4 {
     }
 
     /// Multiplies by a matrix, or transforms a vector, or scales every component by a number.
-    fn mul(
-        _self: R<Mat4>,
-        rhs: Union<R<Mat4>, Union<R<Vec4>, f32>>,
-    ) -> UnionV<V<Mat4>, V<Vec4>> {
+    fn mul(_self: R<Mat4>, rhs: Union<R<Mat4>, Union<R<Vec4>, f32>>) -> UnionV<V<Mat4>, V<Vec4>> {
         match rhs.into_left() {
             Ok(m) => UnionV::new_left(V(*_self * *m)),
             Err(rest) => match rest.into_left() {

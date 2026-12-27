@@ -14,7 +14,7 @@ local function strip_alloc_ids(s)
 end
 
 local expected_vec3_debug = [[
- Reference {
+ ReflectReference {
     base: Owned(
         ReflectAllocationId(*anything*),
     ),
@@ -35,7 +35,7 @@ end
 local test_resource = assert(world.get_resource(world.get_type_by_name("test_utils::test_data::TestResource")))
 
 local expected_test_resource_debug = [[
-Reference {
+ReflectReference {
     base: Resource(
         ComponentId(
             test_utils::test_data::TestResource,

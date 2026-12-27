@@ -19,14 +19,14 @@ pub fn type_index_of<T: 'static>(schema: &Schema) -> Result<TypeIndex, Reference
 }
 
 /// A reference to a value in the world, owned: what scripts keep. Its place always starts at the root's type, so
-/// reading it is sound; places only grow through [`Reference::field`] and [`Reference::element`], which keep that.
+/// reading it is sound; places only grow through [`ReflectReference::field`] and [`ReflectReference::element`], which keep that.
 #[derive(Clone, Debug)]
-pub struct Reference {
+pub struct ReflectReference {
     base: ReflectBase,
     place: Place,
 }
 
-impl Reference {
+impl ReflectReference {
     /// A reference to the value `place` reaches from `base`.
     ///
     /// # Safety
@@ -44,7 +44,7 @@ impl Reference {
         })
     }
 
-    /// Allocates a boxed value, see [`Reference::allocated`]. Its type is its concrete one: a dynamic stand-in (a
+    /// Allocates a boxed value, see [`ReflectReference::allocated`]. Its type is its concrete one: a dynamic stand-in (a
     /// `DynamicStruct`) is referenced as one, not as the type it represents.
     pub fn allocated_boxed(
         value: Box<dyn PartialReflect>,
@@ -132,7 +132,6 @@ impl Reference {
             .ok_or(ReferenceError::Unregistered(std::any::type_name::<T>()))?;
         Ok((type_index, component_id))
     }
-
 
     /// The asset of `handle`, whose assets are of the Rust type `type_id`, in its `Assets` resource.
     ///

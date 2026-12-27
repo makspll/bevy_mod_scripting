@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use bevy_mod_scripting_call::{Arg, Bound, CallError, EnumVariant, Frame};
-use bevy_mod_scripting_reference::Reference;
+use bevy_mod_scripting_call::{Arg, Bound, EnumVariantRef, Frame, InteropError};
+use bevy_mod_scripting_reference::ReflectReference;
 use bevy_mod_scripting_schema::{
     ElementKey, FunctionId, Member, MemberKey, Symbol, TypeIndex, TypeTable,
 };
@@ -21,7 +21,7 @@ pub enum LookupOn {
     /// The type itself: `Vec3.name`
     Type(TypeIndex),
     /// A variant: `Shape.Rect.name`
-    Variant(EnumVariant),
+    Variant(EnumVariantRef),
 }
 
 /// What a name is in a script, see [`lookup`].
@@ -37,7 +37,7 @@ pub enum ScriptMember {
         bound: Bound,
     },
     /// A variant of an enum: `Option.None`
-    Variant(EnumVariant),
+    Variant(EnumVariantRef),
 }
 
 /// What `name` is on `on`:
@@ -71,9 +71,9 @@ pub fn members_on(
         .flat_map(|table| table.members.iter())
         .filter_map(move |(key, member)| {
             let name = match *key {
-                MemberKey::Name(name) | MemberKey::Static(name) | MemberKey::VariantStatic(name) => {
-                    name
-                }
+                MemberKey::Name(name)
+                | MemberKey::Static(name)
+                | MemberKey::VariantStatic(name) => name,
                 _ => return None,
             };
             Some((name, script_member(on, *key, member)?))
@@ -88,12 +88,14 @@ fn script_member(on: LookupOn, key: MemberKey, member: &Member) -> Option<Script
         | (LookupOn::Type(_), MemberKey::Static(_), Member::Method(function)) => {
             Some(ScriptMember::Function(*function))
         }
-        (LookupOn::Type(type_index), MemberKey::Static(_), Member::Variant { variant_index, .. }) => {
-            Some(ScriptMember::Variant(EnumVariant {
-                type_index,
-                variant_index: *variant_index,
-            }))
-        }
+        (
+            LookupOn::Type(type_index),
+            MemberKey::Static(_),
+            Member::Variant { variant_index, .. },
+        ) => Some(ScriptMember::Variant(EnumVariantRef {
+            type_index,
+            variant_index: *variant_index,
+        })),
         (LookupOn::Type(type_index), MemberKey::Static(_), Member::Shared(function)) => {
             Some(ScriptMember::Shared {
                 function: *function,
@@ -115,7 +117,7 @@ pub enum Indexed {
     /// A method of the value's type, which the language calls on the value: `v:length()`
     Function(FunctionId),
     /// A field or an element of the value, read with [`crate::Reprs::get`], written with [`crate::Reprs::set`]
-    Value(Reference),
+    Value(ReflectReference),
 }
 
 /// Indexes `reference` with `key` (`v.x`, `v[1]`, `m["k"]`), the same for every language:
@@ -125,13 +127,13 @@ pub enum Indexed {
 /// - anything else is a key of a map
 pub fn index(
     frame: &Frame<'_>,
-    reference: &Reference,
+    reference: &ReflectReference,
     key: Arg<'_>,
-) -> Result<Indexed, CallError> {
+) -> Result<Indexed, InteropError> {
     let schema = frame.schema()?;
     let table = schema
         .type_table(reference.place().end_type())
-        .ok_or(CallError::NoTypeTable("an indexed value"))?;
+        .ok_or(InteropError::NoTypeTable("an indexed value"))?;
     let member_key = match key {
         Arg::Str(name) => schema.symbols().symbol_of(name).map(MemberKey::Name),
         Arg::Integer(position) => position
@@ -150,22 +152,28 @@ pub fn index(
 }
 
 /// `key` as a key of the elements of `table`'s type: a position in a list or array, a value of a map's key type.
-fn element_key(frame: &Frame<'_>, table: &TypeTable, key: Arg<'_>) -> Result<ElementKey, CallError> {
+fn element_key(
+    frame: &Frame<'_>,
+    table: &TypeTable,
+    key: Arg<'_>,
+) -> Result<ElementKey, InteropError> {
     let Some(Member::Element(access)) = table.member(MemberKey::Element) else {
-        return Err(CallError::string(format!("no member {key:?}")));
+        return Err(InteropError::string(format!("no member {key:?}")));
     };
     let Some(key_type) = access.key_type else {
         let position = match key {
             Arg::Integer(position) => position,
             Arg::Float(position) if position.fract() == 0.0 => position as i64,
-            _ => return Err(CallError::mismatch::<usize>(key.kind())),
+            _ => return Err(InteropError::mismatch::<usize>(key.kind())),
         };
         let first = frame.one_indexed() as i64;
         return position
             .checked_sub(first)
             .and_then(|position| usize::try_from(position).ok())
             .map(ElementKey::Position)
-            .ok_or_else(|| CallError::invalid_index(position, format!("positions start at {first}")));
+            .ok_or_else(|| {
+                InteropError::invalid_index(position, format!("positions start at {first}"))
+            });
     };
     let key = frame.reprs()?.boxed(frame, key_type, key)?;
     Ok(ElementKey::Key(Arc::from(key)))

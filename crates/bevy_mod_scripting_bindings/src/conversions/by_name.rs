@@ -3,7 +3,7 @@
 use std::ops::Deref;
 
 use bevy_mod_scripting_call::{
-    Arg, CallError, Frame, FromArg, IntoSink, ScriptTypeDescriptor, Sink, V,
+    Arg, Frame, FromArg, InteropError, IntoSink, ScriptTypeDescriptor, Sink, V,
 };
 use bevy_mod_scripting_schema::{Member, MemberKey, Schema, TypeIndex};
 use bevy_reflect::{
@@ -99,7 +99,7 @@ impl<E: Enum + FromReflect + Typed> FromArg for ByName<E> {
     /// `E`'s, for names and references to a value of `E`
     type Resolved = TypeIndex;
 
-    unsafe fn resolve(schema: &Schema) -> Result<TypeIndex, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<TypeIndex, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { <V<E> as FromArg>::resolve(schema) }
     }
@@ -108,7 +108,7 @@ impl<E: Enum + FromReflect + Typed> FromArg for ByName<E> {
         arg: Arg<'_>,
         type_index: TypeIndex,
         frame: &Frame<'_>,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         let name = match arg {
             Arg::Str(name) => name,
             Arg::Reference(_) => {
@@ -116,11 +116,11 @@ impl<E: Enum + FromReflect + Typed> FromArg for ByName<E> {
                 return unsafe { <V<E> as FromArg>::from_arg(arg, type_index, frame) }
                     .map(|value| ByName(value.into_inner()));
             }
-            arg => return Err(CallError::mismatch::<E>(arg.kind())),
+            arg => return Err(InteropError::mismatch::<E>(arg.kind())),
         };
         let Some(variant) = unit_variant_named::<E>(frame.schema()?, type_index, name) else {
             // listed when shown: a union tries the next kind on this error
-            return Err(CallError::Custom(Box::new(NotAName {
+            return Err(InteropError::Custom(Box::new(NotAName {
                 name: name.into(),
                 of: E::type_info(),
             })));
@@ -129,7 +129,7 @@ impl<E: Enum + FromReflect + Typed> FromArg for ByName<E> {
         E::from_reflect(&DynamicEnum::new(variant.name(), DynamicVariant::Unit))
             .map(ByName)
             .ok_or_else(|| {
-                CallError::message(format!(
+                InteropError::message(format!(
                     "the `{}` variant of `{}` could not be built",
                     variant.name(),
                     E::type_path()
@@ -145,7 +145,12 @@ impl<E: Enum + FromReflect + Typed> FromArg for ByName<E> {
 impl<E: Enum + Typed> IntoSink for ByName<E> {
     bevy_mod_scripting_call::nothing_to_resolve!();
 
-    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        _: &Frame<'_>,
+    ) -> Result<(), InteropError> {
         sink.str(self.0.variant_name());
         Ok(())
     }

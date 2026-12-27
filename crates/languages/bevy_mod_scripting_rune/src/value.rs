@@ -6,9 +6,9 @@ use std::{any::Any as StdAny, sync::Arc};
 use bevy_platform::collections::HashMap;
 
 use bevy_mod_scripting_bindings::{
-    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, CallError, Callable, EnumVariant, Frame,
-    FromArg, FunctionId, ListSink, MapSink, Reference, ScriptSchema, ScriptTypeDescriptor,
-    ScriptValue, Sink, SinkFill, TypeIndex,
+    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, Callable, EnumVariantRef, Frame, FromArg,
+    FunctionId, InteropError, ListSink, MapSink, ReflectReference, ScriptSchema,
+    ScriptTypeDescriptor, ScriptValue, Sink, SinkFill, TypeIndex,
 };
 use rune::{
     alloc,
@@ -21,12 +21,12 @@ use crate::{
     types::{RuneFunction, RuneNamespace, RuneRef, RuneType, RuneVariant},
 };
 
-pub(crate) fn new_value<T: rune::Any>(value: T) -> Result<Value, CallError> {
+pub(crate) fn new_value<T: rune::Any>(value: T) -> Result<Value, InteropError> {
     Value::new(value).map_err(IntoInteropError::to_bms_error)
 }
 
 /// Lends `value` to `visit` as an [`Arg`]: vectors, tuples and objects as tables, BMS' types as what they hold.
-pub(crate) fn with_value(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+pub(crate) fn with_value(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError> {
     let hash = value.type_hash();
     // `()` is the empty tuple, an inline value which isn't borrowed as one
     if hash == <OwnedTuple as TypeHash>::HASH {
@@ -49,7 +49,8 @@ pub(crate) fn with_value(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<()
         ));
     }
     if hash == <u64 as TypeHash>::HASH {
-        let unsigned: u64 = rune::from_value(value.clone()).map_err(IntoInteropError::to_bms_error)?;
+        let unsigned: u64 =
+            rune::from_value(value.clone()).map_err(IntoInteropError::to_bms_error)?;
         return visit(Arg::Integer(unsigned as i64));
     }
     if hash == <f64 as TypeHash>::HASH {
@@ -99,7 +100,9 @@ pub(crate) fn with_value(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<()
             .map_err(IntoInteropError::to_bms_error)?;
         return match &function.0.first {
             None => visit(Arg::Function(&function.0.callable)),
-            Some(_) => visit(Arg::Function(&(Arc::new(function.0.clone()) as Arc<dyn Callable>))),
+            Some(_) => visit(Arg::Function(
+                &(Arc::new(function.0.clone()) as Arc<dyn Callable>),
+            )),
         };
     }
     if hash == <Function as TypeHash>::HASH {
@@ -114,7 +117,7 @@ pub(crate) fn with_value(value: &Value, visit: &mut ArgVisitor<'_>) -> Result<()
             .map_err(IntoInteropError::to_bms_error)?;
         return visit(Arg::Table(&NamespaceTable(&namespace.0)));
     }
-    Err(CallError::external(RuneError(format!(
+    Err(InteropError::external(RuneError(format!(
         "can't pass a value of type `{}` to a function",
         value.type_info()
     ))))
@@ -128,14 +131,14 @@ impl ArgTable for RuneList<'_> {
         self.0.len()
     }
 
-    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         match self.0.get(index) {
             Some(value) => with_value(value, visit).map(|()| true),
             None => Ok(false),
         }
     }
 
-    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         match key {
             Arg::Integer(index) => match usize::try_from(index) {
                 Ok(index) => self.with_index(index, visit),
@@ -147,8 +150,8 @@ impl ArgTable for RuneList<'_> {
 
     fn for_each(
         &self,
-        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         for (index, value) in self.0.iter().enumerate() {
             with_value(value, &mut |value| visit(Arg::Integer(index as i64), value))?;
         }
@@ -164,11 +167,11 @@ impl ArgTable for RuneObject<'_> {
         0
     }
 
-    fn with_index(&self, _: usize, _: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_index(&self, _: usize, _: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         Ok(false)
     }
 
-    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         let value = match key {
             Arg::Str(key) => self.0.get(key),
             Arg::Integer(key) => self.0.get(key.to_string().as_str()),
@@ -182,8 +185,8 @@ impl ArgTable for RuneObject<'_> {
 
     fn for_each(
         &self,
-        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         for (key, value) in self.0.iter() {
             with_value(value, &mut |value| visit(Arg::Str(key), value))?;
         }
@@ -199,11 +202,11 @@ impl ArgTable for NamespaceTable<'_> {
         0
     }
 
-    fn with_index(&self, _: usize, _: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_index(&self, _: usize, _: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         Ok(false)
     }
 
-    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         match key {
             Arg::Str(key) => match self.0.get(key) {
                 Some(value) => value.with_arg(visit).map(|()| true),
@@ -215,8 +218,8 @@ impl ArgTable for NamespaceTable<'_> {
 
     fn for_each(
         &self,
-        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         for (key, value) in self.0 {
             value.with_arg(&mut |value| visit(Arg::Str(key), value))?;
         }
@@ -233,7 +236,7 @@ impl ArgFunction for RuneFunctionArg<'_> {
         frame: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let result = self
             .0
             .call::<Value>(rune_args(args, frame)?)
@@ -267,7 +270,7 @@ impl Callable for RuneCallable {
         frame: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let result = call_sync(&self.0, rune_args(args, frame)?, None)?;
         write_value(&result, frame, sink)
     }
@@ -281,8 +284,8 @@ impl Callable for RuneCallable {
 struct Unretainable(String);
 
 impl Callable for Unretainable {
-    fn call(&self, _: &Frame<'_>, _: &dyn Args, _: &mut dyn Sink) -> Result<(), CallError> {
-        Err(CallError::external(RuneError(self.0.clone())))
+    fn call(&self, _: &Frame<'_>, _: &dyn Args, _: &mut dyn Sink) -> Result<(), InteropError> {
+        Err(InteropError::external(RuneError(self.0.clone())))
     }
 }
 
@@ -292,7 +295,7 @@ pub fn call_sync(
     function: &SyncFunction,
     args: Vec<Value>,
     sources: Option<&rune::Sources>,
-) -> Result<Value, CallError> {
+) -> Result<Value, InteropError> {
     vm_result(function.call::<Value>(args), sources)
 }
 
@@ -301,11 +304,14 @@ pub fn call_function(
     function: &Function,
     args: Vec<Value>,
     sources: Option<&rune::Sources>,
-) -> Result<Value, CallError> {
+) -> Result<Value, InteropError> {
     vm_result(function.call::<Value>(args), sources)
 }
 
-fn vm_result(result: VmResult<Value>, sources: Option<&rune::Sources>) -> Result<Value, CallError> {
+fn vm_result(
+    result: VmResult<Value>,
+    sources: Option<&rune::Sources>,
+) -> Result<Value, InteropError> {
     result.into_result().map_err(|error| match sources {
         Some(sources) => describe_vm_error(&error, sources),
         None => error.to_bms_error(),
@@ -313,7 +319,7 @@ fn vm_result(result: VmResult<Value>, sources: Option<&rune::Sources>) -> Result
 }
 
 /// The arguments of a call from Rust as Rune values.
-fn rune_args(args: &dyn Args, frame: &Frame<'_>) -> Result<Vec<Value>, CallError> {
+fn rune_args(args: &dyn Args, frame: &Frame<'_>) -> Result<Vec<Value>, InteropError> {
     let mut values = Vec::with_capacity(args.len());
     for index in 0..args.len() {
         args.with_arg(index, &mut |arg| {
@@ -327,12 +333,12 @@ fn rune_args(args: &dyn Args, frame: &Frame<'_>) -> Result<Vec<Value>, CallError
 }
 
 /// Writes a Rune value into `sink`, kept as it is (collections copied).
-fn write_value(value: &Value, frame: &Frame<'_>, sink: &mut dyn Sink) -> Result<(), CallError> {
+fn write_value(value: &Value, frame: &Frame<'_>, sink: &mut dyn Sink) -> Result<(), InteropError> {
     kept_value(value, frame)?.write(sink)
 }
 
 /// A Rune value kept as it is: an empty vector stays a list, which an empty table read as a map wouldn't.
-fn kept_value(value: &Value, frame: &Frame<'_>) -> Result<ScriptValue, CallError> {
+fn kept_value(value: &Value, frame: &Frame<'_>) -> Result<ScriptValue, InteropError> {
     if value.type_hash() == <rune::runtime::Vec as TypeHash>::HASH
         && value
             .borrow_ref::<rune::runtime::Vec>()
@@ -351,25 +357,27 @@ fn kept_value(value: &Value, frame: &Frame<'_>) -> Result<ScriptValue, CallError
 }
 
 /// A kept value as a Rune value.
-pub fn to_rune(value: ScriptValue) -> Result<Value, CallError> {
+pub fn to_rune(value: ScriptValue) -> Result<Value, InteropError> {
     let mut sink = RuneSink::new();
     value.write(&mut sink)?;
     sink.into_value()
 }
 
 /// A Rune value read as a kept value.
-pub fn from_rune(value: &Value) -> Result<ScriptValue, CallError> {
+pub fn from_rune(value: &Value) -> Result<ScriptValue, InteropError> {
     kept_value(value, &Frame::default())
 }
 
 /// The entries of a map, i.e. the one `import_namespace` returns, as a namespace whose functions are called with the
 /// method syntax.
-pub(crate) fn namespace_value(entries: Vec<(ScriptValue, ScriptValue)>) -> Result<Value, CallError> {
+pub(crate) fn namespace_value(
+    entries: Vec<(ScriptValue, ScriptValue)>,
+) -> Result<Value, InteropError> {
     let members = entries
         .into_iter()
         .map(|(key, value)| match key {
             ScriptValue::String(name) => Ok((name.into_owned(), value)),
-            _ => Err(CallError::str("the names of a namespace are strings")),
+            _ => Err(InteropError::str("the names of a namespace are strings")),
         })
         .collect::<Result<_, _>>()?;
     new_value(RuneNamespace(Arc::new(members)))
@@ -383,7 +391,7 @@ pub(crate) struct RuneSink {
     value: Option<Value>,
     /// A map is a namespace, see [`namespace_value`]
     namespace: bool,
-    error: Option<CallError>,
+    error: Option<InteropError>,
 }
 
 impl RuneSink {
@@ -404,7 +412,7 @@ impl RuneSink {
         }
     }
 
-    fn set(&mut self, value: Result<Value, CallError>) {
+    fn set(&mut self, value: Result<Value, InteropError>) {
         match value {
             Ok(value) => self.value = Some(value),
             Err(error) => {
@@ -418,7 +426,7 @@ impl RuneSink {
     }
 
     /// The value written, unit if none was.
-    pub(crate) fn into_value(self) -> Result<Value, CallError> {
+    pub(crate) fn into_value(self) -> Result<Value, InteropError> {
         match (self.error, self.value) {
             (Some(error), _) => Err(error),
             (None, Some(value)) => Ok(value),
@@ -428,8 +436,8 @@ impl RuneSink {
 
     fn collect(
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<alloc::Vec<Value>, CallError> {
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<alloc::Vec<Value>, InteropError> {
         let mut values = RuneValues(
             alloc::Vec::try_with_capacity(size_hint).map_err(IntoInteropError::to_bms_error)?,
         );
@@ -462,7 +470,7 @@ impl Sink for RuneSink {
         self.set(string);
     }
 
-    fn reference(&mut self, reference: Reference) {
+    fn reference(&mut self, reference: ReflectReference) {
         self.set(new_value(RuneRef(reference)));
     }
 
@@ -471,7 +479,7 @@ impl Sink for RuneSink {
     }
 
     fn variant(&mut self, type_index: TypeIndex, variant_index: u32) {
-        self.set(new_value(RuneVariant(EnumVariant {
+        self.set(new_value(RuneVariant(EnumVariantRef {
             type_index,
             variant_index,
         })));
@@ -487,8 +495,8 @@ impl Sink for RuneSink {
     fn list(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         let values = Self::collect(size_hint, fill)?;
         self.set_rune(Value::vec(values));
         Ok(())
@@ -497,13 +505,13 @@ impl Sink for RuneSink {
     fn map(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         if self.namespace {
             let mut map = ScriptValue::Unit;
             map.map(size_hint, fill)?;
             let ScriptValue::Map(entries) = map else {
-                return Err(CallError::str("a map wasn't written"));
+                return Err(InteropError::str("a map wasn't written"));
             };
             self.set(namespace_value(entries));
             return Ok(());
@@ -517,8 +525,8 @@ impl Sink for RuneSink {
     fn multiple(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         let values = Self::collect(size_hint, fill)?;
         self.set_rune(Value::tuple(values));
         Ok(())
@@ -529,7 +537,7 @@ impl Sink for RuneSink {
 struct RuneValues(alloc::Vec<Value>);
 
 impl ListSink for RuneValues {
-    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), CallError> {
+    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), InteropError> {
         let mut sink = RuneSink::new();
         element(&mut sink)?;
         self.0
@@ -546,7 +554,7 @@ impl MapSink for RuneMap {
         &mut self,
         key: &mut SinkFill<'_>,
         value: &mut SinkFill<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let mut key_value = ScriptValue::Unit;
         key(&mut key_value)?;
         let key = match key_value {
@@ -555,7 +563,7 @@ impl MapSink for RuneMap {
             ScriptValue::Float(key) => key.to_string(),
             ScriptValue::Bool(key) => key.to_string(),
             other => {
-                return Err(CallError::string(format!(
+                return Err(InteropError::string(format!(
                     "Rune objects are keyed by strings, not by {other:?}"
                 )));
             }
@@ -574,7 +582,7 @@ impl MapSink for RuneMap {
 #[derive(Clone)]
 pub enum FirstArg {
     /// The receiver of a method taken as a value, `let f = v.length;`
-    Receiver(Reference),
+    Receiver(ReflectReference),
     /// The type or variant of a shared function, `Vec3.new`
     Bound(Bound),
 }
@@ -598,7 +606,7 @@ impl FunctionValue {
     }
 
     /// Calls the function with the values from Rune.
-    pub(crate) fn call_values(&self, values: &[Value]) -> Result<Value, CallError> {
+    pub(crate) fn call_values(&self, values: &[Value]) -> Result<Value, InteropError> {
         // a function from Rune is called with the values as they are
         if self.first.is_none()
             && let Some(RuneCallable(function)) = self
@@ -624,9 +632,11 @@ impl Callable for FunctionValue {
         frame: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         match self.first_arg() {
-            Some(first) => self.callable.call(frame, &PrependArgs { first, rest: args }, sink),
+            Some(first) => self
+                .callable
+                .call(frame, &PrependArgs { first, rest: args }, sink),
             None => self.callable.call(frame, args, sink),
         }
     }
@@ -643,7 +653,7 @@ impl Args for PrependArgs<'_> {
         self.rest.len() + 1
     }
 
-    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError> {
         match index {
             0 => visit(self.first),
             index => self.rest.with_arg(index - 1, visit),
@@ -665,11 +675,11 @@ pub(crate) fn member_function(
     script_schema: &ScriptSchema,
     function: FunctionId,
     first: Option<FirstArg>,
-) -> Result<Value, CallError> {
+) -> Result<Value, InteropError> {
     let registered = script_schema
         .functions
         .get(function)
-        .ok_or(CallError::str("a function of the schema is missing"))?;
+        .ok_or(InteropError::str("a function of the schema is missing"))?;
     let params = &registered.signature.params;
     let variadic = params
         .iter()
@@ -688,7 +698,7 @@ pub(crate) fn member_function(
 }
 
 /// Makes a Rune function which takes the given number of arguments, which Rune needs to know, from a function.
-fn callable_function(function: FunctionValue, arity: usize) -> Result<Value, CallError> {
+fn callable_function(function: FunctionValue, arity: usize) -> Result<Value, InteropError> {
     macro_rules! callable {
         ($($arg:ident),*) => {{
             Function::new(move |$($arg: Value),*| crate::error::vm(function.call_values(&[$($arg),*])))

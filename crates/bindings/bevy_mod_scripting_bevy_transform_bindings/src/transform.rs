@@ -4,14 +4,14 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{Dir3, Mat4, Quat, Vec3};
 use bevy_mod_scripting_bindings::{
-    CallError, {M, R, UnionV, Union, V},
+    InteropError, {M, R, Union, UnionV, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_transform::components::Transform;
 
 /// Normalizes a direction, erroring if it is zero or not finite.
-fn to_dir(v: Vec3) -> Result<Dir3, CallError> {
-    Dir3::new(v).map_err(|_| CallError::str("direction must not be zero or non-finite"))
+fn to_dir(v: Vec3) -> Result<Dir3, InteropError> {
+    Dir3::new(v).map_err(|_| InteropError::str("direction must not be zero or non-finite"))
 }
 
 #[script_bindings(
@@ -84,7 +84,7 @@ impl Transform {
         _self: R<Transform>,
         target: R<Vec3>,
         up: R<Vec3>,
-    ) -> Result<V<Transform>, CallError> {
+    ) -> Result<V<Transform>, InteropError> {
         let up = to_dir(*up)?;
         Ok(V((*_self).looking_at(*target, up)))
     }
@@ -94,7 +94,7 @@ impl Transform {
         _self: R<Transform>,
         direction: R<Vec3>,
         up: R<Vec3>,
-    ) -> Result<V<Transform>, CallError> {
+    ) -> Result<V<Transform>, InteropError> {
         let direction = to_dir(*direction)?;
         let up = to_dir(*up)?;
         Ok(V((*_self).looking_to(direction, up)))
@@ -121,7 +121,7 @@ impl Transform {
     }
 
     /// Rotates this transform by `angle` radians around `axis`. Errors if the axis is zero.
-    fn rotate_axis(mut _self: M<Transform>, axis: R<Vec3>, angle: f32) -> Result<(), CallError> {
+    fn rotate_axis(mut _self: M<Transform>, axis: R<Vec3>, angle: f32) -> Result<(), InteropError> {
         let axis = to_dir(*axis)?;
         _self.rotate_axis(axis, angle);
         Ok(())
@@ -158,14 +158,18 @@ impl Transform {
     }
 
     /// Rotates this transform to face `target`, with `up` as the up direction. Errors if `up` is zero.
-    fn look_at(mut _self: M<Transform>, target: R<Vec3>, up: R<Vec3>) -> Result<(), CallError> {
+    fn look_at(mut _self: M<Transform>, target: R<Vec3>, up: R<Vec3>) -> Result<(), InteropError> {
         let up = to_dir(*up)?;
         _self.look_at(*target, up);
         Ok(())
     }
 
     /// Rotates this transform to face along `direction`, with `up` as the up direction. Errors if either vector is zero.
-    fn look_to(mut _self: M<Transform>, direction: R<Vec3>, up: R<Vec3>) -> Result<(), CallError> {
+    fn look_to(
+        mut _self: M<Transform>,
+        direction: R<Vec3>,
+        up: R<Vec3>,
+    ) -> Result<(), InteropError> {
         let direction = to_dir(*direction)?;
         let up = to_dir(*up)?;
         _self.look_to(direction, up);

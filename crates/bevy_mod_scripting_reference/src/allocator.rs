@@ -109,7 +109,6 @@ impl ReflectAllocationId {
     pub fn get_ptr(&self) -> *mut dyn PartialReflect {
         self.value.get_ptr()
     }
-
 }
 
 impl DebugWithTypeInfo for ReflectAllocationId {

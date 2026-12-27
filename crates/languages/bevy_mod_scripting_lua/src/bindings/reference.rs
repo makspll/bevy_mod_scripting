@@ -4,8 +4,8 @@
 
 use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_bindings::{
-    Arg, CallError, Callable, EnumVariant, Frame, Indexed, LookupOn, Reference, ScriptMember,
-    ScriptSchema, TypeIndex, WorldExtensions, index, lookup,
+    Arg, Callable, EnumVariantRef, Frame, Indexed, InteropError, LookupOn, ReflectReference,
+    ScriptMember, ScriptSchema, TypeIndex, WorldExtensions, index, lookup,
 };
 use bevy_mod_scripting_bindings_domain::ScriptOperatorNames;
 use bevy_mod_scripting_world::ThreadWorldContainer;
@@ -21,8 +21,8 @@ use super::script_value::{LuaSink, member_function, with_value};
 ///
 /// Inside [`in_callback`] that's the frame it built, otherwise one built now.
 pub(crate) fn with_frame<O>(
-    f: impl FnOnce(&Frame<'_>, Option<&ScriptSchema>) -> Result<O, CallError>,
-) -> Result<O, CallError> {
+    f: impl FnOnce(&Frame<'_>, Option<&ScriptSchema>) -> Result<O, InteropError>,
+) -> Result<O, InteropError> {
     let current = CURRENT_FRAME.get();
     if current.is_null() {
         return build_frame(f);
@@ -57,7 +57,7 @@ impl Drop for RestoreFrame {
 /// meanwhile, instead of one per call. The world and schema can't change during the callback: they're the thread's.
 ///
 /// Callbacks and script loads run in one already; use it when calling Lua functions from Rust directly.
-pub fn in_callback<O>(f: impl FnOnce() -> Result<O, CallError>) -> Result<O, CallError> {
+pub fn in_callback<O>(f: impl FnOnce() -> Result<O, InteropError>) -> Result<O, InteropError> {
     build_frame(|frame, script_schema| {
         let current = CallbackFrame {
             frame,
@@ -70,8 +70,8 @@ pub fn in_callback<O>(f: impl FnOnce() -> Result<O, CallError>) -> Result<O, Cal
 
 /// Builds the frame [`with_frame`] gives, from the thread's world.
 fn build_frame<O>(
-    f: impl FnOnce(&Frame<'_>, Option<&ScriptSchema>) -> Result<O, CallError>,
-) -> Result<O, CallError> {
+    f: impl FnOnce(&Frame<'_>, Option<&ScriptSchema>) -> Result<O, InteropError>,
+) -> Result<O, InteropError> {
     let Ok(context) = ThreadWorldContainer::try_get_context() else {
         return f(&Frame::default().with_language(Language::Lua), None);
     };
@@ -90,8 +90,10 @@ fn build_frame<O>(
 }
 
 /// The schema, or an error saying it isn't frozen yet.
-pub(crate) fn schema_of(script_schema: Option<&ScriptSchema>) -> Result<&ScriptSchema, CallError> {
-    script_schema.ok_or(CallError::str("the script functions aren't frozen yet"))
+pub(crate) fn schema_of(
+    script_schema: Option<&ScriptSchema>,
+) -> Result<&ScriptSchema, InteropError> {
+    script_schema.ok_or(InteropError::str("the script functions aren't frozen yet"))
 }
 
 /// The function `name` of values of `type_index` (operators, `iter`, `display`): its own, else its groups'.
@@ -99,7 +101,7 @@ pub(crate) fn value_function(
     script_schema: &ScriptSchema,
     type_index: TypeIndex,
     name: &'static str,
-) -> Result<Arc<dyn Callable>, CallError> {
+) -> Result<Arc<dyn Callable>, InteropError> {
     let function = script_schema
         .symbol(name)
         .and_then(|symbol| lookup(script_schema, LookupOn::Value(type_index), symbol));
@@ -108,8 +110,8 @@ pub(crate) fn value_function(
             .functions
             .get(function)
             .map(|function| function.callable.clone())
-            .ok_or(CallError::str("a function of the schema is missing")),
-        _ => Err(CallError::string(format!(
+            .ok_or(InteropError::str("a function of the schema is missing")),
+        _ => Err(InteropError::string(format!(
             "values of this type have no function `{name}`"
         ))),
     }
@@ -118,7 +120,7 @@ pub(crate) fn value_function(
 /// Calls the function `name` of `reference`'s type with it, see [`value_function`].
 fn call_value_function(
     lua: &Lua,
-    reference: &Reference,
+    reference: &ReflectReference,
     name: &'static str,
 ) -> mlua::Result<Value> {
     with_frame(|frame, script_schema| {
@@ -134,25 +136,25 @@ fn call_value_function(
     .map_err(IntoMluaError::to_lua_error)
 }
 
-/// Lua UserData wrapper for [`Reference`]: a value in the world (a component, resource, asset, or one allocated for
+/// Lua UserData wrapper for [`ReflectReference`]: a value in the world (a component, resource, asset, or one allocated for
 /// scripts) and the path from there to the value.
 #[derive(Clone)]
-pub struct LuaReflectReference(pub Reference);
+pub struct LuaReflectReference(pub ReflectReference);
 
-impl AsRef<Reference> for LuaReflectReference {
-    fn as_ref(&self) -> &Reference {
+impl AsRef<ReflectReference> for LuaReflectReference {
+    fn as_ref(&self) -> &ReflectReference {
         &self.0
     }
 }
 
-impl From<LuaReflectReference> for Reference {
+impl From<LuaReflectReference> for ReflectReference {
     fn from(value: LuaReflectReference) -> Self {
         value.0
     }
 }
 
-impl From<Reference> for LuaReflectReference {
-    fn from(value: Reference) -> Self {
+impl From<ReflectReference> for LuaReflectReference {
+    fn from(value: ReflectReference) -> Self {
         Self(value)
     }
 }
@@ -225,7 +227,7 @@ impl UserData for LuaReflectReference {
                 profiling::function_scope!("MetaMethod::NewIndex");
                 with_frame(|frame, _| {
                     let Indexed::Value(reached) = with_indexed(frame, &this.0, &key)? else {
-                        return Err(CallError::str("a method can't be assigned to"));
+                        return Err(InteropError::str("a method can't be assigned to"));
                     };
                     let reprs = frame.reprs()?;
                     with_value(&value, &mut |value| reprs.set(frame, &reached, value))
@@ -261,15 +263,15 @@ impl UserData for LuaReflectReference {
 /// Indexes `reference` with the Lua value `key`, see [`index`].
 fn with_indexed(
     frame: &Frame<'_>,
-    reference: &Reference,
+    reference: &ReflectReference,
     key: &Value,
-) -> Result<Indexed, CallError> {
+) -> Result<Indexed, InteropError> {
     let mut indexed = None;
     with_value(key, &mut |key| {
         indexed = Some(index(frame, reference, key)?);
         Ok(())
     })?;
-    indexed.ok_or(CallError::str("the key wasn't read"))
+    indexed.ok_or(InteropError::str("the key wasn't read"))
 }
 
 /// What a name is on a type or variant, as a Lua value.
@@ -293,7 +295,7 @@ fn static_member(lua: &Lua, on: LookupOn, key: &Value) -> mlua::Result<Value> {
                 .create_userdata(LuaVariant(variant))
                 .map(Value::UserData)
                 .map_err(IntoInteropError::to_bms_error),
-            None => Err(CallError::string(format!(
+            None => Err(InteropError::string(format!(
                 "no member {:?}",
                 key.to_string().unwrap_or_default()
             ))),
@@ -334,7 +336,7 @@ fn type_of(value: &Value) -> Option<TypeIndex> {
 /// `Shape.Rect`. Indexing it reaches its enum's variant functions, i.e. `Shape.Rect.new{..}`; `==` compares it with
 /// variants and values.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LuaVariant(pub EnumVariant);
+pub struct LuaVariant(pub EnumVariantRef);
 
 impl UserData for LuaVariant {
     fn add_methods<T: UserDataMethods<Self>>(m: &mut T) {
@@ -359,12 +361,12 @@ impl UserData for LuaVariant {
                     .symbol("eq")
                     .and_then(|symbol| lookup(script_schema, LookupOn::Variant(variant), symbol));
                 let Some(ScriptMember::Shared { function, bound }) = eq else {
-                    return Err(CallError::str("variants have no function `eq`"));
+                    return Err(InteropError::str("variants have no function `eq`"));
                 };
                 let function = script_schema
                     .functions
                     .get(function)
-                    .ok_or(CallError::str("a function of the schema is missing"))?;
+                    .ok_or(InteropError::str("a function of the schema is missing"))?;
                 let mut equal = bevy_mod_scripting_bindings::ScriptValue::Unit;
                 with_value(&other, &mut |other| {
                     bevy_mod_scripting_bindings::call_bound(
@@ -385,7 +387,7 @@ impl UserData for LuaVariant {
     }
 }
 
-fn variant_of(value: &Value) -> Option<EnumVariant> {
+fn variant_of(value: &Value) -> Option<EnumVariantRef> {
     value
         .as_userdata()?
         .borrow::<LuaVariant>()

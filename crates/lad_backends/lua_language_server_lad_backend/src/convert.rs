@@ -455,7 +455,10 @@ fn type_of(erased: &LadTypeKind, param: &str) -> Option<LuaType> {
         }),
         // i.e. a Rust type or a component registered by a script, both `Type<A>`
         LadTypeKind::Union(kinds) if kinds.iter().all(|kind| type_of(kind, param).is_some()) => {
-            type_of(&LadTypeKind::Primitive(ReflectionPrimitiveKind::Type), param)
+            type_of(
+                &LadTypeKind::Primitive(ReflectionPrimitiveKind::Type),
+                param,
+            )
         }
         _ => None,
     }
@@ -480,7 +483,10 @@ fn widen_types(ty: LuaType) -> LuaType {
 /// Types which aren't script types have no table of their own, they are their class.
 fn type_table_type(ladfile: &LadFile, type_id: &LadTypeId) -> LuaType {
     let name = lua_class_name(ladfile, type_id);
-    match ladfile.get_reference_type(type_id).is_some_and(is_script_type) {
+    match ladfile
+        .get_reference_type(type_id)
+        .is_some_and(is_script_type)
+    {
         true => LuaType::Alias(format!("{name}.Type")),
         false => LuaType::Alias(name),
     }
@@ -1802,7 +1808,10 @@ mod test {
             unit.contains("---@return ladfile_builder.EnumType"),
             "{unit}"
         );
-        assert!(unit.contains("function EnumType.Unit.new(payload)"), "{unit}");
+        assert!(
+            unit.contains("function EnumType.Unit.new(payload)"),
+            "{unit}"
+        );
         assert!(
             !rendered.contains("ladfile_builder.EnumType.Unit.Fields"),
             "{rendered}"
@@ -1845,10 +1854,7 @@ mod test {
         );
 
         // unbound, the constructor is as generic as at runtime
-        let generic = block(
-            &rendered,
-            "---@param variant ladfile_builder.Variant",
-        );
+        let generic = block(&rendered, "---@param variant ladfile_builder.Variant");
         assert!(
             generic.contains("---@param payload table<string, any>"),
             "{generic}"

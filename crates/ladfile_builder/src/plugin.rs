@@ -8,7 +8,7 @@ use ::{
 };
 use bevy_log::{error, info};
 use bevy_mod_scripting_bindings::{
-    AppScriptNamespaceMembers, EnumVariant, FunctionId, FunctionScope, Functions, LookupOn,
+    AppScriptNamespaceMembers, EnumVariantRef, FunctionId, FunctionScope, Functions, LookupOn,
     Receiver, RegisteredFunction, ScriptMember, ScriptNamespaceMembers, Symbol,
     function::{generics::AppGenericTypes, registry::ScriptSchema},
     lookup,
@@ -189,9 +189,7 @@ fn add_registered_type(
     let Some(type_index) = script_schema.schema.type_index_of(type_id) else {
         return;
     };
-    let reaches = |on: LookupOn, function_id: FunctionId, name: Symbol| {
-        matches!(lookup(script_schema, on, name), Some(ScriptMember::Shared { function, .. }) if function == function_id)
-    };
+    let reaches = |on: LookupOn, function_id: FunctionId, name: Symbol| matches!(lookup(script_schema, on, name), Some(ScriptMember::Shared { function, .. }) if function == function_id);
     for (function_id, function) in functions.iter() {
         let Some(group) = functions.group_of(function) else {
             continue;
@@ -207,7 +205,7 @@ fn add_registered_type(
             }
             (Receiver::Variant, TypeInfo::Enum(enum_info)) => {
                 for (variant_index, variant) in (0u32..).zip(enum_info.iter()) {
-                    let on = LookupOn::Variant(EnumVariant {
+                    let on = LookupOn::Variant(EnumVariantRef {
                         type_index,
                         variant_index,
                     });
@@ -323,11 +321,11 @@ impl Plugin for ScriptingFilesGenerationPlugin {
 mod test {
     use super::*;
     use bevy_app::App;
-    use ladfile::LadTypeKind;
     use bevy_mod_scripting_bindings::{
-        FunctionGroup, SelfFields, SelfValue, TypeIndex, function::namespace::NamespaceBuilder,
+        BoundFields, BoundValue, FunctionGroup, TypeIndex, function::namespace::NamespaceBuilder,
     };
     use bevy_reflect::{Reflect, std_traits::ReflectDefault};
+    use ladfile::LadTypeKind;
     use ladfile::{LadFile, LadFunctionNamespace, LadTypeId, ReflectionPrimitiveKind};
     use std::{error::Error, path::Path, sync::Mutex};
 
@@ -387,7 +385,7 @@ mod test {
         NamespaceBuilder::<TypeGroup>::group(app.world_mut(), group(Receiver::Type))
             .register_documented(
                 constructor_name,
-                |_: TypeIndex, _: SelfFields| -> SelfValue { unreachable!() },
+                |_: TypeIndex, _: BoundFields| -> BoundValue { unreachable!() },
                 "",
                 &["type", "payload"],
             )
@@ -395,7 +393,7 @@ mod test {
         NamespaceBuilder::<VariantGroup>::group(app.world_mut(), group(Receiver::Variant))
             .register_documented(
                 constructor_name,
-                |_: EnumVariant, _: SelfFields| -> SelfValue { unreachable!() },
+                |_: EnumVariantRef, _: BoundFields| -> BoundValue { unreachable!() },
                 "",
                 &["variant", "payload"],
             );
@@ -463,8 +461,12 @@ mod test {
     fn namespace_members_are_documented_in_their_namespace() {
         let mut app = App::new();
         app.register_type::<TestStruct>();
-        NamespaceBuilder::<TestStruct>::in_namespace(app.world_mut(), "game")
-            .register_documented("spawn_enemy", |hp: usize| hp, "Spawns an enemy", &["hp"]);
+        NamespaceBuilder::<TestStruct>::in_namespace(app.world_mut(), "game").register_documented(
+            "spawn_enemy",
+            |hp: usize| hp,
+            "Spawns an enemy",
+            &["hp"],
+        );
         let file = generate_from(app);
 
         let namespace = &file.namespaces["game"];

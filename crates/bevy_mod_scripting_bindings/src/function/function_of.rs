@@ -11,7 +11,7 @@ use crate::function::documented::{DescribeArg, DescribeReturn, Documented};
 /// nothing. It converts like the `Arc<dyn Callable>` it holds, call it with [`FunctionCallContext::call`](crate::FunctionCallContext::call).
 ///
 /// ```rust,ignore
-/// fn on_hit(ctxt: FunctionCallContext, callback: FunctionOf<(V<Entity>, f32), bool>) -> Result<(), CallError> { .. }
+/// fn on_hit(ctxt: FunctionCallContext, callback: FunctionOf<(V<Entity>, f32), bool>) -> Result<(), InteropError> { .. }
 /// ```
 pub type FunctionOf<Args, R = ()> = Documented<Arc<dyn Callable>, FunctionOfDoc<Args, R>>;
 

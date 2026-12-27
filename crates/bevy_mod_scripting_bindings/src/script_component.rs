@@ -1,6 +1,6 @@
 //! Everything necessary to support scripts registering their own components
 
-use super::{CallError, ComponentType, ScriptEventType, ScriptValue};
+use super::{ComponentType, InteropError, ScriptEventType, ScriptValue};
 use crate::ScriptNamespaceAppExt;
 use ::{
     bevy_app::{App, Plugin},
@@ -44,24 +44,24 @@ pub fn script_path(namespace: &str, name: &str) -> String {
 ///
 /// Namespaces defined by scripts must start with `script.` followed by at least one segment, segments are separated by dots and
 /// made up of letters, digits and underscores. Names cannot contain dots.
-pub fn validate_script_namespace_and_name(namespace: &str, name: &str) -> Result<(), CallError> {
+pub fn validate_script_namespace_and_name(namespace: &str, name: &str) -> Result<(), InteropError> {
     let invalid_segment = |segment: &str| {
         segment.is_empty() || !segment.chars().all(|c| c.is_alphanumeric() || c == '_')
     };
     let Some(rest) = namespace.strip_prefix(SCRIPT_NAMESPACE_PREFIX) else {
-        return Err(CallError::string(format!(
+        return Err(InteropError::string(format!(
             "script namespaces must start with `{SCRIPT_NAMESPACE_PREFIX}` (i.e. `{SCRIPT_NAMESPACE_PREFIX}my_game`), got `{namespace}`. \
             Other namespaces are the names of crates, which scripts cannot add to."
         )));
     };
     if rest.split('.').any(invalid_segment) {
-        return Err(CallError::string(format!(
+        return Err(InteropError::string(format!(
             "invalid script namespace `{namespace}`: after `{SCRIPT_NAMESPACE_PREFIX}` it must be made up of non empty segments \
             of letters, digits and underscores separated by dots"
         )));
     }
     if name.is_empty() || name.contains('.') {
-        return Err(CallError::string(format!(
+        return Err(InteropError::string(format!(
             "invalid name `{name}` for something registered in `{namespace}`: it cannot be empty or contain dots"
         )));
     }
@@ -202,12 +202,12 @@ impl ScriptComponentRegistry {
     ///
     /// Exporting the same path again from the same script replaces the export (i.e. when a script runs again),
     /// exporting a path another script exported, or one used by a component or event, is an error.
-    pub fn register_export(&mut self, export: ScriptExport) -> Result<(), CallError> {
+    pub fn register_export(&mut self, export: ScriptExport) -> Result<(), InteropError> {
         let path = export.path();
         if let Some(existing) = self.exports.get(&path)
             && existing.owner != export.owner
         {
-            return Err(CallError::string(format!(
+            return Err(InteropError::string(format!(
                 "`{path}` is already exported by script {}, exports have to be unique",
                 existing.owner
             )));
@@ -216,7 +216,7 @@ impl ScriptComponentRegistry {
             || self.events.contains_key(&path)
             || self.system_sets.contains_key(&path)
         {
-            return Err(CallError::string(format!(
+            return Err(InteropError::string(format!(
                 "cannot export `{path}`: a script registered component, event or system set has that path"
             )));
         }

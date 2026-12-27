@@ -10,8 +10,8 @@
 use std::{cmp::Ordering, collections::BTreeSet, sync::Arc};
 
 use bevy_mod_scripting_bindings::{
-    Arg, CallError, Callable, EnumVariant, Frame, Indexed, LookupOn, Reference, ScriptMember,
-    ScriptSchema, ScriptValue, TypeIndex, index, lookup,
+    Arg, Callable, EnumVariantRef, Frame, Indexed, InteropError, LookupOn, ReflectReference,
+    ScriptMember, ScriptSchema, ScriptValue, TypeIndex, index, lookup,
 };
 use bevy_mod_scripting_bindings_domain::ScriptOperatorNames;
 use bevy_platform::collections::HashMap;
@@ -25,15 +25,15 @@ use crate::{
     error::vm,
     native::{RuneArgs, schema_of, with_frame},
     value::{
-        FirstArg, FunctionValue, RuneSink, from_rune, member_function, new_value,
-        to_rune, with_value,
+        FirstArg, FunctionValue, RuneSink, from_rune, member_function, new_value, to_rune,
+        with_value,
     },
 };
 
 /// A reference to a reflected value, any value which is registered in the type registry can be interacted with using this type, see [`ScriptValue::Reference`].
 #[derive(Any, Clone)]
 #[rune(item = ::bms, name = Ref)]
-pub struct RuneRef(pub Reference);
+pub struct RuneRef(pub ReflectReference);
 
 /// A type itself, i.e. `Vec3`. Its members are the type's static members, see [`ScriptValue::Type`].
 #[derive(Any, Clone, Copy)]
@@ -44,7 +44,7 @@ pub struct RuneType(pub TypeIndex);
 /// [`ScriptValue::Variant`].
 #[derive(Any, Clone, Copy)]
 #[rune(item = ::bms, name = Variant)]
-pub struct RuneVariant(pub EnumVariant);
+pub struct RuneVariant(pub EnumVariantRef);
 
 /// The values of a namespace, as returned by `import_namespace`, whose functions can be called with the method syntax.
 #[derive(Any, Clone)]
@@ -66,7 +66,7 @@ pub(crate) fn value_function(
     script_schema: &ScriptSchema,
     type_index: TypeIndex,
     name: &'static str,
-) -> Result<Arc<dyn Callable>, CallError> {
+) -> Result<Arc<dyn Callable>, InteropError> {
     let function = script_schema
         .symbol(name)
         .and_then(|symbol| lookup(script_schema, LookupOn::Value(type_index), symbol));
@@ -75,8 +75,8 @@ pub(crate) fn value_function(
             .functions
             .get(function)
             .map(|function| function.callable.clone())
-            .ok_or(CallError::str("a function of the schema is missing")),
-        _ => Err(CallError::string(format!(
+            .ok_or(InteropError::str("a function of the schema is missing")),
+        _ => Err(InteropError::string(format!(
             "values of this type have no function `{name}`"
         ))),
     }
@@ -86,11 +86,11 @@ pub(crate) fn value_function(
 fn call_value_function(
     frame: &Frame<'_>,
     script_schema: Option<&ScriptSchema>,
-    reference: &Reference,
+    reference: &ReflectReference,
     name: &'static str,
     other: Option<&Value>,
     sink: &mut dyn bevy_mod_scripting_bindings::Sink,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     let function = value_function(
         schema_of(script_schema)?,
         reference.place().end_type(),
@@ -105,7 +105,7 @@ fn call_value_function(
 }
 
 /// What `key` is on a reference: a method, bound to the reference, else the value reached.
-fn ref_member(this: &RuneRef, key: Arg<'_>) -> Result<Value, CallError> {
+fn ref_member(this: &RuneRef, key: Arg<'_>) -> Result<Value, InteropError> {
     with_frame(|frame, script_schema| match index(frame, &this.0, key)? {
         Indexed::Function(function) => member_function(
             schema_of(script_schema)?,
@@ -121,10 +121,10 @@ fn ref_member(this: &RuneRef, key: Arg<'_>) -> Result<Value, CallError> {
 }
 
 /// `v[key] = value`, `v.name = value`.
-fn set_ref_member(this: &RuneRef, key: Arg<'_>, value: &Value) -> Result<(), CallError> {
+fn set_ref_member(this: &RuneRef, key: Arg<'_>, value: &Value) -> Result<(), InteropError> {
     with_frame(|frame, _| {
         let Indexed::Value(reached) = index(frame, &this.0, key)? else {
-            return Err(CallError::str("a method can't be assigned to"));
+            return Err(InteropError::str("a method can't be assigned to"));
         };
         let reprs = frame.reprs()?;
         with_value(value, &mut |value| reprs.set(frame, &reached, value))
@@ -132,17 +132,17 @@ fn set_ref_member(this: &RuneRef, key: Arg<'_>, value: &Value) -> Result<(), Cal
 }
 
 /// What `key` is on a reference, the key given as a Rune value.
-fn ref_member_of(this: &RuneRef, key: &Value) -> Result<Value, CallError> {
+fn ref_member_of(this: &RuneRef, key: &Value) -> Result<Value, InteropError> {
     let mut member = None;
     with_value(key, &mut |key| {
         member = Some(ref_member(this, key)?);
         Ok(())
     })?;
-    member.ok_or(CallError::str("the key wasn't read"))
+    member.ok_or(InteropError::str("the key wasn't read"))
 }
 
 /// What a name is on a type or variant.
-fn static_member(on: LookupOn, name: &str) -> Result<Value, CallError> {
+fn static_member(on: LookupOn, name: &str) -> Result<Value, InteropError> {
     with_frame(|_, script_schema| {
         let script_schema = schema_of(script_schema)?;
         match script_schema
@@ -156,26 +156,28 @@ fn static_member(on: LookupOn, name: &str) -> Result<Value, CallError> {
                 member_function(script_schema, function, Some(FirstArg::Bound(bound)))
             }
             Some(ScriptMember::Variant(variant)) => new_value(RuneVariant(variant)),
-            None => Err(CallError::string(format!("no member {name:?}"))),
+            None => Err(InteropError::string(format!("no member {name:?}"))),
         }
     })
 }
 
 /// What a name is in a namespace.
-fn namespace_member(this: &RuneNamespace, name: &str) -> Result<Value, CallError> {
+fn namespace_member(this: &RuneNamespace, name: &str) -> Result<Value, InteropError> {
     match this.0.get(name) {
         Some(value) => to_rune(value.clone()),
-        None => Err(CallError::string(format!(
+        None => Err(InteropError::string(format!(
             "the namespace has no member `{name}`"
         ))),
     }
 }
 
 /// The name a Rune value is, for the index protocol of types and namespaces.
-fn name_of(key: &Value, what: &'static str) -> Result<String, CallError> {
+fn name_of(key: &Value, what: &'static str) -> Result<String, InteropError> {
     match from_rune(key)? {
         ScriptValue::String(name) => Ok(name.into_owned()),
-        _ => Err(CallError::string(format!("{what} are indexed with names"))),
+        _ => Err(InteropError::string(format!(
+            "{what} are indexed with names"
+        ))),
     }
 }
 
@@ -184,7 +186,7 @@ pub fn call_raw<F>(
     f: F,
 ) -> impl Fn(&mut dyn Memory, InstAddress, usize, Output) -> VmResult<()> + Send + Sync + 'static
 where
-    F: Fn(&[Value]) -> Result<Value, CallError> + Send + Sync + 'static,
+    F: Fn(&[Value]) -> Result<Value, InteropError> + Send + Sync + 'static,
 {
     move |stack: &mut dyn Memory, addr: InstAddress, count: usize, out: Output| {
         let result = {
@@ -204,10 +206,10 @@ fn call_script_value(
     frame: &Frame<'_>,
     args: &RuneArgs<'_>,
     sink: &mut RuneSink,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     match member {
         ScriptValue::Function(function) => function.call(frame, args, sink),
-        _ => Err(CallError::string(format!(
+        _ => Err(InteropError::string(format!(
             "the member `{name}` is not a function"
         ))),
     }
@@ -221,7 +223,7 @@ fn call_static(
     name: &str,
     rest: &[Value],
     sink: &mut RuneSink,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     let script_schema = schema_of(script_schema)?;
     let (function, first) = match script_schema
         .symbol(name)
@@ -230,7 +232,7 @@ fn call_static(
         Some(ScriptMember::Function(function)) => (function, None),
         Some(ScriptMember::Shared { function, bound }) => (function, Some(bound.arg())),
         _ => {
-            return Err(CallError::string(format!(
+            return Err(InteropError::string(format!(
                 "no function {name:?} to call"
             )));
         }
@@ -238,7 +240,7 @@ fn call_static(
     script_schema
         .functions
         .get(function)
-        .ok_or(CallError::str("a function of the schema is missing"))?
+        .ok_or(InteropError::str("a function of the schema is missing"))?
         .callable
         .call(frame, &RuneArgs::new(first, rest), sink)
 }
@@ -249,10 +251,10 @@ pub(crate) fn call_member(
     name: &str,
     values: &[Value],
     sink: impl FnOnce() -> RuneSink,
-) -> Result<Value, CallError> {
+) -> Result<Value, InteropError> {
     let (receiver, rest) = values
         .split_first()
-        .ok_or(CallError::str("a method needs a receiver"))?;
+        .ok_or(InteropError::str("a method needs a receiver"))?;
     with_frame(|frame, script_schema| {
         let mut sink = sink();
         if let Ok(this) = receiver.borrow_ref::<RuneRef>() {
@@ -260,7 +262,7 @@ pub(crate) fn call_member(
                 Indexed::Function(function) => schema_of(script_schema)?
                     .functions
                     .get(function)
-                    .ok_or(CallError::str("a function of the schema is missing"))?
+                    .ok_or(InteropError::str("a function of the schema is missing"))?
                     .callable
                     .call(
                         frame,
@@ -274,16 +276,30 @@ pub(crate) fn call_member(
                 }
             }
         } else if let Ok(this) = receiver.borrow_ref::<RuneType>() {
-            call_static(frame, script_schema, LookupOn::Type(this.0), name, rest, &mut sink)?
+            call_static(
+                frame,
+                script_schema,
+                LookupOn::Type(this.0),
+                name,
+                rest,
+                &mut sink,
+            )?
         } else if let Ok(this) = receiver.borrow_ref::<RuneVariant>() {
-            call_static(frame, script_schema, LookupOn::Variant(this.0), name, rest, &mut sink)?
+            call_static(
+                frame,
+                script_schema,
+                LookupOn::Variant(this.0),
+                name,
+                rest,
+                &mut sink,
+            )?
         } else if let Ok(this) = receiver.borrow_ref::<RuneNamespace>() {
             let member = this.0.get(name).cloned().ok_or_else(|| {
-                CallError::string(format!("the namespace has no member `{name}`"))
+                InteropError::string(format!("the namespace has no member `{name}`"))
             })?;
             call_script_value(member, name, frame, &RuneArgs::new(None, rest), &mut sink)?
         } else {
-            return Err(CallError::str("unsupported receiver"));
+            return Err(InteropError::str("unsupported receiver"));
         }
         sink.into_value()
     })
@@ -306,7 +322,7 @@ fn apply_operator(
     operator: ScriptOperatorNames,
     lhs: ScriptValue,
     rhs: &Value,
-) -> Result<ScriptValue, CallError> {
+) -> Result<ScriptValue, InteropError> {
     use ScriptOperatorNames::*;
     if let ScriptValue::Reference(reference) = &lhs {
         let mut out = ScriptValue::Unit;
@@ -332,12 +348,12 @@ fn apply_operator(
             };
             return out
                 .map(ScriptValue::Integer)
-                .ok_or(CallError::str("integer overflow or division by zero"));
+                .ok_or(InteropError::str("integer overflow or division by zero"));
         }
         (ScriptValue::Float(a), ScriptValue::Float(b)) => (*a, *b),
         (ScriptValue::Integer(a), ScriptValue::Float(b)) => (*a as f64, *b),
         (ScriptValue::Float(a), ScriptValue::Integer(b)) => (*a, *b as f64),
-        _ => return Err(CallError::str("unsupported operands")),
+        _ => return Err(InteropError::str("unsupported operands")),
     };
     let (a, b) = floats;
     Ok(ScriptValue::Float(match operator {
@@ -346,7 +362,7 @@ fn apply_operator(
         Multiplication => a * b,
         Division => a / b,
         Remainder => a % b,
-        _ => return Err(CallError::str("unsupported operator")),
+        _ => return Err(InteropError::str("unsupported operator")),
     }))
 }
 
@@ -356,10 +372,10 @@ fn assign_member(
     this: &RuneRef,
     key: Arg<'_>,
     value: &Value,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     with_frame(|frame, script_schema| {
         let Indexed::Value(reached) = index(frame, &this.0, key)? else {
-            return Err(CallError::str("a method can't be assigned to"));
+            return Err(InteropError::str("a method can't be assigned to"));
         };
         let reprs = frame.reprs()?;
         let mut current = ScriptValue::Unit;
@@ -398,7 +414,11 @@ fn binary(operator: ScriptOperatorNames, this: &RuneRef, other: &Value) -> VmRes
 }
 
 /// Calls the operator's function of the reference's type with the reference and `other`, a boolean.
-fn compare(operator: ScriptOperatorNames, this: &Reference, other: &Value) -> Result<bool, CallError> {
+fn compare(
+    operator: ScriptOperatorNames,
+    this: &ReflectReference,
+    other: &Value,
+) -> Result<bool, InteropError> {
     with_frame(|frame, script_schema| {
         let mut out = ScriptValue::Unit;
         call_value_function(
@@ -414,7 +434,7 @@ fn compare(operator: ScriptOperatorNames, this: &Reference, other: &Value) -> Re
 }
 
 /// Like in Lua, values of different kinds are never equal; variants are compared by their group's `eq`.
-fn same_reference(this: &RuneRef, other: &Value) -> Result<bool, CallError> {
+fn same_reference(this: &RuneRef, other: &Value) -> Result<bool, InteropError> {
     if let Ok(variant) = other.borrow_ref::<RuneVariant>() {
         let this = new_value(this.clone())?;
         return variant_eq(variant.0, &this);
@@ -426,19 +446,19 @@ fn same_reference(this: &RuneRef, other: &Value) -> Result<bool, CallError> {
 }
 
 /// The variant group's `eq`, with the variant first.
-fn variant_eq(variant: EnumVariant, other: &Value) -> Result<bool, CallError> {
+fn variant_eq(variant: EnumVariantRef, other: &Value) -> Result<bool, InteropError> {
     with_frame(|frame, script_schema| {
         let script_schema = schema_of(script_schema)?;
         let eq = script_schema
             .symbol("eq")
             .and_then(|symbol| lookup(script_schema, LookupOn::Variant(variant), symbol));
         let Some(ScriptMember::Shared { function, bound }) = eq else {
-            return Err(CallError::str("variants have no function `eq`"));
+            return Err(InteropError::str("variants have no function `eq`"));
         };
         let function = script_schema
             .functions
             .get(function)
-            .ok_or(CallError::str("a function of the schema is missing"))?;
+            .ok_or(InteropError::str("a function of the schema is missing"))?;
         let mut equal = ScriptValue::Unit;
         function.callable.call(
             frame,
@@ -497,7 +517,9 @@ pub fn register_types(
     module.associated_function(
         &Protocol::INDEX_SET,
         |this: &RuneRef, key: Value, value: Value| {
-            vm(with_value(&key, &mut |key| set_ref_member(this, key, &value)))
+            vm(with_value(&key, &mut |key| {
+                set_ref_member(this, key, &value)
+            }))
         },
     )?;
     module.associated_function(&Protocol::INDEX_GET, |this: &RuneType, key: Value| {
@@ -529,12 +551,15 @@ pub fn register_types(
             .map(|other| other.0 == this.0)
             .unwrap_or(false)
     })?;
-    module.associated_function(&Protocol::PARTIAL_EQ, |this: &RuneNamespace, other: Value| {
-        other
-            .borrow_ref::<RuneNamespace>()
-            .map(|other| Arc::ptr_eq(&other.0, &this.0))
-            .unwrap_or(false)
-    })?;
+    module.associated_function(
+        &Protocol::PARTIAL_EQ,
+        |this: &RuneNamespace, other: Value| {
+            other
+                .borrow_ref::<RuneNamespace>()
+                .map(|other| Arc::ptr_eq(&other.0, &this.0))
+                .unwrap_or(false)
+        },
+    )?;
     module.associated_function(&Protocol::PARTIAL_EQ, |this: &RuneVariant, other: Value| {
         vm(variant_eq(this.0, &other))
     })?;
@@ -571,7 +596,7 @@ pub fn register_types(
             call_value_function(frame, script_schema, &this.0, "iter", None, &mut iter)?;
             match iter {
                 ScriptValue::Function(function) => Ok(RuneIter(function)),
-                _ => Err(CallError::str("iterating returned no function")),
+                _ => Err(InteropError::str("iterating returned no function")),
             }
         }))
     })?;
@@ -595,7 +620,7 @@ pub fn register_types(
                 call_value_function(frame, script_schema, &this.0, name, None, &mut text)?;
                 match text {
                     ScriptValue::String(text) => Ok(text),
-                    _ => Err(CallError::string(format!("`{name}` returned no string"))),
+                    _ => Err(InteropError::string(format!("`{name}` returned no string"))),
                 }
             })));
             rune::vm_write!(f, "{}", text)
@@ -609,7 +634,7 @@ pub fn register_types(
             call_raw(|values: &[Value]| {
                 let (function, rest) = values
                     .split_first()
-                    .ok_or(CallError::str("a method needs a receiver"))?;
+                    .ok_or(InteropError::str("a method needs a receiver"))?;
                 let function = function
                     .borrow_ref::<RuneFunction>()
                     .map_err(crate::error::IntoInteropError::to_bms_error)?;

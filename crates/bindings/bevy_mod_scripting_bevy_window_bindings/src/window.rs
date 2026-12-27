@@ -4,7 +4,7 @@
 use bevy_ecs::{entity::Entity, reflect::AppTypeRegistry, world::World};
 use bevy_math::Vec2;
 use bevy_mod_scripting_bindings::{
-    CallError, FunctionCallContext, Reference, ScriptQueryBuilder, WorldExtensions,
+    FunctionCallContext, InteropError, ReflectReference, ScriptQueryBuilder, WorldExtensions,
     function::generics::ValueOf,
     {M, R, V},
 };
@@ -14,7 +14,7 @@ use bevy_window::{PrimaryWindow, Window};
 use crate::component_registration;
 
 /// The entity of the primary window, or nil if there is none.
-fn primary_window_entity(ctxt: FunctionCallContext) -> Result<Option<Entity>, CallError> {
+fn primary_window_entity(ctxt: FunctionCallContext) -> Result<Option<Entity>, InteropError> {
     let world = ctxt.world()?;
     let Some(primary) = component_registration::<PrimaryWindow>(&world) else {
         return Ok(None);
@@ -76,9 +76,9 @@ impl Window {
     }
 
     /// The primary window, or nil if there is none.
-    fn primary(ctxt: FunctionCallContext) -> Result<Option<ValueOf<Window>>, CallError> {
+    fn primary(ctxt: FunctionCallContext) -> Result<Option<ValueOf<Window>>, InteropError> {
         match primary_window_entity(ctxt)? {
-            Some(entity) => Ok(Some(ValueOf::new(Reference::component::<Window>(
+            Some(entity) => Ok(Some(ValueOf::new(ReflectReference::component::<Window>(
                 entity,
                 ctxt.schema()?,
             )?))),
@@ -87,7 +87,7 @@ impl Window {
     }
 
     /// The entity of the primary window, or nil if there is none.
-    fn primary_entity(ctxt: FunctionCallContext) -> Result<Option<V<Entity>>, CallError> {
+    fn primary_entity(ctxt: FunctionCallContext) -> Result<Option<V<Entity>>, InteropError> {
         Ok(primary_window_entity(ctxt)?.map(V))
     }
 }

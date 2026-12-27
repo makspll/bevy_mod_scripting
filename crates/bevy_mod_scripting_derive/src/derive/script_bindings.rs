@@ -247,7 +247,8 @@ impl GroupArgs {
                     group.applies_if = Some(nested.value()?.parse()?);
                     Ok(())
                 } else {
-                    Err(nested.error("expected `applies_to = TypeData` or `applies_if = path::to::fn`"))
+                    Err(nested
+                        .error("expected `applies_to = TypeData` or `applies_if = path::to::fn`"))
                 }
             })?;
         }
@@ -326,7 +327,9 @@ impl Args {
         ] {
             if meta.path.is_ident(attribute) {
                 if self.group.is_some() {
-                    return Err(meta.error("a group has one of `on_types`, `on_values` or `on_variants`"));
+                    return Err(
+                        meta.error("a group has one of `on_types`, `on_values` or `on_variants`")
+                    );
                 }
                 self.group = Some(GroupArgs::parse(receiver, meta)?);
                 return Ok(());

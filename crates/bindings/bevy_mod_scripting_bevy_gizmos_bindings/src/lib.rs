@@ -7,7 +7,7 @@ use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_gizmos::prelude::{GizmoConfigStore, gizmo};
 use bevy_math::{Isometry2d, Isometry3d, Vec2, Vec3};
 use bevy_mod_scripting_bindings::{
-    CallError, FunctionCallContext, WorldExtensions, {R, V},
+    FunctionCallContext, InteropError, WorldExtensions, {R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_reflect::Reflect;
@@ -35,10 +35,10 @@ use bevy_transform::components::Transform;
 pub struct Gizmos;
 
 /// Fails if the gizmo plugin is missing: the global gizmo buffer is only drawn by it, so drawing without it would only grow the buffer.
-fn ensure_gizmos_available(ctxt: &FunctionCallContext) -> Result<(), CallError> {
+fn ensure_gizmos_available(ctxt: &FunctionCallContext) -> Result<(), InteropError> {
     match ctxt.world()?.with_resource(|_: &GizmoConfigStore| ()) {
         Ok(()) => Ok(()),
-        Err(CallError::MissingResource { .. }) => Err(CallError::str(
+        Err(InteropError::MissingResource { .. }) => Err(InteropError::str(
             "gizmos are not available, add the GizmoPlugin",
         )),
         Err(error) => Err(error),
@@ -59,7 +59,7 @@ impl Gizmos {
         start: R<Vec3>,
         end: R<Vec3>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().line(*start, *end, *color);
         Ok(())
@@ -71,7 +71,7 @@ impl Gizmos {
         start: R<Vec2>,
         end: R<Vec2>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().line_2d(*start, *end, *color);
         Ok(())
@@ -83,7 +83,7 @@ impl Gizmos {
         origin: R<Vec3>,
         vector: R<Vec3>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().ray(*origin, *vector, *color);
         Ok(())
@@ -95,7 +95,7 @@ impl Gizmos {
         origin: R<Vec2>,
         vector: R<Vec2>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().ray_2d(*origin, *vector, *color);
         Ok(())
@@ -107,7 +107,7 @@ impl Gizmos {
         start: R<Vec3>,
         end: R<Vec3>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().arrow(*start, *end, *color);
         Ok(())
@@ -119,7 +119,7 @@ impl Gizmos {
         start: R<Vec2>,
         end: R<Vec2>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().arrow_2d(*start, *end, *color);
         Ok(())
@@ -131,7 +131,7 @@ impl Gizmos {
         position: R<Vec3>,
         radius: f32,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().circle(Isometry3d::from_translation(*position), radius, *color);
         Ok(())
@@ -143,7 +143,7 @@ impl Gizmos {
         position: R<Vec2>,
         radius: f32,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().circle_2d(Isometry2d::from_translation(*position), radius, *color);
         Ok(())
@@ -155,7 +155,7 @@ impl Gizmos {
         position: R<Vec3>,
         radius: f32,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().sphere(Isometry3d::from_translation(*position), radius, *color);
         Ok(())
@@ -167,7 +167,7 @@ impl Gizmos {
         position: R<Vec3>,
         size: R<Vec2>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().rect(Isometry3d::from_translation(*position), *size, *color);
         Ok(())
@@ -179,7 +179,7 @@ impl Gizmos {
         position: R<Vec2>,
         size: R<Vec2>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().rect_2d(Isometry2d::from_translation(*position), *size, *color);
         Ok(())
@@ -190,7 +190,7 @@ impl Gizmos {
         ctxt: FunctionCallContext,
         transform: R<Transform>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().cube(*transform, *color);
         Ok(())
@@ -201,7 +201,7 @@ impl Gizmos {
         ctxt: FunctionCallContext,
         transform: R<Transform>,
         length: f32,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().axes(*transform, length);
         Ok(())
@@ -213,7 +213,7 @@ impl Gizmos {
         position: R<Vec3>,
         half_size: f32,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().cross(Isometry3d::from_translation(*position), half_size, *color);
         Ok(())
@@ -224,7 +224,7 @@ impl Gizmos {
         ctxt: FunctionCallContext,
         points: Vec<V<Vec3>>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().linestrip(points.into_iter().map(|point| point.0), *color);
         Ok(())
@@ -235,7 +235,7 @@ impl Gizmos {
         ctxt: FunctionCallContext,
         points: Vec<V<Vec2>>,
         color: R<Color>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         ensure_gizmos_available(&ctxt)?;
         gizmo().linestrip_2d(points.into_iter().map(|point| point.0), *color);
         Ok(())

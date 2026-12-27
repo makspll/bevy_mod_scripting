@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use bevy_mod_scripting::{
     BMSPlugin,
     bindings::{
-        CallError, FunctionCallContext, Reference, V, WorldExtensions,
+        FunctionCallContext, InteropError, ReflectReference, V, WorldExtensions,
         function::registry::ScriptSchema,
     },
     core::{
@@ -107,7 +107,7 @@ impl<P: IntoScriptPluginParams> BenchPath for ScriptedPath<P> {
         // `import_namespace("bench").report_hit(entity, wall)`, the script -> engine call of S1
         NamespaceBuilder::<()>::in_namespace(app.world_mut(), "bench").register(
             "report_hit",
-            |ctxt: FunctionCallContext, entity: V<Entity>, wall: u8| -> Result<(), CallError> {
+            |ctxt: FunctionCallContext, entity: V<Entity>, wall: u8| -> Result<(), InteropError> {
                 ctxt.world()?
                     .with_resource_mut(|mut hits: Mut<Hits>| hits.0.push((*entity, wall)))
             },
@@ -162,7 +162,7 @@ impl<P: IntoScriptPluginParams> BenchPath for ScriptedPath<P> {
                 let label = OnBounce::into_callback_label();
                 let script_schema = world.resource::<ScriptSchema>().clone();
                 for (entity, wall) in hits {
-                    let entity = Reference::allocated(entity, &script_schema.schema)
+                    let entity = ReflectReference::allocated(entity, &script_schema.schema)
                         .expect("`Entity` is reflected");
                     self.call(
                         world,

@@ -2,7 +2,7 @@
 //!
 //! The only globals are the builtins in [`crate::builtins`] (i.e. `import_namespace`), the world's functions are the `bms.world` namespace.
 
-use crate::{CallError, FunctionCallContext, ScriptTypeDescriptor, ScriptValue};
+use crate::{FunctionCallContext, InteropError, ScriptTypeDescriptor, ScriptValue};
 use bevy_ecs::resource::Resource;
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
@@ -14,7 +14,7 @@ pub use core::*;
 
 /// Makes the value of a namespace member, see [`NamespaceValue`].
 pub type NamespaceValueMaker =
-    dyn Fn(FunctionCallContext) -> Result<ScriptValue, CallError> + 'static + Send + Sync;
+    dyn Fn(FunctionCallContext) -> Result<ScriptValue, InteropError> + 'static + Send + Sync;
 
 /// A value in a namespace, made each time the namespace is imported.
 #[derive(Clone)]

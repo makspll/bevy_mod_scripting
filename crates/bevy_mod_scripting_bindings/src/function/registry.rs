@@ -8,7 +8,7 @@ use bevy_ecs::{
 };
 use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_call::{
-    CallError, Frame, FunctionGroup, FunctionRegistry, Functions, RegisteredFunction,
+    Frame, FunctionGroup, FunctionRegistry, Functions, InteropError, RegisteredFunction,
     RegistryError, ReprRegistry, Reprs,
 };
 use bevy_mod_scripting_schema::{Schema, sources::reflection::insert_registered_types};
@@ -58,9 +58,9 @@ impl ScriptSchema {
         &'w self,
         world: WorldGuard<'w>,
         language: Language,
-    ) -> Result<Frame<'w>, CallError> {
+    ) -> Result<Frame<'w>, InteropError> {
         if world.as_unsafe_world_cell()?.id() != self.world_id {
-            return Err(CallError::OtherSchema);
+            return Err(InteropError::OtherSchema);
         }
         // SAFETY: the schema was built from this world, checked above
         Ok(unsafe { Frame::new(Some(world), Some(&self.schema)) }
@@ -82,7 +82,8 @@ impl ScriptSchema {
         let mut errors: Vec<String> = insert_registered_types(&mut schema, &type_registry, world)
             .into_iter()
             .map(|error| error.to_string())
-            .collect();        let registry =
+            .collect();
+        let registry =
             std::mem::take(&mut world.get_resource_or_init::<AppScriptFunctionRegistry>().0);
         let (functions, function_errors) = registry.freeze(&mut schema, &type_registry);
         errors.extend(function_errors.into_iter().map(|error| error.to_string()));

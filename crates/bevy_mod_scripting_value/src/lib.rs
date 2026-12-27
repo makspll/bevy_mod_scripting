@@ -9,10 +9,10 @@
 //! ```
 
 use bevy_mod_scripting_call::{
-    Arg, ArgTable, ArgVisitor, Args, CallError, Callable, Frame, FromArg, IntoSink, ListSink,
+    Arg, ArgTable, ArgVisitor, Args, Callable, Frame, FromArg, InteropError, IntoSink, ListSink,
     MapSink, ScriptTypeDescriptor, Sink, SinkFill,
 };
-use bevy_mod_scripting_reference::Reference;
+use bevy_mod_scripting_reference::ReflectReference;
 use bevy_mod_scripting_schema::TypeIndex;
 use bevy_reflect::Reflect;
 use std::{borrow::Cow, fmt, sync::Arc};
@@ -42,7 +42,7 @@ pub enum ScriptValue {
     /// Entries with keys of any kind (`Entity`s, integers), in insertion order
     Map(Vec<(ScriptValue, ScriptValue)>),
     /// A value in the world
-    Reference(Reference),
+    Reference(ReflectReference),
     /// A type itself, to reach its static members
     Type(TypeIndex),
     /// A variant of an enum (`Shape.Rect`): the enum and the variant's index
@@ -53,7 +53,7 @@ pub enum ScriptValue {
 
 impl ScriptValue {
     /// Calls `visit` with this value lent out as an [`Arg`]: lists, tuples and maps as tables.
-    pub fn with_arg(&self, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+    pub fn with_arg(&self, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError> {
         visit(match self {
             ScriptValue::Unit => Arg::Unit,
             ScriptValue::Bool(value) => Arg::Bool(*value),
@@ -119,7 +119,7 @@ impl ArgTable for ScriptValue {
         }
     }
 
-    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         let (ScriptValue::List(values) | ScriptValue::Tuple(values)) = self else {
             return Ok(false);
         };
@@ -129,7 +129,7 @@ impl ArgTable for ScriptValue {
         value.with_arg(visit).map(|()| true)
     }
 
-    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, CallError> {
+    fn with_key(&self, key: Arg<'_>, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         match self {
             ScriptValue::Map(entries) => {
                 match entries.iter().find(|(entry_key, _)| entry_key.is_key(key)) {
@@ -150,16 +150,16 @@ impl ArgTable for ScriptValue {
 
     fn for_each(
         &self,
-        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         match self {
             ScriptValue::Map(entries) => entries.iter().try_for_each(|(key, value)| {
                 key.with_arg(&mut |key| value.with_arg(&mut |value| visit(key, value)))
             }),
             ScriptValue::List(values) | ScriptValue::Tuple(values) => {
                 values.iter().enumerate().try_for_each(|(index, value)| {
-                    let index =
-                        i64::try_from(index).map_err(|error| CallError::Custom(Box::new(error)))?;
+                    let index = i64::try_from(index)
+                        .map_err(|error| InteropError::Custom(Box::new(error)))?;
                     value.with_arg(&mut |value| visit(Arg::Integer(index), value))
                 })
             }
@@ -177,10 +177,10 @@ impl Args for ScriptValueArgs<'_> {
         self.0.len()
     }
 
-    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), CallError> {
+    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError> {
         match self.0.get(index) {
             Some(value) => value.with_arg(visit),
-            None => Err(CallError::ArgumentCount {
+            None => Err(InteropError::ArgumentCount {
                 expected: index + 1,
                 received: self.0.len(),
             }),
@@ -193,16 +193,16 @@ impl Args for ScriptValueArgs<'_> {
 impl FromArg for ScriptValue {
     bevy_mod_scripting_call::nothing_to_resolve!();
 
-    unsafe fn from_arg(arg: Arg<'_>, _: (), frame: &Frame<'_>) -> Result<Self, CallError> {
+    unsafe fn from_arg(arg: Arg<'_>, _: (), frame: &Frame<'_>) -> Result<Self, InteropError> {
         Ok(match arg {
             Arg::Unit => ScriptValue::Unit,
             Arg::Bool(value) => ScriptValue::Bool(value),
             Arg::Integer(value) => ScriptValue::Integer(value),
             Arg::Float(value) => ScriptValue::Float(value),
             Arg::Str(value) => ScriptValue::String(Cow::Owned(value.to_owned())),
-            // SAFETY: `Reference` resolves nothing
+            // SAFETY: `ReflectReference` resolves nothing
             Arg::Reference(_) => {
-                ScriptValue::Reference(unsafe { Reference::from_arg(arg, (), frame) }?)
+                ScriptValue::Reference(unsafe { ReflectReference::from_arg(arg, (), frame) }?)
             }
             Arg::Type(type_index) => ScriptValue::Type(type_index),
             Arg::Variant(type_index, variant_index) => {
@@ -251,7 +251,7 @@ impl FromArg for ScriptValue {
 
 impl ScriptValue {
     /// Writes this value into `sink`.
-    pub fn write(self, sink: &mut dyn Sink) -> Result<(), CallError> {
+    pub fn write(self, sink: &mut dyn Sink) -> Result<(), InteropError> {
         match self {
             ScriptValue::Unit => sink.unit(),
             ScriptValue::Bool(value) => sink.bool(value),
@@ -291,7 +291,7 @@ impl ScriptValue {
 /// The fill of a list or tuple of `values`.
 fn write_elements(
     values: Vec<ScriptValue>,
-) -> impl FnMut(&mut dyn ListSink) -> Result<(), CallError> {
+) -> impl FnMut(&mut dyn ListSink) -> Result<(), InteropError> {
     let mut values = values.into_iter();
     move |list| {
         for value in values.by_ref() {
@@ -303,7 +303,7 @@ fn write_elements(
 }
 
 /// Writes `value` the first time it's called, for the `FnMut` fills of lists and maps.
-fn write_once(value: &mut Option<ScriptValue>, sink: &mut dyn Sink) -> Result<(), CallError> {
+fn write_once(value: &mut Option<ScriptValue>, sink: &mut dyn Sink) -> Result<(), InteropError> {
     value.take().map_or(Ok(()), |value| value.write(sink))
 }
 
@@ -311,7 +311,12 @@ fn write_once(value: &mut Option<ScriptValue>, sink: &mut dyn Sink) -> Result<()
 impl IntoSink for ScriptValue {
     bevy_mod_scripting_call::nothing_to_resolve!();
 
-    unsafe fn into_sink(self, _: (), sink: &mut dyn Sink, _: &Frame<'_>) -> Result<(), CallError> {
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        _: &Frame<'_>,
+    ) -> Result<(), InteropError> {
         self.write(sink)
     }
 
@@ -342,7 +347,7 @@ impl Sink for ScriptValue {
         *self = ScriptValue::String(Cow::Owned(value.to_owned()));
     }
 
-    fn reference(&mut self, reference: Reference) {
+    fn reference(&mut self, reference: ReflectReference) {
         *self = ScriptValue::Reference(reference);
     }
 
@@ -361,8 +366,8 @@ impl Sink for ScriptValue {
     fn list(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         let mut elements = Elements(Vec::with_capacity(size_hint));
         fill(&mut elements)?;
         *self = ScriptValue::List(elements.0);
@@ -372,8 +377,8 @@ impl Sink for ScriptValue {
     fn map(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         let mut entries = Entries(Vec::with_capacity(size_hint));
         fill(&mut entries)?;
         *self = ScriptValue::Map(entries.0);
@@ -383,8 +388,8 @@ impl Sink for ScriptValue {
     fn multiple(
         &mut self,
         size_hint: usize,
-        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), CallError>,
-    ) -> Result<(), CallError> {
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
         let mut elements = Elements(Vec::with_capacity(size_hint));
         fill(&mut elements)?;
         *self = ScriptValue::Tuple(elements.0);
@@ -396,7 +401,7 @@ impl Sink for ScriptValue {
 struct Elements(Vec<ScriptValue>);
 
 impl ListSink for Elements {
-    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), CallError> {
+    fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), InteropError> {
         let mut value = ScriptValue::Unit;
         element(&mut value)?;
         self.0.push(value);
@@ -412,7 +417,7 @@ impl MapSink for Entries {
         &mut self,
         key: &mut SinkFill<'_>,
         value: &mut SinkFill<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         let (mut captured_key, mut captured_value) = (ScriptValue::Unit, ScriptValue::Unit);
         key(&mut captured_key)?;
         value(&mut captured_value)?;

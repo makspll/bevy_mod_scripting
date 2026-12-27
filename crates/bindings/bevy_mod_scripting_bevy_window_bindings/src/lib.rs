@@ -2,9 +2,7 @@
 
 use bevy_app::{App, Plugin};
 use bevy_ecs::component::Component;
-use bevy_mod_scripting_bindings::{
-    ComponentType, WorldExtensions, WorldGuard,
-};
+use bevy_mod_scripting_bindings::{ComponentType, WorldExtensions, WorldGuard};
 
 mod resolution;
 mod window;
@@ -41,8 +39,6 @@ impl Plugin for BevyWindowBindingsPlugin {
 }
 
 /// The script registration of the component `C`, or nil if the component is not registered.
-pub(crate) fn component_registration<C: Component>(
-    world: &WorldGuard,
-) -> Option<ComponentType> {
+pub(crate) fn component_registration<C: Component>(world: &WorldGuard) -> Option<ComponentType> {
     ComponentType::of_type::<C>(&world.script_schema().ok()?.schema).ok()
 }

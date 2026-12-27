@@ -82,11 +82,7 @@ fn main() -> std::io::Result<()> {
     for error in ScriptSchema::freeze(app.world_mut()) {
         eprintln!("{error}");
     }
-    let script_schema = app
-        .world()
-        .get_resource::<ScriptSchema>()
-        .unwrap()
-        .clone();
+    let script_schema = app.world().get_resource::<ScriptSchema>().unwrap().clone();
     let namespace_registry = app
         .world()
         .get_resource::<AppScriptNamespaceMembers>()

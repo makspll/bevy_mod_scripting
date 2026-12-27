@@ -13,7 +13,7 @@ Multi-language scripting for Bevy (Lua, Rune). Scripts are Bevy assets; they acc
 * `docs/` — mdbook; `release-notes/`, per-crate `CHANGELOG.md` managed by release-plz.
 
 ## Big choices
-* Scripts never touch Rust types directly: values cross as `Arg`s and through `Sink`s, implemented by each language over its own values, with references to reflected data (`Reference`) rather than copies. `ScriptValue` is an owned value, for what is kept. Values made for scripts (i.e. returned `V<T>`) are owned by the references to them (`ReflectAllocationId` wraps an `Arc`), there is no allocator or garbage collection.
+* Scripts never touch Rust types directly: values cross as `Arg`s and through `Sink`s, implemented by each language over its own values, with references to reflected data (`ReflectReference`) rather than copies. `ScriptValue` is an owned value, for what is kept. Values made for scripts (i.e. returned `V<T>`) are owned by the references to them (`ReflectAllocationId` wraps an `Arc`), there is no allocator or garbage collection.
 * BMS uses its own reflection paths (`Place`, in `schema/src/place.rs`) instead of native Bevy ones: they fold into pointer offsets where the type tables have them, and fall back to reflection.
 * World access is arbitrary at runtime, so `bevy_mod_scripting_world` enforces borrow safety dynamically via an access map + `WorldGuard`, rather than Bevy's static system params.
 * Script lifecycle (load / attach / reload / unload) is a staged pipeline with per-language context management, in `core/src/pipeline`.

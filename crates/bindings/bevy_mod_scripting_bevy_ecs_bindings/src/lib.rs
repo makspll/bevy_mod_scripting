@@ -8,7 +8,7 @@ use bevy_ecs::{
     entity::Entity, hierarchy::ChildOf, name::Name, reflect::AppTypeRegistry, world::World,
 };
 use bevy_mod_scripting_bindings::{
-    CallError, FunctionCallContext, ComponentType, ScriptQueryBuilder, WorldExtensions,
+    ComponentType, FunctionCallContext, InteropError, ScriptQueryBuilder, WorldExtensions,
     with_reflect, {M, R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
@@ -146,7 +146,7 @@ impl World {
     fn find_entity_by_name(
         ctxt: FunctionCallContext,
         name: String,
-    ) -> Result<Option<V<Entity>>, CallError> {
+    ) -> Result<Option<V<Entity>>, InteropError> {
         let world = ctxt.world()?;
         let component = ComponentType::of_type::<Name>(ctxt.schema()?)?;
         let mut query = ScriptQueryBuilder::new();

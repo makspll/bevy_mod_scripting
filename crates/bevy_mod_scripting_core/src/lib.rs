@@ -31,8 +31,7 @@ use bevy_mod_scripting_display::DisplayProxy;
 
 use bevy_mod_scripting_bindings::{
     AppReprRegistry, AppScheduleRegistry, AppScriptCallbackRunners, AppScriptFunctionRegistry,
-    DynamicScriptComponentPlugin, MarkAsCore, ScriptObserverPlugin, ScriptSchema,
-    ScriptValue,
+    DynamicScriptComponentPlugin, MarkAsCore, ScriptObserverPlugin, ScriptSchema, ScriptValue,
 };
 use context::{Context, ContextInitializer, ContextPreHandlingInitializer};
 use event::{ScriptCallbackMessage, ScriptCallbackResponseMessage};

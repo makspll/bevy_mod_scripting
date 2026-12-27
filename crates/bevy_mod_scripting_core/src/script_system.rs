@@ -38,10 +38,9 @@ use bevy_ecs::{
 };
 use bevy_log::{debug, warn, warn_once};
 use bevy_mod_scripting_bindings::{
-    AppScheduleRegistry, AppScriptCallbackRunners, AppScriptComponentRegistry,
-    CallError, CurrentScriptAttachment, FunctionCallContext, QueryAccess,
-    Reference, ComponentType, ScriptQueryBuilder, ResourceType,
-    ScriptSchema, ScriptValue, WorldExtensions,
+    AppScheduleRegistry, AppScriptCallbackRunners, AppScriptComponentRegistry, ComponentType,
+    CurrentScriptAttachment, FunctionCallContext, InteropError, QueryAccess, ReflectReference,
+    ResourceType, ScriptQueryBuilder, ScriptSchema, ScriptValue, WorldExtensions,
 };
 use bevy_mod_scripting_display::DisplayProxy;
 use bevy_mod_scripting_script::ScriptAttachment;
@@ -93,10 +92,7 @@ impl SystemSet for ScriptSystemSet {
 
 #[derive(Clone)]
 enum ScriptSystemParamDescriptor {
-    Res {
-        resource: ResourceType,
-        write: bool,
-    },
+    Res { resource: ResourceType, write: bool },
     EntityQuery(ScriptQueryBuilder),
 }
 
@@ -234,7 +230,7 @@ impl ScriptSystemBuilder {
         self,
         world: WorldGuard,
         schedule: &ReflectSchedule,
-    ) -> Result<ReflectSystem, CallError> {
+    ) -> Result<ReflectSystem, InteropError> {
         world.with_world_mut(|world| {
             let systems = world.get_resource_or_init::<ScriptSystems>().clone();
             let label = *schedule.label();
@@ -268,7 +264,7 @@ impl ScriptSystemBuilder {
                             .systems
                             .get(&(attachment.clone(), label.clone()))
                             .ok_or_else(|| {
-                                CallError::string(format!(
+                                InteropError::string(format!(
                                     "Script system `{label}` of script {attachment} does not exist, script systems can only be ordered against systems added before them"
                                 ))
                             })?;
@@ -340,19 +336,19 @@ impl ScriptSystemBuilder {
 
             // initialize the schedule to find the node id of the new system
             let Some(found) = with_schedule(world, label, |world, schedule| {
-                schedule.initialize(world).map_err(CallError::external)?;
+                schedule.initialize(world).map_err(InteropError::external)?;
                 let set = set.intern();
-                Ok::<_, CallError>(
+                Ok::<_, InteropError>(
                     schedule
                         .systems()
-                        .map_err(CallError::external)?
+                        .map_err(InteropError::external)?
                         .find(|(_, system)| system.default_system_sets().contains(&set))
                         .map(|(node_id, system)| ReflectSystem::from_system(system.as_ref(), node_id)),
                 )
             }) else {
                 return Ok(unscheduled);
             };
-            found?.ok_or_else(|| CallError::invariant("After adding the system, it was not found in the schedule, could not return a reference to it"))
+            found?.ok_or_else(|| InteropError::invariant("After adding the system, it was not found in the schedule, could not return a reference to it"))
         })?
     }
 }
@@ -747,7 +743,7 @@ impl ScriptSystems {
                     SCRIPT_SYSTEM_CLEANUP_POLICY,
                 ) {
                     Ok(_) | Err(ScheduleError::SetNotFound) => Ok(()),
-                    Err(err) => Err(CallError::external(err)),
+                    Err(err) => Err(InteropError::external(err)),
                 };
                 if free_slot && result.is_ok() {
                     let mut inner = self.0.lock();
@@ -784,7 +780,7 @@ impl ScriptSystems {
             }
             (None, _) => {
                 self.0.lock().errors.push(
-                    ScriptError::from(CallError::string(format!(
+                    ScriptError::from(InteropError::string(format!(
                         "schedule {label:?} was not found in the world after {MAX_SCHEDULE_CHANGE_ATTEMPTS} attempts"
                     )))
                     .with_context("changing script systems"),
@@ -971,7 +967,7 @@ impl<P: IntoScriptPluginParams> DynamicScriptSystem<P> {
         }
     }
 
-    fn report(&self, error: CallError) {
+    fn report(&self, error: InteropError) {
         self.systems.report(
             ScriptError::from(error)
                 .with_script(self.target_attachment.script().display())
@@ -1126,14 +1122,14 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
                     ScriptSystemParam::Res(resource) => {
                         // Safety: both ids come from the same `ResourceType`
                         unsafe {
-                            Reference::resource_by_id(
+                            ReflectReference::resource_by_id(
                                 resource.resource_id(),
                                 resource.type_id(),
                                 &script_schema.schema,
                             )
                         }
                         .map(ScriptValue::Reference)
-                        .map_err(CallError::from)
+                        .map_err(InteropError::from)
                     }
                     ScriptSystemParam::EntityQuery { query, builder } => {
                         // Safety: the query's access is declared in `initialize`
@@ -1275,7 +1271,7 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
 
         // frozen in `PreStartup`, before scripts can add systems
         let Some(script_schema) = world.get_resource::<ScriptSchema>().cloned() else {
-            self.report(CallError::NoSchema.with_context(
+            self.report(InteropError::NoSchema.with_context(
                 "script systems need the `ScriptSchema`, frozen when the app starts. The system will not run",
             ));
             return SystemAccess::Shared(FilteredAccessSet::new());
@@ -1303,7 +1299,7 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
         });
 
         for error in initialization_errors {
-            self.report(CallError::string(format!(
+            self.report(InteropError::string(format!(
                 "{error} The system will not run."
             )));
         }
@@ -1349,17 +1345,17 @@ pub trait ManageScriptSystems {
         &self,
         label: &ReflectSchedule,
         f: F,
-    ) -> Result<O, CallError>;
+    ) -> Result<O, InteropError>;
 
     /// Retrieves all the systems in a schedule
-    fn systems(&self, schedule: &ReflectSchedule) -> Result<Vec<ReflectSystem>, CallError>;
+    fn systems(&self, schedule: &ReflectSchedule) -> Result<Vec<ReflectSystem>, InteropError>;
 
     /// Creates a system from a system builder and inserts it into the given schedule
     fn add_system<P: IntoScriptPluginParams>(
         &self,
         schedule: &ReflectSchedule,
         builder: ScriptSystemBuilder,
-    ) -> Result<ReflectSystem, CallError>;
+    ) -> Result<ReflectSystem, InteropError>;
 }
 
 impl ManageScriptSystems for WorldGuard<'_> {
@@ -1370,10 +1366,10 @@ impl ManageScriptSystems for WorldGuard<'_> {
         &self,
         label: &ReflectSchedule,
         f: F,
-    ) -> Result<O, CallError> {
+    ) -> Result<O, InteropError> {
         self.with_world_mut(|world| {
             let mut schedules = world.get_resource_mut::<Schedules>().ok_or_else(|| {
-                CallError::unsupported_operation(
+                InteropError::unsupported_operation(
                     None,
                     None,
                     "accessing schedules in a world with no schedules",
@@ -1382,7 +1378,7 @@ impl ManageScriptSystems for WorldGuard<'_> {
 
             let mut removed_schedule = schedules
                 .remove(*label.label())
-                .ok_or_else(|| CallError::missing_schedule(label.identifier()))?;
+                .ok_or_else(|| InteropError::missing_schedule(label.identifier()))?;
 
             let result = f(world, &mut removed_schedule);
 
@@ -1392,7 +1388,7 @@ impl ManageScriptSystems for WorldGuard<'_> {
                 .get_resource_or_init::<Schedules>()
                 .insert(removed_schedule);
             if !matches {
-                return Err(CallError::invariant(
+                return Err(InteropError::invariant(
                     "removed schedule label doesn't match the original",
                 ));
             }
@@ -1402,13 +1398,13 @@ impl ManageScriptSystems for WorldGuard<'_> {
     }
 
     /// Retrieves all the systems in a schedule
-    fn systems(&self, schedule: &ReflectSchedule) -> Result<Vec<ReflectSystem>, CallError> {
+    fn systems(&self, schedule: &ReflectSchedule) -> Result<Vec<ReflectSystem>, InteropError> {
         self.with_resource(|schedules: &Schedules| {
             let schedule = schedules
                 .get(*schedule.label())
-                .ok_or_else(|| CallError::missing_schedule(schedule.identifier()))?;
+                .ok_or_else(|| InteropError::missing_schedule(schedule.identifier()))?;
 
-            let systems = schedule.systems().map_err(CallError::external)?;
+            let systems = schedule.systems().map_err(InteropError::external)?;
 
             Ok(systems
                 .map(|(node_id, system)| ReflectSystem::from_system(system.as_ref(), node_id))
@@ -1421,7 +1417,7 @@ impl ManageScriptSystems for WorldGuard<'_> {
         &self,
         schedule: &ReflectSchedule,
         builder: ScriptSystemBuilder,
-    ) -> Result<ReflectSystem, CallError> {
+    ) -> Result<ReflectSystem, InteropError> {
         debug!(
             "Adding script system '{}' for script '{}' to schedule '{}'",
             builder.name,
@@ -1686,7 +1682,7 @@ mod test {
         let mut app = systems_test_app();
         app.world()
             .resource::<ScriptSystems>()
-            .report(ScriptError::from(CallError::string("oops".to_owned())));
+            .report(ScriptError::from(InteropError::string("oops".to_owned())));
         apply_script_system_changes(app.world_mut());
         assert_eq!(
             app.world().resource::<Messages<ScriptErrorMessage>>().len(),

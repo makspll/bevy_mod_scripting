@@ -20,14 +20,14 @@ pub mod type_data;
 pub mod world_extensions;
 
 pub use bevy_mod_scripting_call::{
-    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, CallError, CallParam, Callable,
-    DataField, DataInfo, DataStructure, EnumVariant, Frame, FromArg, FunctionGroup, FunctionScope,
-    Functions, Injected, IntoCallable, IntoSink, ListSink, M, MapSink, Param, R, Receiver,
-    RegisteredFunction, Reprs, Rest, ScriptTypeDescriptor, Signature, Sink, SinkFill, UnionV,
-    Union, V, call_bound, copied_value, nothing_to_resolve, with_reflect, with_reflect_mut,
+    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, CallParam, Callable, DataField, DataInfo,
+    DataStructure, EnumVariantRef, Frame, FromArg, FunctionGroup, FunctionScope, Functions,
+    Injected, InteropError, IntoCallable, IntoSink, ListSink, M, MapSink, Param, R, Receiver,
+    RegisteredFunction, Reprs, Rest, ScriptTypeDescriptor, Signature, Sink, SinkFill, Union,
+    UnionV, V, call_bound, copied_value, nothing_to_resolve, with_reflect, with_reflect_mut,
 };
 pub use bevy_mod_scripting_reference::{
-    Reference, ReferenceError, ReflectAllocationId, ReflectBase,
+    ReferenceError, ReflectAllocationId, ReflectBase, ReflectReference,
 };
 pub use bevy_mod_scripting_schema::{ElementKey, FunctionId, MemberKey, Schema, Symbol, TypeIndex};
 pub use bevy_mod_scripting_value::ScriptValue;

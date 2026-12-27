@@ -3,7 +3,7 @@
 //! This is the language-agnostic core behind `construct` and the type level `new` constructors.
 
 use crate::{
-    FunctionCallContext, Reference, ScriptValue, error::CallError,
+    FunctionCallContext, ReflectReference, ScriptValue, error::InteropError,
     reflection_extensions::PartialReflectExt,
 };
 use bevy_mod_scripting_world::WorldGuard;
@@ -59,7 +59,7 @@ impl FieldSources<'_> {
         &mut self,
         key: FieldKey,
         type_id: TypeId,
-    ) -> Result<Box<dyn PartialReflect>, CallError> {
+    ) -> Result<Box<dyn PartialReflect>, InteropError> {
         let payload_key = match key {
             FieldKey::Name(name) => name.to_owned(),
             FieldKey::Index(idx) => (idx + self.one_indexed as usize).to_string(),
@@ -92,7 +92,7 @@ impl FieldSources<'_> {
     fn named<'f>(
         &mut self,
         fields: impl Iterator<Item = &'f NamedField>,
-    ) -> Result<DynamicStruct, CallError> {
+    ) -> Result<DynamicStruct, InteropError> {
         let mut dynamic = DynamicStruct::default();
         for field in fields {
             let value = self.resolve(FieldKey::Name(field.name()), field.type_id())?;
@@ -104,22 +104,22 @@ impl FieldSources<'_> {
     fn indexed<'f>(
         &mut self,
         fields: impl Iterator<Item = &'f UnnamedField>,
-    ) -> Result<DynamicTuple, CallError> {
+    ) -> Result<DynamicTuple, InteropError> {
         fields
             .map(|field| self.resolve(FieldKey::Index(field.index()), field.type_id()))
             .collect()
     }
 }
 
-fn construct_error(message: impl Into<String>) -> CallError {
-    CallError::string(message.into()).with_context("construct")
+fn construct_error(message: impl Into<String>) -> InteropError {
+    InteropError::string(message.into()).with_context("construct")
 }
 
 /// The fields of a payload by name, or by position (from `1` if `one_indexed`) for a list.
 fn payload_fields(
     payload: ScriptValue,
     one_indexed: bool,
-) -> Result<HashMap<String, ScriptValue>, CallError> {
+) -> Result<HashMap<String, ScriptValue>, InteropError> {
     match payload {
         ScriptValue::Map(entries) => entries
             .into_iter()
@@ -153,7 +153,7 @@ fn default_value(guard: &WorldGuard, type_id: TypeId) -> Option<Box<dyn PartialR
 fn ensure_no_unknown_fields(
     type_info: &TypeInfo,
     payload: &HashMap<String, ScriptValue>,
-) -> Result<(), CallError> {
+) -> Result<(), InteropError> {
     if payload.is_empty() {
         return Ok(());
     }
@@ -179,7 +179,7 @@ pub fn construct(
     variant: Option<&str>,
     fields: ScriptValue,
     one_indexed: bool,
-) -> Result<Box<dyn PartialReflect>, CallError> {
+) -> Result<Box<dyn PartialReflect>, InteropError> {
     if variant.is_some() && !matches!(type_info, TypeInfo::Enum(_)) {
         return Err(construct_error(format!(
             "a variant was provided but '{}' is not an enum",
@@ -253,7 +253,7 @@ pub fn construct(
         }
         _ => {
             let Some(default) = default_value(&guard, type_info.type_id()) else {
-                return Err(CallError::unsupported_operation(
+                return Err(InteropError::unsupported_operation(
                     Some(type_info.type_id()),
                     None,
                     "Type constructor not supported",
@@ -277,16 +277,16 @@ pub fn construct_reference(
     variant: Option<&str>,
     fields: ScriptValue,
     one_indexed: bool,
-) -> Result<Reference, CallError> {
+) -> Result<ReflectReference, InteropError> {
     let value = construct(ctxt, type_info, variant, fields, one_indexed)?
         .try_into_reflect()
         .map_err(|_| {
-            CallError::failed_from_reflect(
+            InteropError::failed_from_reflect(
                 Some(type_info.type_id()),
                 "Could not construct the type",
             )
         })?;
-    Ok(Reference::allocated_boxed(
+    Ok(ReflectReference::allocated_boxed(
         value.into_partial_reflect(),
         ctxt.schema()?,
     )?)
@@ -347,7 +347,7 @@ mod test {
         variant: Option<&str>,
         fields: ScriptValue,
         one_indexed: bool,
-    ) -> Result<Box<dyn PartialReflect>, CallError> {
+    ) -> Result<Box<dyn PartialReflect>, InteropError> {
         let mut world = setup_world(|_, registry| {
             registry.register::<T>();
             // not registered automatically for all types, i.e. tuples, see https://github.com/bevyengine/bevy/issues/17981
@@ -383,7 +383,7 @@ mod test {
     }
 
     fn assert_is<T: Reflect + Debug + PartialEq>(
-        result: Result<Box<dyn PartialReflect>, CallError>,
+        result: Result<Box<dyn PartialReflect>, InteropError>,
         expected: T,
     ) {
         let result = result.unwrap();

@@ -5,7 +5,7 @@
 //! is resolved once, by [`Callable::resolve`] when the registry is frozen.
 
 use crate::{
-    Args, CallAccess, CallError, CallParam, Callable, Frame, IntoSink, Param, Signature, Sink,
+    Args, CallAccess, CallParam, Callable, Frame, InteropError, IntoSink, Param, Signature, Sink,
 };
 use bevy_mod_scripting_schema::{Schema, SchemaId};
 use bevy_mod_scripting_world::CallScope;
@@ -18,7 +18,7 @@ use std::{
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be called by scripts",
     label = "every parameter must be a `CallParam` and the result an `IntoSink`",
-    note = "`R<T>`/`M<T>` borrow only as a whole parameter, `Option<R<T>>`, a `Union` arm or `Option<Union>`; nested (in `Vec`, `UnionV`, fields...) take `V<T>` (a copy) or `Reference`"
+    note = "`R<T>`/`M<T>` borrow only as a whole parameter, `Option<R<T>>`, a `Union` arm or `Option<Union>`; nested (in `Vec`, `UnionV`, fields...) take `V<T>` (a copy) or `ReflectReference`"
 )]
 pub trait IntoCallable<Marker>: Send + Sync + 'static {
     /// The function as a [`Callable`].
@@ -69,15 +69,15 @@ macro_rules! impl_typed_function {
             R: IntoSink + 'static,
             $($param: CallParam + 'static,)*
         {
-            fn call(&self, frame: &Frame<'_>, args: &dyn Args, sink: &mut dyn Sink) -> Result<(), CallError> {
-                let resolution = self.resolution.get().ok_or(CallError::Unresolved)?;
+            fn call(&self, frame: &Frame<'_>, args: &dyn Args, sink: &mut dyn Sink) -> Result<(), InteropError> {
+                let resolution = self.resolution.get().ok_or(InteropError::Unresolved)?;
                 // without a schema, parameters using what they resolved fail with `NoSchema` themselves
                 if let Ok(schema) = frame.schema() && !resolution.schema.matches(schema.id()) {
-                    return Err(CallError::OtherSchema);
+                    return Err(InteropError::OtherSchema);
                 }
                 let ($($param,)* returns,) = resolution.resolved;
                 let expected = resolution.expected;
-                let mut run = |scope: Option<&CallScope<'_>>| -> Result<(), CallError> {
+                let mut run = |scope: Option<&CallScope<'_>>| -> Result<(), InteropError> {
                     let mut position = 0usize;
                     // SAFETY: resolved against the frame's schema (checked above), the declared access is claimed in
                     // `scope` before `run`
@@ -96,11 +96,11 @@ macro_rules! impl_typed_function {
                 }
             }
 
-            fn resolve(&self, schema: &Schema) -> Result<(), CallError> {
+            fn resolve(&self, schema: &Schema) -> Result<(), InteropError> {
                 if let Some(resolution) = self.resolution.get() {
                     return match resolution.schema.matches(schema.id()) {
                         true => Ok(()),
-                        false => Err(CallError::OtherSchema),
+                        false => Err(InteropError::OtherSchema),
                     };
                 }
                 let mut access = CallAccess::default();

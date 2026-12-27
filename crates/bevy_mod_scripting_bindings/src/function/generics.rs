@@ -6,7 +6,7 @@ use bevy_app::App;
 use bevy_asset::Asset;
 use bevy_ecs::resource::Resource;
 use bevy_mod_scripting_call::ScriptTypeDescriptor;
-use bevy_mod_scripting_reference::Reference;
+use bevy_mod_scripting_reference::ReflectReference;
 
 use crate::function::documented::{DescribeArg, DescribeReturn, Documented};
 use bevy_reflect::{CreateTypeData, Reflect, TypeInfo, TypeRegistry, Typed};
@@ -79,7 +79,7 @@ generic_marker! {
 ///
 /// ```rust,ignore
 /// fn get_component(entity: V<Entity>, registration: TypeOf<ComponentType, A>)
-///     -> Result<Option<ValueOf<A>>, CallError>
+///     -> Result<Option<ValueOf<A>>, InteropError>
 /// ```
 ///
 /// `M` is the marker standing for the function's parameter ([`A`]), [`ValueOf`] values of the same marker are of that type.
@@ -107,7 +107,7 @@ impl<M: Typed> DescribeReturn for TypeOfDoc<M> {
 /// or of a parameter of the function, i.e. `fn signal(initial: ValueOf<A, ScriptValue>) -> V<Signal<A>>`.
 ///
 /// It converts as `R`, a reference unless given, and only changes how the function is documented.
-pub type ValueOf<M, R = Reference> = Documented<R, ValueOfDoc<M>>;
+pub type ValueOf<M, R = ReflectReference> = Documented<R, ValueOfDoc<M>>;
 
 /// Documents [`ValueOf`].
 pub struct ValueOfDoc<M>(PhantomData<fn() -> M>);

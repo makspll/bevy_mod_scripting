@@ -4,7 +4,7 @@
 use bevy_color::{Alpha, Color, Srgba};
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    CallError, {R, V},
+    InteropError, {R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -39,10 +39,10 @@ impl Srgba {
     }
 
     /// A color from a hex string such as `"#ff8800"` or `"#ff880080"`, or an error if the string is not valid hex.
-    fn hex(hex: String) -> Result<V<Srgba>, CallError> {
+    fn hex(hex: String) -> Result<V<Srgba>, InteropError> {
         Srgba::hex(&hex)
             .map(V)
-            .map_err(|e| CallError::string(format!("invalid hex color `{hex}`: {e}")))
+            .map_err(|e| InteropError::string(format!("invalid hex color `{hex}`: {e}")))
     }
 
     /// The color as an uppercase hex string such as `"#FF8800"`, with alpha appended unless fully opaque.

@@ -48,9 +48,9 @@ Every asset type has `load`, `add_asset`, `get_asset` and `has_asset`, and `worl
 
 ## References in Rust
 
-Binding signatures choose how they receive references: `R<T>` borrows, `M<T>` borrows mutably, `V<T>` copies the value out, see [Controlling Script Bindings](../Summary/controlling-script-bindings.md#dynamic-functions). Return a `Reference` to give scripts a reference, i.e. `Reference::allocated(value, ctxt.schema()?)`.
+Binding signatures choose how they receive references: `R<T>` borrows, `M<T>` borrows mutably, `V<T>` copies the value out, see [Controlling Script Bindings](../Summary/controlling-script-bindings.md#dynamic-functions). Return a `ReflectReference` to give scripts a reference, i.e. `ReflectReference::allocated(value, ctxt.schema()?)`.
 
-For references whose type matters only to the docs, use `ValueOf<T>`: a `Reference` at runtime, documented as `T`. Combined with the `A` [marker](../Summary/controlling-script-bindings.md#generics) for a generic parameter, a function can take the handle of any asset type, and still show up as taking a `Handle<A>` in the docs and the Lua language server files:
+For references whose type matters only to the docs, use `ValueOf<T>`: a `ReflectReference` at runtime, documented as `T`. Combined with the `A` [marker](../Summary/controlling-script-bindings.md#generics) for a generic parameter, a function can take the handle of any asset type, and still show up as taking a `Handle<A>` in the docs and the Lua language server files:
 
 ```rust,ignore
 use bevy_mod_scripting::bindings::function::generics::{A, ValueOf};
@@ -58,18 +58,18 @@ use bevy_mod_scripting::bindings::function::generics::{A, ValueOf};
 #[script_bindings(in_namespace = "my_game")]
 impl MyGameFunctions {
     /// Works with the handles `Image.load`, `Image.add_asset` and others return.
-    fn asset_id(ctxt: FunctionCallContext, handle: ValueOf<Handle<A>>) -> Result<String, CallError> {
+    fn asset_id(ctxt: FunctionCallContext, handle: ValueOf<Handle<A>>) -> Result<String, InteropError> {
         let untyped: UntypedHandle = ctxt.asset_handle(&handle.into_inner())?;
         Ok(untyped.id().to_string())
     }
 
     /// Gives scripts a reference to an asset, as `Image.get_asset` does.
-    fn icon(ctxt: FunctionCallContext) -> Result<ValueOf<Image>, CallError> {
+    fn icon(ctxt: FunctionCallContext) -> Result<ValueOf<Image>, InteropError> {
         let world = ctxt.world()?;
         // `Icons` is a resource of your game, holding `Handle<Image>`s
         let handle = world.with_resource(|icons: &Icons| icons.default.clone().untyped())?;
         // SAFETY: it's a handle to an `Image`
-        let image = unsafe { Reference::asset_by_id(handle, TypeId::of::<Image>(), ctxt.schema()?) }?;
+        let image = unsafe { ReflectReference::asset_by_id(handle, TypeId::of::<Image>(), ctxt.schema()?) }?;
         Ok(ValueOf::new(image))
     }
 }

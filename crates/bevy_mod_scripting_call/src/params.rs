@@ -2,8 +2,8 @@
 //! ([`WorldGuard`], [`Schema`], [`Injected`] resources).
 
 use crate::{
-    Arg, Args, CallAccess, CallError, Frame, FromArg, IntoSink, M, R, ScriptTypeDescriptor, Sink,
-    reference::is_nil,
+    Arg, Args, CallAccess, Frame, FromArg, InteropError, IntoSink, M, R, ScriptTypeDescriptor,
+    Sink, reference::is_nil,
 };
 use bevy_ecs::{component::ComponentId, resource::Resource};
 use bevy_mod_scripting_reference::{ReferenceError, ReflectBase};
@@ -32,7 +32,7 @@ pub trait CallParam {
     unsafe fn resolve(
         schema: &Schema,
         access: &mut CallAccess,
-    ) -> Result<Self::Resolved, CallError>;
+    ) -> Result<Self::Resolved, InteropError>;
 
     /// Reads the parameter from `args` at `position`, moving `position` past what it read. `expected` is the
     /// function's argument count, for errors. `scope` is given when the frame has a world.
@@ -47,7 +47,7 @@ pub trait CallParam {
         resolved: Self::Resolved,
         frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
-    ) -> Result<Self::Item<'s>, CallError>;
+    ) -> Result<Self::Item<'s>, InteropError>;
 
     /// How scripts pass the parameter, `None` if the call injects it.
     fn script_type() -> Option<ScriptTypeDescriptor>;
@@ -58,7 +58,7 @@ impl<T: FromArg> CallParam for T {
     type Item<'s> = T;
     type Resolved = T::Resolved;
 
-    unsafe fn resolve(schema: &Schema, _: &mut CallAccess) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema, _: &mut CallAccess) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { <T as FromArg>::resolve(schema) }
     }
@@ -70,7 +70,7 @@ impl<T: FromArg> CallParam for T {
         resolved: Self::Resolved,
         frame: &Frame<'_>,
         _: Option<&CallScope<'_>>,
-    ) -> Result<T, CallError> {
+    ) -> Result<T, InteropError> {
         let index = *position;
         *position += 1;
         let received = args.len();
@@ -78,7 +78,7 @@ impl<T: FromArg> CallParam for T {
             // SAFETY: the caller's guarantee
             unsafe { args.get::<T>(index, resolved, frame) }
         } else {
-            T::missing().ok_or(CallError::ArgumentCount { expected, received })
+            T::missing().ok_or(InteropError::ArgumentCount { expected, received })
         }
     }
 
@@ -95,7 +95,7 @@ impl<T: FromArg> CallParam for Rest<T> {
     type Item<'s> = Rest<T>;
     type Resolved = T::Resolved;
 
-    unsafe fn resolve(schema: &Schema, _: &mut CallAccess) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema, _: &mut CallAccess) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { <T as FromArg>::resolve(schema) }
     }
@@ -107,14 +107,14 @@ impl<T: FromArg> CallParam for Rest<T> {
         resolved: Self::Resolved,
         frame: &Frame<'_>,
         _: Option<&CallScope<'_>>,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         let start = *position;
         *position = args.len().max(start);
         (start..*position)
             .map(|index| {
                 // SAFETY: the caller's guarantee
                 unsafe { args.get::<T>(index, resolved, frame) }.map_err(|error| {
-                    CallError::Argument {
+                    InteropError::Argument {
                         position: index,
                         error: Box::new(error),
                     }
@@ -183,7 +183,7 @@ impl<T1, T2> UnionV<T1, T2> {
 impl<T1: FromArg, T2: FromArg> FromArg for UnionV<T1, T2> {
     type Resolved = (T1::Resolved, T2::Resolved);
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { Ok((T1::resolve(schema)?, T2::resolve(schema)?)) }
     }
@@ -192,7 +192,7 @@ impl<T1: FromArg, T2: FromArg> FromArg for UnionV<T1, T2> {
         arg: Arg<'_>,
         resolved: Self::Resolved,
         frame: &Frame<'_>,
-    ) -> Result<Self, CallError> {
+    ) -> Result<Self, InteropError> {
         // SAFETY: the caller's guarantee, for both
         unsafe {
             match T1::from_arg(arg, resolved.0, frame) {
@@ -215,12 +215,12 @@ impl<T1: FromArg, T2: FromArg> FromArg for UnionV<T1, T2> {
     }
 }
 
-fn neither(left: CallError, right: CallError) -> CallError {
+fn neither(left: InteropError, right: InteropError) -> InteropError {
     // both arms read the same position: if it's missing for one, it's missing
-    if let CallError::ArgumentCount { .. } = right {
+    if let InteropError::ArgumentCount { .. } = right {
         return right;
     }
-    CallError::message(format!(
+    InteropError::message(format!(
         "neither kind of the union converts: {left}; {right}"
     ))
 }
@@ -265,7 +265,7 @@ impl<T1: CallParam, T2: CallParam> CallParam for Union<T1, T2> {
     unsafe fn resolve(
         schema: &Schema,
         access: &mut CallAccess,
-    ) -> Result<Self::Resolved, CallError> {
+    ) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { Ok((T1::resolve(schema, access)?, T2::resolve(schema, access)?)) }
     }
@@ -277,7 +277,7 @@ impl<T1: CallParam, T2: CallParam> CallParam for Union<T1, T2> {
         resolved: Self::Resolved,
         frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
-    ) -> Result<Self::Item<'s>, CallError> {
+    ) -> Result<Self::Item<'s>, InteropError> {
         let start = *position;
         // SAFETY: the caller's guarantee, for both
         unsafe {
@@ -312,7 +312,7 @@ impl<T1: CallParam, T2: CallParam> CallParam for Option<Union<T1, T2>> {
     unsafe fn resolve(
         schema: &Schema,
         access: &mut CallAccess,
-    ) -> Result<Self::Resolved, CallError> {
+    ) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { <Union<T1, T2> as CallParam>::resolve(schema, access) }
     }
@@ -324,14 +324,16 @@ impl<T1: CallParam, T2: CallParam> CallParam for Option<Union<T1, T2>> {
         resolved: Self::Resolved,
         frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
-    ) -> Result<Self::Item<'s>, CallError> {
+    ) -> Result<Self::Item<'s>, InteropError> {
         if is_nil(args, *position)? {
             *position += 1;
             return Ok(None);
         }
         // SAFETY: the caller's guarantee
         unsafe {
-            <Union<T1, T2> as CallParam>::from_args(args, position, expected, resolved, frame, scope)
+            <Union<T1, T2> as CallParam>::from_args(
+                args, position, expected, resolved, frame, scope,
+            )
         }
         .map(Some)
     }
@@ -345,7 +347,7 @@ impl<T1: CallParam, T2: CallParam> CallParam for Option<Union<T1, T2>> {
 impl<T1: IntoSink, T2: IntoSink> IntoSink for UnionV<T1, T2> {
     type Resolved = (T1::Resolved, T2::Resolved);
 
-    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, CallError> {
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
         // SAFETY: the caller's guarantee
         unsafe { Ok((T1::resolve(schema)?, T2::resolve(schema)?)) }
     }
@@ -355,7 +357,7 @@ impl<T1: IntoSink, T2: IntoSink> IntoSink for UnionV<T1, T2> {
         resolved: Self::Resolved,
         sink: &mut dyn Sink,
         frame: &Frame<'_>,
-    ) -> Result<(), CallError> {
+    ) -> Result<(), InteropError> {
         // SAFETY: the caller's guarantee
         unsafe {
             match self.0 {
@@ -375,7 +377,7 @@ impl CallParam for WorldGuard<'_> {
     type Item<'s> = WorldGuard<'s>;
     type Resolved = ();
 
-    unsafe fn resolve(_: &Schema, _: &mut CallAccess) -> Result<(), CallError> {
+    unsafe fn resolve(_: &Schema, _: &mut CallAccess) -> Result<(), InteropError> {
         Ok(())
     }
 
@@ -386,7 +388,7 @@ impl CallParam for WorldGuard<'_> {
         _: (),
         frame: &'s Frame<'s>,
         _: Option<&'s CallScope<'_>>,
-    ) -> Result<WorldGuard<'s>, CallError> {
+    ) -> Result<WorldGuard<'s>, InteropError> {
         frame.world().cloned()
     }
 
@@ -400,7 +402,7 @@ impl CallParam for &Schema {
     type Item<'s> = &'s Schema;
     type Resolved = ();
 
-    unsafe fn resolve(_: &Schema, _: &mut CallAccess) -> Result<(), CallError> {
+    unsafe fn resolve(_: &Schema, _: &mut CallAccess) -> Result<(), InteropError> {
         Ok(())
     }
 
@@ -411,7 +413,7 @@ impl CallParam for &Schema {
         _: (),
         frame: &'s Frame<'s>,
         _: Option<&'s CallScope<'_>>,
-    ) -> Result<&'s Schema, CallError> {
+    ) -> Result<&'s Schema, InteropError> {
         frame.schema()
     }
 
@@ -438,11 +440,11 @@ impl<P: DerefMut> DerefMut for Injected<P> {
 }
 
 /// The resource id of `T`, kept on its type table.
-fn resource_id<T: Resource>(schema: &Schema) -> Result<ComponentId, CallError> {
+fn resource_id<T: Resource>(schema: &Schema) -> Result<ComponentId, InteropError> {
     let type_name = std::any::type_name::<T>();
     let type_index = schema
         .type_index_of(TypeId::of::<T>())
-        .ok_or(CallError::NoTypeTable(type_name))?;
+        .ok_or(InteropError::NoTypeTable(type_name))?;
     schema
         .type_table(type_index)
         .and_then(|table| table.component_id())
@@ -453,7 +455,10 @@ impl<T: Resource> CallParam for Injected<R<'_, T>> {
     type Item<'s> = Injected<R<'s, T>>;
     type Resolved = ComponentId;
 
-    unsafe fn resolve(schema: &Schema, access: &mut CallAccess) -> Result<ComponentId, CallError> {
+    unsafe fn resolve(
+        schema: &Schema,
+        access: &mut CallAccess,
+    ) -> Result<ComponentId, InteropError> {
         let component_id = resource_id::<T>(schema)?;
         access.read(component_id)?;
         Ok(component_id)
@@ -466,10 +471,10 @@ impl<T: Resource> CallParam for Injected<R<'_, T>> {
         component_id: ComponentId,
         frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
-    ) -> Result<Injected<R<'s, T>>, CallError> {
+    ) -> Result<Injected<R<'s, T>>, InteropError> {
         // the id is the frame schema's only if the frame has one: the call checks it against the resolution
         frame.schema()?;
-        let world = scope.ok_or(CallError::NoWorld)?.world();
+        let world = scope.ok_or(InteropError::NoWorld)?.world();
         // SAFETY: read access to the resource is claimed in the scope when the call starts, for 's
         let resource = unsafe { ReflectBase::Resource(component_id).ptr(&world)? };
         // SAFETY: the resource of `component_id` is a `T`
@@ -485,7 +490,10 @@ impl<T: Resource> CallParam for Injected<M<'_, T>> {
     type Item<'s> = Injected<M<'s, T>>;
     type Resolved = ComponentId;
 
-    unsafe fn resolve(schema: &Schema, access: &mut CallAccess) -> Result<ComponentId, CallError> {
+    unsafe fn resolve(
+        schema: &Schema,
+        access: &mut CallAccess,
+    ) -> Result<ComponentId, InteropError> {
         let component_id = resource_id::<T>(schema)?;
         access.write(component_id)?;
         Ok(component_id)
@@ -498,10 +506,10 @@ impl<T: Resource> CallParam for Injected<M<'_, T>> {
         component_id: ComponentId,
         frame: &'s Frame<'s>,
         scope: Option<&'s CallScope<'_>>,
-    ) -> Result<Injected<M<'s, T>>, CallError> {
+    ) -> Result<Injected<M<'s, T>>, InteropError> {
         // the id is the frame schema's only if the frame has one: the call checks it against the resolution
         frame.schema()?;
-        let world = scope.ok_or(CallError::NoWorld)?.world();
+        let world = scope.ok_or(InteropError::NoWorld)?.world();
         // SAFETY: write access to the resource is claimed in the scope when the call starts, for 's
         let resource = unsafe { ReflectBase::Resource(component_id).ptr_mut(&world)? };
         // SAFETY: the resource of `component_id` is a `T`

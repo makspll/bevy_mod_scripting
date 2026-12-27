@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use bevy_mod_scripting::asset::Language;
 use bevy_mod_scripting_bindings::{
-    Arg, CallError, Callable, FromArg, IntoCallable, IntoSink, M, R, Reference, ScriptValue, V,
-    WorldAccessGuard, WorldExtensions,
+    Arg, Callable, FromArg, InteropError, IntoCallable, IntoSink, M, R, ReflectReference,
+    ScriptValue, V, WorldAccessGuard, WorldExtensions,
 };
 use criterion::{BatchSize, Criterion};
 use script_integration_test_harness::{
@@ -30,7 +30,7 @@ fn read<T: FromArg>(world: &WorldAccessGuard, value: &ScriptValue) -> T {
     value
         .with_arg(&mut |arg: Arg<'_>| {
             read = Some(T::read(arg, &frame));
-            Ok::<_, CallError>(())
+            Ok::<_, InteropError>(())
         })
         .unwrap();
     read.unwrap().unwrap()
@@ -99,7 +99,7 @@ pub fn conversion_benchmarks(criterion: &mut Criterion) {
         &format!("ScriptValue::Reference::from_into {LUA}"),
         &|rng, w| {
             let script_schema = w.script_schema().unwrap();
-            Reference::allocated(
+            ReflectReference::allocated(
                 SimpleStruct {
                     foo: rng.random::<u32>() as usize,
                 },
@@ -109,7 +109,7 @@ pub fn conversion_benchmarks(criterion: &mut Criterion) {
         },
         &|w, i| {
             let i = write(&w, i);
-            let _ = read::<Reference>(&w, &i);
+            let _ = read::<ReflectReference>(&w, &i);
         },
         &mut group,
         BatchSize::SmallInput,

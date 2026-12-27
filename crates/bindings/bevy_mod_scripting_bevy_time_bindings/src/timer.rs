@@ -5,16 +5,16 @@ use std::time::Duration;
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    CallError, {M, R, Union, V},
+    InteropError, {M, R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_time::{Stopwatch, Timer, TimerMode};
 
 /// The duration to advance a clock by, from seconds or a duration.
-fn tick_delta(delta: Union<f32, R<Duration>>) -> Result<Duration, CallError> {
+fn tick_delta(delta: Union<f32, R<Duration>>) -> Result<Duration, InteropError> {
     match delta.into_left() {
         Ok(secs) => Duration::try_from_secs_f32(secs).map_err(|_| {
-            CallError::str("the time must be a finite, non-negative number of seconds")
+            InteropError::str("the time must be a finite, non-negative number of seconds")
         }),
         Err(duration) => Ok(*duration),
     }
@@ -49,9 +49,9 @@ impl Timer {
     /// timer.tick(1.5);
     /// assert!(timer.finished());
     /// ```
-    fn from_seconds(secs: f32, mode: R<TimerMode>) -> Result<V<Timer>, CallError> {
+    fn from_seconds(secs: f32, mode: R<TimerMode>) -> Result<V<Timer>, InteropError> {
         let duration = Duration::try_from_secs_f32(secs).map_err(|_| {
-            CallError::str("the duration must be a finite, non-negative number of seconds")
+            InteropError::str("the duration must be a finite, non-negative number of seconds")
         })?;
         Ok(V(Timer::new(duration, *mode)))
     }
@@ -62,7 +62,7 @@ impl Timer {
     }
 
     /// Advances the timer by `delta`, given in seconds or as a duration. Errors if the time is negative.
-    fn tick(mut _self: M<Timer>, delta: Union<f32, R<Duration>>) -> Result<(), CallError> {
+    fn tick(mut _self: M<Timer>, delta: Union<f32, R<Duration>>) -> Result<(), InteropError> {
         _self.tick(tick_delta(delta)?);
         Ok(())
     }
@@ -177,7 +177,7 @@ impl Stopwatch {
     }
 
     /// Advances the stopwatch by `delta`, given in seconds or as a duration. Errors if the time is negative.
-    fn tick(mut _self: M<Stopwatch>, delta: Union<f32, R<Duration>>) -> Result<(), CallError> {
+    fn tick(mut _self: M<Stopwatch>, delta: Union<f32, R<Duration>>) -> Result<(), InteropError> {
         _self.tick(tick_delta(delta)?);
         Ok(())
     }

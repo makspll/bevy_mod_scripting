@@ -10,8 +10,8 @@ use bevy_reflect::{PartialReflect, TypeRegistry, Typed};
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    CallError, DescribeArg, Documented, FunctionCallContext, R, Reference, ScriptTypeDescriptor, V,
-    with_reflect,
+    DescribeArg, Documented, FunctionCallContext, InteropError, R, ReflectReference,
+    ScriptTypeDescriptor, V, with_reflect,
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_shape::{
@@ -87,9 +87,9 @@ fn mesh_from_shape(value: &dyn PartialReflect) -> Option<Mesh> {
     with_mesh_shapes!(mesh_of)
 }
 
-/// One of the shapes that have a mesh, passed as a reference: only its documentation differs from [`Reference`],
+/// One of the shapes that have a mesh, passed as a reference: only its documentation differs from [`ReflectReference`],
 /// which is the union of the shapes, i.e. `math.Cuboid | math.Sphere | ...` in Lua.
-type MeshShape = Documented<Reference, MeshShapes>;
+type MeshShape = Documented<ReflectReference, MeshShapes>;
 
 /// Documents [`MeshShape`].
 enum MeshShapes {}
@@ -124,10 +124,10 @@ fn register_mesh_shapes(registry: &mut TypeRegistry) {
 )]
 impl Mesh {
     /// A mesh for a shape such as a cuboid or a sphere. Errors if the value is not a shape.
-    fn from_shape(ctxt: FunctionCallContext, shape: MeshShape) -> Result<V<Mesh>, CallError> {
+    fn from_shape(ctxt: FunctionCallContext, shape: MeshShape) -> Result<V<Mesh>, InteropError> {
         with_reflect(ctxt.frame(), &shape.0, |value| Ok(mesh_from_shape(value)))?
             .map(V)
-            .ok_or_else(|| CallError::str("not a shape that can be turned into a mesh"))
+            .ok_or_else(|| InteropError::str("not a shape that can be turned into a mesh"))
     }
 
     /// The number of vertices in the mesh.

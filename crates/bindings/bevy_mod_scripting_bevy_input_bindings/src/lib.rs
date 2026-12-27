@@ -4,9 +4,7 @@
 
 use bevy_app::{App, Plugin};
 use bevy_ecs::{component::Component, resource::Resource};
-use bevy_mod_scripting_bindings::{
-    CallError, ComponentType, WorldExtensions, WorldGuard,
-};
+use bevy_mod_scripting_bindings::{ComponentType, InteropError, WorldExtensions, WorldGuard};
 
 mod button;
 mod focus;
@@ -70,17 +68,15 @@ pub(crate) fn with_resource_or<Res: Resource, O>(
     world: &WorldGuard,
     default: O,
     f: impl FnOnce(&Res) -> O,
-) -> Result<O, CallError> {
+) -> Result<O, InteropError> {
     match world.with_resource(f) {
         Ok(value) => Ok(value),
-        Err(CallError::MissingResource { .. }) => Ok(default),
+        Err(InteropError::MissingResource { .. }) => Ok(default),
         Err(error) => Err(error),
     }
 }
 
 /// The script registration of the component `C`, or nil if the component is not registered.
-pub(crate) fn component_registration<C: Component>(
-    world: &WorldGuard,
-) -> Option<ComponentType> {
+pub(crate) fn component_registration<C: Component>(world: &WorldGuard) -> Option<ComponentType> {
     ComponentType::of_type::<C>(&world.script_schema().ok()?.schema).ok()
 }
