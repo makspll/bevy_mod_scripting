@@ -761,27 +761,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
                 ),
             ));
         }
-        if registry.get(&path).is_some() {
-            return Err(InteropError::unsupported_operation(
-                None,
-                None,
-                format!("a script registered component named '{path}' already exists"),
-            ));
-        }
-        if registry.get_export(&path).is_some() {
-            return Err(InteropError::unsupported_operation(
-                None,
-                None,
-                format!("a function named '{path}' is already exported"),
-            ));
-        }
-        if registry.get_system_set_owner(&path).is_some() {
-            return Err(InteropError::unsupported_operation(
-                None,
-                None,
-                format!("a script registered system set named '{path}' already exists"),
-            ));
-        }
+        registry.check_path_unused(&path)?;
         let registration = ScriptEventType { name: path.into() };
         registry.register_event(registration.clone());
         Ok(registration)
@@ -798,28 +778,18 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
         let path = script_path(namespace, name);
         let component_registry = self.component_registry();
         let mut registry = component_registry.write();
-        if registry.get_system_set_owner(&path).is_some() && !allow_existing {
-            return Err(InteropError::unsupported_operation(
-                None,
-                None,
-                format!(
-                    "script registered system set '{path}' already exists, pass `allow_existing = true` to get the existing set instead"
-                ),
-            ));
-        }
-        if registry.get(&path).is_some()
-            || registry.get_event(&path).is_some()
-            || registry.get_export(&path).is_some()
-        {
-            return Err(InteropError::unsupported_operation(
-                None,
-                None,
-                format!(
-                    "a script registered component, event or exported function named '{path}' already exists"
-                ),
-            ));
-        }
-        if registry.get_system_set_owner(&path).is_none() {
+        if registry.get_system_set_owner(&path).is_some() {
+            if !allow_existing {
+                return Err(InteropError::unsupported_operation(
+                    None,
+                    None,
+                    format!(
+                        "script registered system set '{path}' already exists, pass `allow_existing = true` to get the existing set instead"
+                    ),
+                ));
+            }
+        } else {
+            registry.check_path_unused(&path)?;
             registry.register_system_set(path.clone(), owner);
         }
         Ok(ReflectSystemSet::from_interned(
@@ -1084,30 +1054,7 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
                 ),
             ));
         }
-        if component_registry_read.get_export(&path).is_some() {
-            return Err(InteropError::unsupported_operation(
-                None,
-                None,
-                format!("a function named '{path}' is already exported"),
-            ));
-        }
-        if component_registry_read.get_event(&path).is_some() {
-            return Err(InteropError::unsupported_operation(
-                None,
-                None,
-                format!("a script registered event named '{path}' already exists"),
-            ));
-        }
-        if component_registry_read
-            .get_system_set_owner(&path)
-            .is_some()
-        {
-            return Err(InteropError::unsupported_operation(
-                None,
-                None,
-                format!("a script registered system set named '{path}' already exists"),
-            ));
-        }
+        component_registry_read.check_path_unused(&path)?;
 
         let component_id = self.with_world_mut_access(|w| {
             let descriptor = unsafe {

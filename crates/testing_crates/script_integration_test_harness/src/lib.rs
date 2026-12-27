@@ -56,7 +56,7 @@ pub fn install_test_plugin(app: &mut App, include_test_functions: bool) {
         ScriptFunctionsPlugin,
         CoreScriptGlobalsPlugin::default(),
         ConstructorsPlugin::default(),
-        BMSScriptingInfrastructurePlugin::default(),
+        BMSScriptingInfrastructurePlugin,
     ));
     #[cfg(feature = "bevy_animation")]
     bevy_asset::AssetApp::init_asset::<bevy_animation::AnimationClip>(app);

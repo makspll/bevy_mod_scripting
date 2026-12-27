@@ -199,6 +199,8 @@ pub enum Context<P: IntoScriptPluginParams> {
     /// A context currently being loaded, not available for callbacks.
     #[default]
     Loading,
+    /// The script failed to load, so there is no context. Attaching it again or modifying its asset loads it again.
+    LoadFailed,
     /// A context currently being unloaded as the last attachment contained within it has been detached. Not available for callbacks.
     Unloading(Arc<Mutex<P::C>>),
     /// A context currently being re-loaded due to a modification to its asset, not available for callbacks.
@@ -216,6 +218,7 @@ impl<P: IntoScriptPluginParams> std::fmt::Debug for Context<P> {
         match self {
             Self::LoadedAndActive { .. } => f.debug_struct("LoadedAndActive").finish(),
             Self::Loading => write!(f, "Loading"),
+            Self::LoadFailed => write!(f, "LoadFailed"),
             Self::Unloading { .. } => f.debug_struct("Unloading").finish(),
             Self::Reloading { .. } => f.debug_struct("Reloading").finish(),
         }
@@ -227,6 +230,7 @@ impl<P: IntoScriptPluginParams> std::fmt::Display for Context<P> {
         match self {
             Context::LoadedAndActive { .. } => f.write_str("Loaded"),
             Context::Loading => f.write_str("Loading"),
+            Context::LoadFailed => f.write_str("Failed to load"),
             Context::Unloading { .. } => f.write_str("Unloading"),
             Context::Reloading { .. } => f.write_str("Reloading"),
         }
@@ -253,7 +257,7 @@ impl<P: IntoScriptPluginParams> Context<P> {
             Context::LoadedAndActive(mutex)
             | Context::Unloading(mutex)
             | Context::Reloading(mutex) => Some(mutex),
-            Context::Loading => None,
+            Context::Loading | Context::LoadFailed => None,
         }
     }
 }
@@ -263,6 +267,7 @@ impl<P: IntoScriptPluginParams> Clone for Context<P> {
         match self {
             Self::LoadedAndActive(context) => Self::LoadedAndActive(context.clone()),
             Self::Loading => Self::Loading,
+            Self::LoadFailed => Self::LoadFailed,
             Self::Unloading(context) => Self::Unloading(context.clone()),
             Self::Reloading(context) => Self::Reloading(context.clone()),
         }

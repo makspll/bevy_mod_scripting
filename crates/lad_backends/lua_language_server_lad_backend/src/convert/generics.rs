@@ -6,7 +6,7 @@ use ladfile::{
     LadTypeKind, ReflectionPrimitiveKind,
 };
 
-use crate::lua_declaration_file::{ClassField, FieldScope, LuaClass, LuaModule, LuaType};
+use crate::lua_declaration_file::{ClassField, LuaClass, LuaModule, LuaType};
 
 use super::{
     enum_variant_class, lad_function_to_lua_function, lad_instance_to_lua_type, lad_variant_name,
@@ -70,7 +70,6 @@ fn variant_modules(
                 name: variant_class.clone(),
                 args: params.clone(),
             },
-            scope: FieldScope::Public,
             optional: false,
             description: None,
         });
@@ -151,7 +150,6 @@ fn instantiation_modules(
             fields.push(ClassField {
                 name: variant.to_string(),
                 ty: LuaType::Alias(variant_class.clone()),
-                scope: FieldScope::Public,
                 optional: false,
                 description: None,
             });

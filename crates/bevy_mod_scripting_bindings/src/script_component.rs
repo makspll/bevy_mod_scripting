@@ -167,6 +167,30 @@ pub struct ScriptComponentRegistry {
 
 #[profiling::all_functions]
 impl ScriptComponentRegistry {
+    /// Fails if a component, event, system set or export has the path, they share one set of names.
+    pub fn check_path_unused(&self, path: &str) -> Result<(), InteropError> {
+        let kind = if self.components.contains_key(path) {
+            "component"
+        } else if self.events.contains_key(path) {
+            "event"
+        } else if self.system_sets.contains_key(path) {
+            "system set"
+        } else if self.exports.contains_key(path) {
+            return Err(InteropError::unsupported_operation(
+                None,
+                None,
+                format!("a function named '{path}' is already exported"),
+            ));
+        } else {
+            return Ok(());
+        };
+        Err(InteropError::unsupported_operation(
+            None,
+            None,
+            format!("a script registered {kind} named '{path}' already exists"),
+        ))
+    }
+
     /// Registers a dynamic script component, possibly overwriting an existing one
     pub fn register(&mut self, info: DynamicComponentInfo) {
         self.components.insert(info.path(), info);
@@ -204,21 +228,15 @@ impl ScriptComponentRegistry {
     /// exporting a path another script exported, or one used by a component or event, is an error.
     pub fn register_export(&mut self, export: ScriptExport) -> Result<(), InteropError> {
         let path = export.path();
-        if let Some(existing) = self.exports.get(&path)
-            && existing.owner != export.owner
-        {
-            return Err(InteropError::string(format!(
-                "`{path}` is already exported by script {}, exports have to be unique",
-                existing.owner
-            )));
-        }
-        if self.components.contains_key(&path)
-            || self.events.contains_key(&path)
-            || self.system_sets.contains_key(&path)
-        {
-            return Err(InteropError::string(format!(
-                "cannot export `{path}`: a script registered component, event or system set has that path"
-            )));
+        match self.exports.get(&path) {
+            Some(existing) if existing.owner != export.owner => {
+                return Err(InteropError::string(format!(
+                    "`{path}` is already exported by script {}, exports have to be unique",
+                    existing.owner
+                )));
+            }
+            Some(_) => {}
+            None => self.check_path_unused(&path)?,
         }
         self.exports.insert(path, export);
         Ok(())

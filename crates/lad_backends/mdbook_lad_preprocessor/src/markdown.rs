@@ -24,7 +24,6 @@ pub trait IntoMarkdown: std::fmt::Debug {
 }
 
 /// Comprehensive enum representing various Markdown constructs.
-#[allow(dead_code)]
 #[derive(Debug)]
 pub enum Markdown {
     Heading {
@@ -33,29 +32,12 @@ pub enum Markdown {
     },
     Paragraph {
         text: String,
-        bold: bool,
-        italic: bool,
         code: bool,
-    },
-    CodeBlock {
-        language: Option<String>,
-        code: String,
-    },
-    List {
-        ordered: bool,
-        items: Vec<Box<dyn IntoMarkdown>>,
-    },
-    Quote(String),
-    Image {
-        alt: String,
-        src: String,
     },
     Link {
         text: Box<dyn IntoMarkdown>,
         url: String,
-        anchor: bool,
     },
-    HorizontalRule,
     Table {
         headers: Vec<String>,
         rows: Vec<Vec<Box<dyn IntoMarkdown>>>,
@@ -63,58 +45,17 @@ pub enum Markdown {
     Raw(String),
 }
 
-#[allow(dead_code)]
 impl Markdown {
     pub fn new_paragraph(text: impl Into<String>) -> Self {
         Markdown::Paragraph {
             text: text.into(),
-            bold: false,
-            italic: false,
             code: false,
-        }
-    }
-
-    pub fn space() -> Self {
-        Markdown::Paragraph {
-            text: " ".to_owned(),
-            bold: false,
-            italic: false,
-            code: false,
-        }
-    }
-
-    pub fn bold(self) -> Self {
-        match self {
-            Markdown::Paragraph { text, .. } => Markdown::Paragraph {
-                text,
-                bold: true,
-                italic: false,
-                code: false,
-            },
-            _ => self,
-        }
-    }
-
-    pub fn italic(self) -> Self {
-        match self {
-            Markdown::Paragraph { text, .. } => Markdown::Paragraph {
-                text,
-                bold: false,
-                italic: true,
-                code: false,
-            },
-            _ => self,
         }
     }
 
     pub fn code(self) -> Self {
         match self {
-            Markdown::Paragraph { text, .. } => Markdown::Paragraph {
-                text,
-                bold: false,
-                italic: false,
-                code: true,
-            },
+            Markdown::Paragraph { text, .. } => Markdown::Paragraph { text, code: true },
             _ => self,
         }
     }
@@ -133,105 +74,20 @@ impl IntoMarkdown for Markdown {
                     content.to_markdown(builder);
                 });
             }
-            Markdown::Paragraph {
-                text,
-                bold,
-                italic,
-                code,
-            } => {
-                if *bold {
-                    builder.append("**");
-                }
-                if *italic {
-                    builder.append("_");
-                }
+            Markdown::Paragraph { text, code } => {
                 if *code {
-                    builder.append("`");
-                }
-
-                let escaped = if *code {
                     // this might be a bug in the markdown renderer but we need to escape those for tables
-                    text.clone()
+                    builder.append(&format!("`{text}`"));
                 } else {
-                    escape_markdown(text, builder.escape)
-                };
-
-                builder.append(&escaped);
-
-                if *code {
-                    builder.append("`");
-                }
-                if *italic {
-                    builder.append("_");
-                }
-                if *bold {
-                    builder.append("**");
+                    builder.append(&escape_markdown(text, builder.escape));
                 }
             }
-            Markdown::CodeBlock { language, code } => {
-                // Do not escape code blocks
-                let lang = language.as_deref().unwrap_or("");
-                builder.append(&format!("```{lang}\n{code}\n```"));
-            }
-            Markdown::List { ordered, items } => {
-                items.iter().enumerate().for_each(|(i, item)| {
-                    if *ordered {
-                        builder.append(&(i + 1).to_string());
-                        builder.append(". ");
-                        builder.with_tight_inline(|builder| {
-                            item.to_markdown(builder);
-                        });
-                    } else {
-                        builder.append("- ");
-                        builder.with_tight_inline(|builder| {
-                            item.to_markdown(builder);
-                        });
-                    }
-
-                    if i < items.len() - 1 {
-                        builder.append("\n");
-                    }
-                });
-            }
-            Markdown::Quote(text) => {
-                let quote_output = text
-                    .lines()
-                    .map(|line| format!("> {line}"))
-                    .collect::<Vec<String>>()
-                    .join("\n");
-                builder.append(&quote_output);
-            }
-            Markdown::Image { alt, src } => {
-                // Escape alt text while leaving src untouched.
-                builder.append(&format!(
-                    "![{}]({})",
-                    escape_markdown(alt, builder.escape),
-                    src
-                ));
-            }
-            Markdown::Link { text, url, anchor } => {
-                // anchors must be lowercase, only contain letters or dashes
+            Markdown::Link { text, url } => {
                 builder.append("[");
                 builder.with_tight_inline(|builder| text.to_markdown(builder));
                 builder.append("](");
-
-                let url = if *anchor {
-                    // prefix with #
-                    format!(
-                        "#{}",
-                        url.to_lowercase()
-                            .replace(" ", "-")
-                            .replace(|c: char| !c.is_alphabetic(), "")
-                    )
-                } else {
-                    url.clone().replace("\\", "/")
-                };
-
-                builder.append(&url);
+                builder.append(&url.replace("\\", "/"));
                 builder.append(")");
-            }
-            Markdown::HorizontalRule => {
-                builder.append("---");
             }
             Markdown::Table { headers, rows } => {
                 if rows.is_empty() {
@@ -333,13 +189,7 @@ pub struct MarkdownBuilder {
     pub escape: bool,
 }
 
-#[allow(dead_code)]
 impl MarkdownBuilder {
-    /// Clears the builder's buffer
-    pub fn clear(&mut self) {
-        self.output.clear();
-    }
-
     pub fn with_tight_inline<F: FnOnce(&mut MarkdownBuilder)>(&mut self, f: F) {
         let prev_inline = self.inline;
         let prev_tight_inline = self.tight_inline;
@@ -382,31 +232,11 @@ impl MarkdownBuilder {
         self
     }
 
-    /// Enables inline mode, which prevents newlines from being inserted for elements that support it
-    pub fn inline(&mut self) -> &mut Self {
-        self.inline = true;
-        self.tight_inline = false;
-        self
-    }
-
-    /// Disables inline mode.
-    pub fn non_inline(&mut self) -> &mut Self {
-        self.inline = false;
-        self.tight_inline = false;
-        self
-    }
-
     /// Enables inline mode on top of disabling the automatic space separator.
     /// Each element will simply be concatenated without any separator.
     pub fn tight_inline(&mut self) -> &mut Self {
         self.inline = true;
         self.tight_inline = true;
-        self
-    }
-
-    /// Adds an in-place slot for more complex markdown generation while preserving the builder flow.
-    pub fn complex(&mut self, f: impl FnOnce(&mut MarkdownBuilder)) -> &mut Self {
-        f(self);
         self
     }
 
@@ -440,95 +270,7 @@ impl MarkdownBuilder {
 
     /// Adds a paragraph element.
     pub fn text(&mut self, text: impl Into<String>) -> &mut Self {
-        Markdown::Paragraph {
-            text: text.into(),
-            bold: false,
-            italic: false,
-            code: false,
-        }
-        .to_markdown(self);
-        self
-    }
-
-    /// Adds a bold element.
-    pub fn bold(&mut self, text: impl Into<String>) -> &mut Self {
-        Markdown::Paragraph {
-            text: text.into(),
-            bold: true,
-            italic: false,
-            code: false,
-        }
-        .to_markdown(self);
-        self
-    }
-
-    /// Adds an italic element.
-    pub fn italic(&mut self, text: impl Into<String>) -> &mut Self {
-        Markdown::Paragraph {
-            text: text.into(),
-            bold: false,
-            italic: true,
-            code: false,
-        }
-        .to_markdown(self);
-        self
-    }
-
-    /// Adds a code block element.
-    pub fn codeblock(
-        &mut self,
-        language: Option<impl Into<String>>,
-        code: impl Into<String>,
-    ) -> &mut Self {
-        Markdown::CodeBlock {
-            language: language.map(|l| l.into()),
-            code: code.into(),
-        }
-        .to_markdown(self);
-        self
-    }
-
-    /// Adds an inline code element.
-    pub fn inline_code(&mut self, code: impl Into<String>) -> &mut Self {
-        Markdown::Paragraph {
-            text: code.into(),
-            bold: false,
-            italic: false,
-            code: true,
-        }
-        .to_markdown(self);
-        self
-    }
-
-    /// Adds a list element.
-    pub fn list(&mut self, ordered: bool, items: Vec<impl IntoMarkdown + 'static>) -> &mut Self {
-        Markdown::List {
-            ordered,
-            items: items
-                .into_iter()
-                .map(|i| Box::new(i) as Box<dyn IntoMarkdown>)
-                .collect(),
-        }
-        .to_markdown(self);
-        self
-    }
-
-    /// Adds a quote element.
-    pub fn quote(&mut self, text: impl IntoMarkdown) -> &mut Self {
-        let mut builder = MarkdownBuilder::new();
-        builder.tight_inline();
-        text.to_markdown(&mut builder);
-        Markdown::Quote(builder.build()).to_markdown(self);
-        self
-    }
-
-    /// Adds an image element.
-    pub fn image(&mut self, alt: impl Into<String>, src: impl Into<String>) -> &mut Self {
-        Markdown::Image {
-            alt: alt.into(),
-            src: src.into(),
-        }
-        .to_markdown(self);
+        Markdown::new_paragraph(text).to_markdown(self);
         self
     }
 
@@ -537,29 +279,8 @@ impl MarkdownBuilder {
         Markdown::Link {
             text: Box::new(text),
             url: url.into(),
-            anchor: false,
         }
         .to_markdown(self);
-        self
-    }
-
-    pub fn section_link(
-        &mut self,
-        text: impl IntoMarkdown + 'static,
-        url: impl Into<String>,
-    ) -> &mut Self {
-        Markdown::Link {
-            text: Box::new(text),
-            url: url.into(),
-            anchor: true,
-        }
-        .to_markdown(self);
-        self
-    }
-
-    /// Adds a horizontal rule element.
-    pub fn horizontal_rule(&mut self) -> &mut Self {
-        Markdown::HorizontalRule.to_markdown(self);
         self
     }
 
@@ -638,33 +359,7 @@ mod tests {
         let markdown = builder
             .heading(1, "Documentation Title *with special chars*")
             .text("This is the introduction with some _underscores_ and `backticks`.")
-            .codeblock(Some("rust"), "fn main() { println!(\"Hello, world!\"); }")
-            .list(
-                false,
-                markdown_vec![
-                    "First bullet with #hash",
-                    Markdown::new_paragraph("Second bullet with [brackets]")
-                        .bold()
-                        .code(),
-                ],
-            )
-            .quote("This is a quote!\nIt spans multiple lines.")
-            .list(
-                true,
-                Vec::from_iter(vec![markdown_vec![
-                    Markdown::new_paragraph("italic").italic(),
-                    Markdown::space(),
-                    Markdown::new_paragraph("bold").bold(),
-                    Markdown::space(),
-                    Markdown::new_paragraph("code").code(),
-                ]]),
-            )
-            .image(
-                "Rust Logo",
-                "https://www.rust-lang.org/logos/rust-logo-512x512.png",
-            )
             .link("Rust Homepage", "https://www.rust-lang.org")
-            .horizontal_rule()
             .table(|table| {
                 table
                     .headers(vec!["Header 1", "Header 2"])
@@ -678,7 +373,6 @@ mod tests {
                         Markdown::Link {
                             text: Box::new("iam a link"),
                             url: "to a thing".to_owned(),
-                            anchor: false
                         }
                     ]);
             })
@@ -688,23 +382,7 @@ mod tests {
 
             This is the introduction with some \_underscores\_ and \`backticks\`\.
 
-            ```rust
-            fn main() { println!("Hello, world!"); }
-            ```
-
-            - First bullet with \#hash
-            - `Second bullet with [brackets]`
-
-            > This is a quote\!
-            > It spans multiple lines\.
-
-            1. _italic_ **bold** `code`
-
-            ![Rust Logo](https://www.rust-lang.org/logos/rust-logo-512x512.png)
-
             [Rust Homepage](https://www.rust-lang.org)
-
-            ---
 
             | Header 1 | Header 2 |
             | --- | --- |

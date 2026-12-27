@@ -8,5 +8,5 @@ if [[ "$WORKSPACE_DIR" == *"/xtask"* ]]; then
     cargo check --quiet --workspace --message-format=json --all-targets 
 else 
     cd "$WORKSPACE_DIR"
-    cargo xtask check --ide-mode --kind main
+    cargo xtask check --ide-mode
 fi

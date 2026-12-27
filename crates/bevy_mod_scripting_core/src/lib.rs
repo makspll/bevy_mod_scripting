@@ -353,14 +353,7 @@ fn pre_register_components(app: &mut App) {
 /// A plugin defining shared settings between various scripting plugins
 /// It is necessary to register this plugin for any of them to work
 #[derive(Default)]
-pub struct BMSScriptingInfrastructurePlugin {
-    /// If set to true will not log all ScriptErrorMessages using bevy_log::error.
-    ///
-    /// you can opt out of this behavior if you want to log the errors in a different way.
-    ///
-    /// see the [`crate::handler::script_error_logger`] system.
-    dont_log_script_event_errors: bool,
-}
+pub struct BMSScriptingInfrastructurePlugin;
 
 impl Plugin for BMSScriptingInfrastructurePlugin {
     fn build(&self, app: &mut App) {
@@ -399,9 +392,7 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
                 apply_script_system_changes.after(ScriptingSystemSet::RunQueuedCallbacks),
             );
 
-        if !self.dont_log_script_event_errors {
-            app.add_systems(PostUpdate, script_error_logger);
-        }
+        app.add_systems(PostUpdate, script_error_logger);
 
         // errors of script observer callbacks are reported like those of other callbacks
         app.world()
@@ -470,7 +461,7 @@ mod test {
 
         assert!(app.world_mut().component_id::<Comp>().is_none());
 
-        BMSScriptingInfrastructurePlugin::default().finish(&mut app);
+        BMSScriptingInfrastructurePlugin.finish(&mut app);
 
         assert!(app.world_mut().component_id::<Comp>().is_some());
     }

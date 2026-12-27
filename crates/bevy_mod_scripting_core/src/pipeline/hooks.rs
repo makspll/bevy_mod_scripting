@@ -1,5 +1,4 @@
 use bevy_ecs::{
-    observer::On,
     system::{Commands, In},
     world::{World, WorldId},
 };
@@ -21,14 +20,26 @@ pub(crate) fn clear_machine_data(
     datas.0.remove(&attachment.0);
 }
 
+/// Scripts whose reload or unload failed keep their context, scripts which never loaded can be loaded again.
 pub(crate) fn process_machine_failure<P: IntoScriptPluginParams>(
     attachment: In<ScriptAttachment>,
     script_contexts: ResMut<ScriptContexts<P>>,
+    mut commands: Commands,
 ) {
     let mut script_contexts = script_contexts.write();
 
-    // TODO: handle this
-    let _ = script_contexts.mark_active_if_not_loading(&attachment);
+    if script_contexts
+        .mark_active_if_not_loading(&attachment)
+        .is_err()
+    {
+        script_contexts.replace_context(&attachment, crate::script::Context::LoadFailed);
+        // what the script registered before it failed
+        let attachment = attachment.0;
+        commands.queue(move |world: &mut World| {
+            remove_registrations(world, &attachment);
+            remove_callbacks::<P>(world, &attachment);
+        });
+    }
 }
 
 /// Queues the `on_script_loaded` callback for a script whose context was just assigned.
@@ -53,94 +64,50 @@ pub(crate) fn queue_on_script_loaded<P: IntoScriptPluginParams>(
     );
 }
 
-pub fn on_script_unloaded_for_unload_pipeline_handler<P: IntoScriptPluginParams>(
-    trigger: On<UnloadingInitialized<P>>,
-    mut commands: Commands,
+/// Queues the `on_script_unloaded` callback for a script which is unloaded or reloaded, what it returns is kept for
+/// `on_script_reloaded`.
+pub(crate) fn queue_on_script_unloaded<P: IntoScriptPluginParams>(
+    attachment: &ScriptAttachment,
+    existing_context: &Arc<Mutex<P::C>>,
+    commands: &mut Commands,
     world_id: WorldId,
-    run_callback: bool,
 ) {
-    let event = trigger.event();
-    if run_callback {
-        let emit_responses = P::readonly_configuration(world_id).emit_responses;
-        // let guard = WorldGuard::new_exclusive(world);
-        bevy_log::debug!(
-            "Running on_script_unloaded hook for script: {}, due to unload",
-            event.attachment
-        );
-        commands.queue(
-            RunScriptCallback::<P>::new(
-                event.attachment.clone(),
-                OnScriptUnloaded::into_callback_label(),
-                vec![],
-                emit_responses,
-            )
-            .with_context_override(trigger.existing_context.clone())
-            .with_post_callback_handler(|world, attachment, response| {
-                if let Ok(v) = response.as_ref() {
-                    bevy_log::debug!(
-                        "on_script_unloaded hook for script: {} setting reload_state: {:?}",
-                        attachment,
-                        v
-                    );
-                    let mut data = world.get_resource_or_init::<ActiveMachinesData>();
-                    let data = data.0.entry(attachment).or_default();
-
-                    data.reload_state = v.clone();
-                }
-            }),
-        );
-    }
-    remove_registrations_when_unloaded(&mut commands, event.attachment.clone());
+    let emit_responses = P::readonly_configuration(world_id).emit_responses;
+    bevy_log::debug!("Running on_script_unloaded hook for script: {attachment}");
+    commands.queue(
+        RunScriptCallback::<P>::new(
+            attachment.clone(),
+            OnScriptUnloaded::into_callback_label(),
+            vec![],
+            emit_responses,
+        )
+        .with_context_override(existing_context.clone())
+        .with_post_callback_handler(|world, attachment, response| {
+            if let Ok(v) = response.as_ref() {
+                bevy_log::debug!(
+                    "on_script_unloaded hook for script: {attachment} setting reload_state: {v:?}"
+                );
+                let mut datas = world.get_resource_or_init::<ActiveMachinesData>();
+                datas.0.entry(attachment).or_default().reload_state = v.clone();
+            }
+        }),
+    );
 }
 
-/// Removes the registrations and script systems of a script which is unloaded, or reloaded (it adds them again once loaded).
-///
-/// Runs whether or not the unload callback is enabled, after the callback.
-fn remove_registrations_when_unloaded(commands: &mut Commands, attachment: ScriptAttachment) {
-    commands.queue(move |world: &mut World| {
-        remove_script_registrations(world, &attachment);
-        remove_script_systems(world, &attachment);
-    });
+/// Removes the registrations and script systems of a script.
+pub(crate) fn remove_registrations(world: &mut World, attachment: &ScriptAttachment) {
+    remove_script_registrations(world, attachment);
+    remove_script_systems(world, attachment);
 }
 
-pub fn on_script_unloaded_for_reload_pipeline_handler<P: IntoScriptPluginParams>(
-    trigger: On<ReloadingInitialized<P>>,
-    mut commands: Commands,
-    world_id: WorldId,
-    run_callback: bool,
+/// Removes the callbacks a script registered.
+pub(crate) fn remove_callbacks<P: IntoScriptPluginParams>(
+    world: &mut World,
+    attachment: &ScriptAttachment,
 ) {
-    let event = trigger.event();
-    if run_callback {
-        let emit_responses = P::readonly_configuration(world_id).emit_responses;
-        bevy_log::debug!(
-            "Running on_script_unloaded hook for script: {}, due to reload",
-            event.attachment
-        );
-        commands.queue(
-            RunScriptCallback::<P>::new(
-                event.attachment.clone(),
-                OnScriptUnloaded::into_callback_label(),
-                vec![],
-                emit_responses,
-            )
-            .with_context_override(trigger.existing_context.clone())
-            .with_post_callback_handler(|world, attachment, response| {
-                if let Ok(v) = response.as_ref() {
-                    bevy_log::debug!(
-                        "on_script_unloaded hook for script: {} setting reload_state: {:?}",
-                        attachment,
-                        v
-                    );
-                    let mut datas = world.get_resource_or_init::<ActiveMachinesData>();
-                    let data = datas.0.entry(attachment).or_default();
-
-                    data.reload_state = v.clone();
-                    bevy_log::debug!("Datas: {}", datas.0.len());
-                }
-            }),
-        );
-    }
-    remove_registrations_when_unloaded(&mut commands, event.attachment.clone());
+    world
+        .get_resource_or_init::<ScriptCallbacks<P>>()
+        .remove(attachment);
 }
 
 /// Queues the `on_script_reloaded` callback, if the script's context was just re-assigned after a reload.

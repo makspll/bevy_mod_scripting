@@ -1713,11 +1713,14 @@ impl ReflectSchedule {
     ) -> Result<Option<V<ReflectSystem>>, InteropError> {
         profiling::function_scope!("system_by_name");
         let world = ctxt.world()?;
-        let system = world.systems(&schedule)?;
-        Ok(system.into_iter().find_map(|s| {
-            (s.identifier() == name || s.path() == name || s.path().contains(&name))
-                .then_some(s.into())
-        }))
+        let systems = world.systems(&schedule)?;
+        let index = systems
+            .iter()
+            .position(|s| s.identifier() == name || s.path() == name)
+            .or_else(|| systems.iter().position(|s| s.path().contains(&name)));
+        Ok(index
+            .and_then(|index| systems.into_iter().nth(index))
+            .map(Into::into))
     }
 
     /// Renders the schedule as a dot graph string.

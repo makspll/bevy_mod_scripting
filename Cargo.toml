@@ -335,7 +335,6 @@ members = [
 ]
 resolver = "2"
 exclude = [
-    "crates/macro_tests",
     "xtask",
 ]
 

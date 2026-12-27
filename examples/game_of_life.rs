@@ -1,5 +1,3 @@
-#![allow(deprecated)]
-
 use bevy::{
     asset::RenderAssetUsages,
     image::ImageSampler,

@@ -118,12 +118,7 @@ impl ScriptPipelineEvent {
         let attachment = attachment_event.clone();
         debug!("received attachment event: {attachment_event:?}");
         let id = attachment_event.script();
-        let mut context = MachineContext {
-            attachment: attachment.clone(),
-        };
         if let Some(strong_handle) = StrongScriptHandle::from_assets(id, assets) {
-            // we want the loading process to have access to asset paths
-            *context.attachment.script_mut() = strong_handle.0.clone();
             let content = strong_handle.get(assets);
 
             // we query for the contexts to decide if this is a reload or load at runtime
@@ -152,8 +147,8 @@ impl ScriptPipelineEvent {
                      as Box<dyn MachineState<P>>)]
                 }
                 // context is in an invalid state
-                Some(_) => vec![],
-                None => {
+                Some(Context::Loading | Context::Unloading(_) | Context::Reloading(_)) => vec![],
+                None | Some(Context::LoadFailed) => {
                     if let Err((attachment, _)) =
                         contexts.insert(attachment.clone(), Context::Loading)
                     {
@@ -181,6 +176,14 @@ impl ScriptPipelineEvent {
         debug!("received detachment event: {attachment_event:?}");
         let attachment = &attachment_event;
         let mut contexts = contexts.write();
+        if let Some(Context::LoadFailed) = contexts.get_context(attachment) {
+            // nothing to unload
+            contexts.remove_resident(attachment);
+            if contexts.residents_len(attachment) == 0 {
+                contexts.remove(attachment);
+            }
+            return VecDeque::default();
+        }
         contexts
             .get_context(attachment)
             .into_iter()
@@ -234,6 +237,26 @@ impl ScriptPipelineEvent {
             }
         }
         out
+    }
+
+    /// The attachments of a modified script which failed to load, to attach again.
+    ///
+    /// As events rather than machines: when they share a context, the first to load creates it for the others.
+    pub(crate) fn failed_loads_to_retry<P: IntoScriptPluginParams>(
+        &self,
+        contexts: &ScriptContexts<P>,
+    ) -> Vec<Self> {
+        let ScriptPipelineEvent::ModifiedAsset(event) = self else {
+            return Vec::new();
+        };
+        contexts
+            .read()
+            .all_residents()
+            .filter(|(attachment, context)| {
+                event.0 == attachment.script().id() && matches!(context, Context::LoadFailed)
+            })
+            .map(|(attachment, _)| ScriptPipelineEvent::Attached(attachment))
+            .collect()
     }
 
     /// Initializes a machine that can be run by the script processing pipeline.

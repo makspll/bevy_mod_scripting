@@ -15,8 +15,8 @@ use ladfile::{
 use crate::{
     keywords::ForbiddenKeywords,
     lua_declaration_file::{
-        ClassField, FieldScope, FunctionParam, FunctionSignature, LuaClass, LuaDefinitionFile,
-        LuaModule, LuaOperator, LuaOperatorKind, LuaPrimitiveType, LuaType, TypeInstance,
+        ClassField, FunctionParam, FunctionSignature, LuaClass, LuaDefinitionFile, LuaModule,
+        LuaOperator, LuaOperatorKind, LuaPrimitiveType, LuaType, TypeInstance,
     },
 };
 
@@ -406,7 +406,6 @@ fn type_to_lua_class(
                     variant_fields.push(ClassField {
                         name: variant_name.to_string(),
                         ty: LuaType::Alias(variant_class_name(&name, variant_name)),
-                        scope: crate::lua_declaration_file::FieldScope::Public,
                         optional: false,
                         description: None,
                     });
@@ -512,7 +511,6 @@ fn layout_fields(ladfile: &LadFile, layout: &ladfile::LadTypeLayout) -> Vec<Clas
                             LuaType::Any
                         }
                     },
-                    scope: crate::lua_declaration_file::FieldScope::Public,
                     optional: false,
                     description: None,
                 })
@@ -532,7 +530,6 @@ fn layout_fields(ladfile: &LadFile, layout: &ladfile::LadTypeLayout) -> Vec<Clas
                             LuaType::Any
                         }
                     },
-                    scope: crate::lua_declaration_file::FieldScope::Public,
                     optional: true,
                     description: None,
                 })
@@ -730,10 +727,6 @@ pub fn lad_function_to_lua_function(
         name,
         params,
         returns: vec![returns],
-        async_fn: false,
-        deprecated: false,
-        nodiscard: false,
-        package: false,
         overloads,
         generics: function.generics.clone(),
         documentation: function.documentation.as_ref().map(|d| d.to_string()),
@@ -1078,7 +1071,6 @@ fn unknown_fields_catch_all() -> ClassField {
     ClassField {
         name: "[any]".to_string(),
         ty: LuaType::Literal("'never'".to_string()),
-        scope: crate::lua_declaration_file::FieldScope::Public,
         optional: false,
         description: None,
     }
@@ -1118,7 +1110,6 @@ fn fields_module(
             log::warn!("error converting field of {class_name}: {e}");
             LuaType::Any
         }),
-        scope: crate::lua_declaration_file::FieldScope::Public,
         optional: optional(has_default),
         description: None,
     };
@@ -1229,7 +1220,6 @@ fn namespace_modules(ladfile: &ladfile::LadFile) -> Vec<LuaModule> {
     let field = |name: &str, ty: LuaType| ClassField {
         name: name.to_string(),
         ty,
-        scope: FieldScope::Public,
         optional: false,
         description: None,
     };

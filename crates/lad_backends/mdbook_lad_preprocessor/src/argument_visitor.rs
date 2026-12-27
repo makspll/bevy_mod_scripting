@@ -325,7 +325,7 @@ mod test {
         visitor.visit_type_id(first_type_id);
         assert_eq!(visitor.buffer.build(), "PlainStructType");
 
-        visitor.buffer.clear();
+        let mut visitor = MarkdownArgumentVisitor::new(&ladfile);
 
         let second_type_id = &generic_struct_id();
         visitor.visit_type_id(second_type_id);

@@ -496,7 +496,6 @@ impl<'a> Section<'a> {
                         Markdown::Link {
                             text: Box::new("Describes all available binding types"),
                             url: format!("./{}/types.md", linkify_filename(title.clone())),
-                            anchor: false
                         }
                     ]);
                     builder.row(markdown_vec![
@@ -506,7 +505,6 @@ impl<'a> Section<'a> {
                                 "The values and functions every script has without importing anything"
                             ),
                             url: format!("./{}/builtins.md", linkify_filename(title.clone())),
-                            anchor: false
                         }
                     ]);
                 });
@@ -558,7 +556,6 @@ impl<'a> Section<'a> {
                             Markdown::Link {
                                 text: Box::new(Markdown::new_paragraph(title.clone()).code()),
                                 url: format!("./types/{file_name}"),
-                                anchor: false
                             },
                             Markdown::new_paragraph(contents.clone()),
                         ]);
@@ -1168,7 +1165,6 @@ fn functions_markdown(
                     Markdown::Link {
                         text: Box::new(Markdown::new_paragraph(entry.title.clone()).code()),
                         url: format!("#{}", entry.anchor()),
-                        anchor: false
                     },
                     Markdown::Raw(
                         documentation.map_or_else(String::new, |doc| summary(doc, SUMMARY_LENGTH))

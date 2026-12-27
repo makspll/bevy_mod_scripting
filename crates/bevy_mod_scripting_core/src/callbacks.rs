@@ -29,6 +29,15 @@ pub struct ScriptCallbacks<P: IntoScriptPluginParams> {
     pub callbacks: Arc<RwLock<HashMap<(ScriptAttachment, String), Arc<CallbackFn<P>>>>>,
 }
 
+impl<P: IntoScriptPluginParams> ScriptCallbacks<P> {
+    /// Removes the callbacks the script registered.
+    pub fn remove(&self, attachment: &ScriptAttachment) {
+        self.callbacks
+            .write()
+            .retain(|(registered_by, _), _| registered_by != attachment);
+    }
+}
+
 /// A `(ScriptAttachment, String)` key borrowing its parts, so lookups don't allocate. Hashes the same as the key.
 #[derive(Hash)]
 pub(crate) struct CallbackKeyRef<'a>(pub &'a ScriptAttachment, pub &'a str);

@@ -13,7 +13,6 @@ pub use self::{
     script_data::script_data, script_type::script_type, unsafe_c_overlay::unsafe_c_overlay,
 };
 
-#[allow(dead_code)]
 pub(crate) struct SharedArgs {
     /// If set the path to override bms bindings root path
     pub bms_bindings_path: syn::Path,

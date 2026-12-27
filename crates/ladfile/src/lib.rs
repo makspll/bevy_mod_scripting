@@ -955,7 +955,7 @@ pub struct LadTypeDefinition {
 }
 
 /// Metadata either calculated from the type registry or added by plugins
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LadTypeMetadata {
     /// True if the type is a component according to the type registry
     pub is_component: bool,

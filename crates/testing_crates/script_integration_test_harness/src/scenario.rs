@@ -1055,6 +1055,9 @@ impl ScenarioStep {
                         bevy_mod_scripting_core::script::Context::Loading => {
                             ScenarioContextState::Loading
                         }
+                        bevy_mod_scripting_core::script::Context::LoadFailed => {
+                            ScenarioContextState::LoadFailed
+                        }
                         bevy_mod_scripting_core::script::Context::Unloading(_) => {
                             ScenarioContextState::Unloading
                         }

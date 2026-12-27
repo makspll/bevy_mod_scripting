@@ -225,7 +225,6 @@ impl ScriptSystemBuilder {
     ///
     /// Replaces the system with the same attachment and callback label if one exists, see [`ScriptSystems`].
     /// If the schedule is running, the system is added once it finishes, and the returned system has no node id.
-    #[allow(deprecated)]
     pub fn build<P: IntoScriptPluginParams>(
         self,
         world: WorldGuard,
@@ -1242,7 +1241,14 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
                     // matched by this query in `run_unsafe`, see `ArchetypeFilter`.
                     component_access_set.add(query.component_access().clone());
 
-                    let accesses = get_all_access_ids(query.component_access().access());
+                    let accesses = get_all_access_ids(query.component_access().access())
+                        .unwrap_or_else(|| {
+                            initialization_errors.push(format!(
+                                "Query parameter #{} accesses all components, which script systems do not support.",
+                                system_params.len() + 1
+                            ));
+                            Vec::new()
+                        });
                     written.extend(
                         accesses
                             .iter()
@@ -1429,15 +1435,15 @@ impl ManageScriptSystems for WorldGuard<'_> {
     }
 }
 
-fn individual_conflicts(conflicts: AccessConflicts) -> ComponentIdSet {
+fn individual_conflicts(conflicts: AccessConflicts) -> Option<ComponentIdSet> {
     match conflicts {
-        // todo, not sure what to do here
-        AccessConflicts::All => ComponentIdSet::new(),
-        AccessConflicts::Individual(fixed_bit_set) => fixed_bit_set,
+        AccessConflicts::All => None,
+        AccessConflicts::Individual(fixed_bit_set) => Some(fixed_bit_set),
     }
 }
 
-pub(crate) fn get_all_access_ids(access: &Access) -> Vec<(ComponentId, bool)> {
+/// The accessed components and whether they are written, [`None`] if the access is to all components.
+pub(crate) fn get_all_access_ids(access: &Access) -> Option<Vec<(ComponentId, bool)>> {
     let mut access_all_read = Access::default();
     access_all_read.read_all();
 
@@ -1446,8 +1452,8 @@ pub(crate) fn get_all_access_ids(access: &Access) -> Vec<(ComponentId, bool)> {
 
     // read conflicts with each set to figure out the necessary locks:
     // only writes conflict with reading everything, reads and writes conflict with writing everything
-    let written = individual_conflicts(access.get_conflicts(&access_all_read));
-    let mut read = individual_conflicts(access.get_conflicts(&access_all_write));
+    let written = individual_conflicts(access.get_conflicts(&access_all_read))?;
+    let mut read = individual_conflicts(access.get_conflicts(&access_all_write))?;
 
     // remove writes from reads
     read.difference_with(&written);
@@ -1460,7 +1466,7 @@ pub(crate) fn get_all_access_ids(access: &Access) -> Vec<(ComponentId, bool)> {
         result.push((c, true));
     }
 
-    result
+    Some(result)
 }
 
 #[cfg(test)]
@@ -1499,7 +1505,7 @@ mod test {
             AssetPlugin::default(),
             DiagnosticsPlugin,
             TestPlugin::default(),
-            BMSScriptingInfrastructurePlugin::default(),
+            BMSScriptingInfrastructurePlugin,
         ));
         app.init_schedule(TestSchedule);
         let mut main_schedule_order = app.world_mut().resource_mut::<MainScheduleOrder>();
@@ -1554,7 +1560,7 @@ mod test {
             AssetPlugin::default(),
             DiagnosticsPlugin,
             TestPlugin::default(),
-            BMSScriptingInfrastructurePlugin::default(),
+            BMSScriptingInfrastructurePlugin,
         ));
         app.init_schedule(SystemsTestSchedule);
         app.finish();

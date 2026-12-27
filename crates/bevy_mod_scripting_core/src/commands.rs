@@ -169,8 +169,8 @@ impl<P: IntoScriptPluginParams> RunScriptCallback<P> {
         script_contexts: ScriptContexts<P>,
         script_callbacks: ScriptCallbacks<P>,
     ) -> Result<ScriptValue, ScriptError> {
-        let script_contexts = script_contexts.read();
-        let ctxt = script_contexts.get_context(&self.attachment);
+        // the lock must not be held while the callback runs, which might load or unload scripts
+        let ctxt = script_contexts.read().get_context(&self.attachment);
         let ctxt = match ctxt {
             Some(Context::LoadedAndActive(context)) => context,
             Some(s) => {

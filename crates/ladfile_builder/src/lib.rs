@@ -192,14 +192,8 @@ impl<'t> LadFileBuilder<'t> {
                 generated: false,
                 insignificance: default_importance(),
                 metadata: LadTypeMetadata {
-                    is_component: false,
-                    is_resource: false,
-                    is_bundle: false,
-                    is_asset: false,
-                    is_reflect: false,
                     mapped_to_primitive_kind: Some(primitive),
-                    default: None,
-                    misc: Default::default(),
+                    ..Default::default()
                 },
             },
         );
@@ -267,14 +261,8 @@ impl<'t> LadFileBuilder<'t> {
                 generated: false,
                 insignificance: default_importance(),
                 metadata: LadTypeMetadata {
-                    is_component: false,
-                    is_resource: false,
-                    is_bundle: false,
-                    is_asset: false,
-                    is_reflect: false,
                     mapped_to_primitive_kind: primitive_kind_of(std::any::TypeId::of::<T>()),
-                    default: None,
-                    misc: Default::default(),
+                    ..Default::default()
                 },
             },
         );
@@ -383,16 +371,7 @@ impl<'t> LadFileBuilder<'t> {
                 layout: LadTypeLayout::Opaque,
                 generated: false,
                 insignificance: default_importance(),
-                metadata: LadTypeMetadata {
-                    is_component: false,
-                    is_resource: false,
-                    is_bundle: false,
-                    is_asset: false,
-                    is_reflect: false,
-                    mapped_to_primitive_kind: None,
-                    default: None,
-                    misc: Default::default(),
-                },
+                metadata: LadTypeMetadata::default(),
             },
         );
         lad_type_id
@@ -866,9 +845,7 @@ impl<'t> LadFileBuilder<'t> {
         };
         match type_info {
             TypeInfo::List(_) | TypeInfo::Array(_) | TypeInfo::Map(_) | TypeInfo::Set(_) => true,
-            type_info => ["core::option::Option<", "core::result::Result<"]
-                .iter()
-                .any(|container| type_info.type_path().starts_with(container)),
+            type_info => type_info.is_option() || type_info.is_result(),
         }
     }
 

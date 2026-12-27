@@ -46,6 +46,11 @@ macro_rules! make_test_plugin {
 
             fn context_loader() -> $ident::ContextLoadFn<Self> {
                 (|attachment, content, world_id| {
+                    if content == b"fail to load" {
+                        return Err(bevy_mod_scripting_bindings::InteropError::str(
+                            "failed to load",
+                        ));
+                    }
                     Ok(TestContext {
                         invocations: vec![],
                     })

@@ -130,16 +130,11 @@ impl App {
                     cmd.arg("--timings");
                 }
             }
-            Xtasks::Check {
-                ide_mode,
-                kind,
-                mobile,
-            } => {
+            Xtasks::Check { ide_mode, mobile } => {
                 cmd.arg("check");
                 if ide_mode {
                     cmd.arg("--ide-mode");
                 }
-                cmd.arg("--kind").arg(kind.as_ref());
                 if let Some(mobile) = mobile {
                     cmd.arg("--mobile").arg(mobile.as_ref());
                 }
@@ -334,31 +329,6 @@ impl App {
     Eq,
     PartialOrd,
     Ord,
-    Default,
-    strum::EnumString,
-    strum::VariantNames,
-    strum::AsRefStr,
-)]
-#[strum(serialize_all = "snake_case")]
-enum CheckKind {
-    #[default]
-    All,
-    Main,
-}
-
-impl CheckKind {
-    fn to_placeholder() -> clap::builder::Str {
-        format!("[{}]", CheckKind::VARIANTS.join("|")).into()
-    }
-}
-
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
     strum::EnumString,
     strum::AsRefStr,
     strum::VariantNames,
@@ -499,15 +469,6 @@ enum Xtasks {
             help = "Run in the expected format for rust-analyzer's override check command"
         )]
         ide_mode: bool,
-
-        #[clap(
-            long,
-            default_value = "all",
-            value_parser=clap::value_parser!(CheckKind),
-            value_name=CheckKind::to_placeholder(),
-            help = "The kind of check to perform",
-        )]
-        kind: CheckKind,
 
         #[clap(
             long,
@@ -763,11 +724,7 @@ impl Xtasks {
     fn run(self, app_settings: GlobalArgs) -> Result<String> {
         match self {
             Xtasks::Build { timings } => Self::build(timings, app_settings),
-            Xtasks::Check {
-                ide_mode,
-                kind,
-                mobile,
-            } => Self::check(app_settings, ide_mode, kind, mobile),
+            Xtasks::Check { ide_mode, mobile } => Self::check(app_settings, ide_mode, mobile),
             Xtasks::Docs {
                 open,
                 no_rust_docs,
@@ -941,20 +898,12 @@ impl Xtasks {
         Ok(())
     }
 
-    fn check(
-        app_settings: GlobalArgs,
-        ide_mode: bool,
-        kind: CheckKind,
-        mobile: Option<MobileTarget>,
-    ) -> Result<()> {
+    fn check(app_settings: GlobalArgs, ide_mode: bool, mobile: Option<MobileTarget>) -> Result<()> {
         if let Some(mobile) = mobile {
             return Self::check_mobile(app_settings, mobile);
         }
 
-        match kind {
-            // the main workspace is the only one left
-            CheckKind::All | CheckKind::Main => Self::check_main_workspace(app_settings, ide_mode),
-        }
+        Self::check_main_workspace(app_settings, ide_mode)
     }
 
     /// Type-checks the `bevy_mod_scripting` crate with the given features for the given mobile target
@@ -2215,7 +2164,6 @@ impl Xtasks {
             global_args: default_args.clone(),
             subcmd: Xtasks::Check {
                 ide_mode: false,
-                kind: CheckKind::All,
                 mobile: None,
             },
         });
@@ -2227,7 +2175,6 @@ impl Xtasks {
                 global_args: default_args.clone().with_features(features),
                 subcmd: Xtasks::Check {
                     ide_mode: false,
-                    kind: CheckKind::All,
                     mobile: Some(mobile),
                 },
             };

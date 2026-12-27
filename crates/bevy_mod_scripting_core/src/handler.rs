@@ -380,7 +380,6 @@ impl Drop for ExecutingContext {
 /// Passes events with the specified label to the script callback with the same name and runs the callback.
 ///
 /// If any of the resources required for the handler are missing, the system will log this issue and do nothing.
-#[allow(deprecated)]
 pub fn event_handler<L: IntoCallbackLabel, P: IntoScriptPluginParams>(
     world: &mut World,
     state: &mut SystemState<Local<MessageCursor<ScriptCallbackMessage>>>,
@@ -404,7 +403,6 @@ pub fn event_handler<L: IntoCallbackLabel, P: IntoScriptPluginParams>(
 }
 
 #[profiling::function]
-#[allow(deprecated)]
 pub(crate) fn event_handler_inner<P: IntoScriptPluginParams>(
     callback_label: CallbackLabel,
     mut event_cursor: Local<MessageCursor<ScriptCallbackMessage>>,
@@ -432,9 +430,10 @@ pub(crate) fn event_handler_inner<P: IntoScriptPluginParams>(
 
     let mut events_to_requeue = vec![];
 
-    for event in events.into_iter().filter(|e| {
-        e.label == callback_label && e.language.as_ref().is_none_or(|l| l == &P::LANGUAGE)
-    }) {
+    for event in events
+        .into_iter()
+        .filter(|e| e.language.as_ref().is_none_or(|l| l == &P::LANGUAGE))
+    {
         let recipients = event.recipients.get_recipients(script_context.clone());
         let highly_specific = matches!(
             event.recipients,
