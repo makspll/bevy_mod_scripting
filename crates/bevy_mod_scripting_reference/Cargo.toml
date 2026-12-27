@@ -1,6 +1,6 @@
 [package]
 name = "bevy_mod_scripting_reference"
-description = "References to values in the world for scripts: their roots, values allocated for scripts, and the R/M/V call parameters"
+description = "References to values in the world for scripts: their roots, and values allocated for scripts"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

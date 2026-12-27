@@ -1,6 +1,6 @@
 //! The builtins, the only globals of scripts: `import_namespace`, `export_namespace` and `register_callback`.
 //!
-//! They are not registered anywhere. Languages bind [`builtins`] into every context, and implement `register_callback` themselves.
+//! Languages bind the registered [`builtins`] into every context, and implement `register_callback` themselves.
 //! Everything else is imported from a namespace, i.e. `import_namespace("bms.world")`.
 
 use bevy_ecs::schedule::SystemSet;
@@ -166,7 +166,7 @@ pub fn builtins() -> [RegisteredFunction; 2] {
             |ctxt: FunctionCallContext, path: String| import_namespace(ctxt, &path),
         )
         .with_docs(IMPORT_NAMESPACE_DOCS)
-        .with_arg_names(&["path"]),
+        .with_arg_names(&["ctxt", "path"]),
         RegisteredFunction::new(
             FunctionScope::Builtin,
             "export_namespace",
@@ -175,7 +175,7 @@ pub fn builtins() -> [RegisteredFunction; 2] {
             },
         )
         .with_docs(EXPORT_NAMESPACE_DOCS)
-        .with_arg_names(&["namespace", "name", "callback"]),
+        .with_arg_names(&["ctxt", "namespace", "name", "callback"]),
     ]
 }
 

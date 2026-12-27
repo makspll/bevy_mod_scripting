@@ -10,6 +10,7 @@ use bevy_log::{error, info};
 use bevy_mod_scripting_bindings::{
     AppScriptNamespaceMembers, EnumVariantRef, FunctionId, FunctionScope, Functions, LookupOn,
     Receiver, RegisteredFunction, ScriptMember, ScriptNamespaceMembers, Symbol,
+    builtins::builtin_docs,
     function::{generics::AppGenericTypes, registry::ScriptSchema},
     lookup,
 };
@@ -146,7 +147,11 @@ pub fn generate_lad_file(
     for registration in type_registry.iter() {
         add_registered_type(&mut builder, script_schema, registration.type_info());
     }
-    // builtins, the functions of namespaces and of groups
+    // not all builtins are registered: languages implement `register_callback` themselves
+    for builtin in builtin_docs() {
+        builder.add_function_info(&builtin);
+    }
+    // the functions of namespaces and of groups, and any other builtins
     for (_, function) in functions.iter() {
         match functions.group_of(function) {
             Some(group) => {
@@ -322,7 +327,8 @@ mod test {
     use super::*;
     use bevy_app::App;
     use bevy_mod_scripting_bindings::{
-        BoundFields, BoundValue, FunctionGroup, TypeIndex, function::namespace::NamespaceBuilder,
+        BoundFields, BoundValue, CoreScriptGlobalsPlugin, FunctionGroup, TypeIndex,
+        function::namespace::NamespaceBuilder,
     };
     use bevy_reflect::{Reflect, std_traits::ReflectDefault};
     use ladfile::LadTypeKind;
@@ -460,7 +466,8 @@ mod test {
     #[test]
     fn namespace_members_are_documented_in_their_namespace() {
         let mut app = App::new();
-        app.register_type::<TestStruct>();
+        app.add_plugins(CoreScriptGlobalsPlugin::default())
+            .register_type::<TestStruct>();
         NamespaceBuilder::<TestStruct>::in_namespace(app.world_mut(), "game").register_documented(
             "spawn_enemy",
             |hp: usize| hp,
@@ -484,6 +491,21 @@ mod test {
             file.builtin_functions()
                 .all(|(_, f)| f.identifier != "spawn_enemy")
         );
+        for (name, arguments) in [
+            ("import_namespace", vec!["path"]),
+            ("export_namespace", vec!["namespace", "name", "callback"]),
+            ("register_callback", vec!["callback", "function"]),
+        ] {
+            let (_, builtin) = file
+                .builtin_functions()
+                .find(|(_, f)| f.identifier == name)
+                .unwrap_or_else(|| panic!("`{name}` is not documented"));
+            let names = builtin.arguments.iter().map(|a| a.name.as_deref());
+            assert_eq!(
+                names.collect::<Vec<_>>(),
+                arguments.into_iter().map(Some).collect::<Vec<_>>()
+            );
+        }
 
         // and types are listed in their namespace, by the name scripts import them with
         let test_struct = type_id(&file, "TestStruct");

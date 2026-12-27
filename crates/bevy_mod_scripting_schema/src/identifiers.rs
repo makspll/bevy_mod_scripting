@@ -13,7 +13,7 @@ pub struct TypeIndex(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Symbol(pub u32);
 
-/// A registered script function. The functions themselves live in `bevy_mod_scripting_bindings`, tables only refer to
+/// A registered script function. The functions themselves live in `bevy_mod_scripting_call`, tables only refer to
 /// them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FunctionId(pub u32);

@@ -23,8 +23,8 @@ variadics_please = { workspace = true }
 
 [dev-dependencies]
 bevy_asset = { workspace = true }
-bevy_mod_scripting_asset = { workspace = true }
-bevy_mod_scripting_bindings = { workspace = true }
+# by path only: it depends on this crate, so with a version neither could be published first
+bevy_mod_scripting_bindings = { path = "../bevy_mod_scripting_bindings", default-features = false }
 criterion = { workspace = true }
 
 [[bench]]

@@ -242,11 +242,6 @@ fn neither(left: InteropError, right: InteropError) -> InteropError {
 pub struct Union<T1, T2>(pub UnionV<T1, T2>);
 
 impl<T1, T2> Union<T1, T2> {
-    /// The union.
-    pub fn into_union(self) -> UnionV<T1, T2> {
-        self.0
-    }
-
     /// The left kind, or else the right one.
     pub fn into_left(self) -> Result<T1, T2> {
         self.0.into_left()
