@@ -26,3 +26,4 @@ node_modules
 *.vsix
 
 bindings*.d.lua
+/assets/definitions/test_harness.lua

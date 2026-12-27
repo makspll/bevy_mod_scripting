@@ -2,12 +2,17 @@
 //! ([`ScriptTypeDescriptor`]), so documentation can't drift from what the conversion does, and what it needs from
 //! the schema ([`FromArg::Resolved`]), resolved once when the registry is frozen.
 
-use crate::{Arg, Callable, Frame, InteropError, ScriptTypeDescriptor, Sink};
+use crate::{Arg, ArgTable, Callable, Frame, InteropError, ScriptTypeDescriptor, Sink};
 use bevy_mod_scripting_schema::Schema;
 use bevy_reflect::Typed;
+use nonmax::NonMaxU32;
 use std::{
-    borrow::Cow, collections::HashMap as StdHashMap, ffi::OsString, hash::BuildHasher,
-    path::PathBuf, sync::Arc,
+    borrow::Cow,
+    collections::{HashMap as StdHashMap, HashSet, VecDeque},
+    ffi::OsString,
+    hash::BuildHasher,
+    path::PathBuf,
+    sync::Arc,
 };
 
 /// A type read from an [`Arg`].
@@ -185,7 +190,7 @@ impl IntoSink for bool {
     }
 }
 
-/// Numbers convert with `as`, from integers and floats alike, as the current script conversions do.
+/// Numbers convert with `as`, from integers and floats alike.
 macro_rules! impl_number {
     ($write:ident: $($number:ty),*) => {$(
         impl FromArg for $number {
@@ -221,6 +226,50 @@ macro_rules! impl_number {
 
 impl_number!(integer: i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
 impl_number!(float: f32, f64);
+
+/// A `u32` other than `u32::MAX`. Unlike the other numbers, out of range is an error.
+impl FromArg for NonMaxU32 {
+    nothing_to_resolve!();
+
+    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, InteropError> {
+        let value = match arg {
+            Arg::Integer(value) => value,
+            Arg::Float(value) => value as i64,
+            other => return Err(InteropError::mismatch::<Self>(other.kind())),
+        };
+        u32::try_from(value)
+            .ok()
+            .and_then(NonMaxU32::new)
+            .ok_or_else(|| {
+                InteropError::message(format!(
+                    "{value} is out of range, expected 0 to {}",
+                    NonMaxU32::MAX
+                ))
+            })
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        <u32 as FromArg>::script_type()
+    }
+}
+
+impl IntoSink for NonMaxU32 {
+    nothing_to_resolve!();
+
+    unsafe fn into_sink(
+        self,
+        _: (),
+        sink: &mut dyn Sink,
+        _: &Frame<'_>,
+    ) -> Result<(), InteropError> {
+        sink.integer(self.get().into());
+        Ok(())
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        <u32 as IntoSink>::script_type()
+    }
+}
 
 impl FromArg for String {
     nothing_to_resolve!();
@@ -400,6 +449,27 @@ impl<T: IntoSink, E: Into<InteropError>> IntoSink for Result<T, E> {
     }
 }
 
+/// The element at `index` of a table's sequence part.
+///
+/// # Safety
+/// As for [`FromArg::from_arg`].
+unsafe fn read_element<T: FromArg>(
+    table: &dyn ArgTable,
+    index: usize,
+    resolved: T::Resolved,
+    frame: &Frame<'_>,
+) -> Result<T, InteropError> {
+    let mut element = None;
+    table.with_index(index, &mut |arg| {
+        // SAFETY: the caller's guarantee
+        element = Some(unsafe { T::from_arg(arg, resolved, frame) }?);
+        Ok(())
+    })?;
+    element
+        .or_else(T::missing)
+        .ok_or(InteropError::MissingElement { index })
+}
+
 /// The sequence part of a table.
 impl<T: FromArg> FromArg for Vec<T> {
     type Resolved = T::Resolved;
@@ -420,17 +490,8 @@ impl<T: FromArg> FromArg for Vec<T> {
         let length = table.len();
         let mut elements = Vec::with_capacity(length);
         for index in 0..length {
-            let mut element = None;
-            table.with_index(index, &mut |arg| {
-                // SAFETY: the caller's guarantee, for each element
-                element = Some(unsafe { T::from_arg(arg, resolved, frame) }?);
-                Ok(())
-            })?;
-            elements.push(
-                element
-                    .or_else(T::missing)
-                    .ok_or(InteropError::MissingElement { index })?,
-            );
+            // SAFETY: the caller's guarantee, for each element
+            elements.push(unsafe { read_element(table, index, resolved, frame) }?);
         }
         Ok(elements)
     }
@@ -470,6 +531,57 @@ impl<T: IntoSink> IntoSink for Vec<T> {
         ScriptTypeDescriptor::List(Box::new(T::script_type()))
     }
 }
+
+/// Other sequences, through `Vec`'s conversions.
+macro_rules! impl_sequence {
+    ($([$($generics:tt)*] $sequence:ty: |$elements:ident| $from_vec:expr, where [$($bounds:tt)*];)*) => {$(
+        impl<T: FromArg, $($generics)*> FromArg for $sequence where $($bounds)* {
+            type Resolved = T::Resolved;
+
+            unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
+                // SAFETY: the caller's guarantee, for the element
+                unsafe { T::resolve(schema) }
+            }
+
+            unsafe fn from_arg(arg: Arg<'_>, resolved: T::Resolved, frame: &Frame<'_>) -> Result<Self, InteropError> {
+                // SAFETY: the caller's guarantee, for the element
+                let $elements = unsafe { Vec::<T>::from_arg(arg, resolved, frame) }?;
+                $from_vec.ok_or(InteropError::mismatch::<Self>(arg.kind()))
+            }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                <Vec<T> as FromArg>::script_type()
+            }
+        }
+
+        impl<T: IntoSink, $($generics)*> IntoSink for $sequence {
+            type Resolved = T::Resolved;
+
+            unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
+                // SAFETY: the caller's guarantee, for the element
+                unsafe { T::resolve(schema) }
+            }
+
+            unsafe fn into_sink(self, resolved: T::Resolved, sink: &mut dyn Sink, frame: &Frame<'_>) -> Result<(), InteropError> {
+                // SAFETY: the caller's guarantee, for the element
+                unsafe { self.into_iter().collect::<Vec<T>>().into_sink(resolved, sink, frame) }
+            }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                <Vec<T> as IntoSink>::script_type()
+            }
+        }
+    )*};
+}
+
+impl_sequence!(
+    [const N: usize] [T; N]: |elements| elements.try_into().ok(), where [];
+    [] VecDeque<T>: |elements| Some(elements.into()), where [];
+    [S] HashSet<T, S>: |elements| Some(elements.into_iter().collect()),
+        where [T: Eq + std::hash::Hash, S: BuildHasher + Default];
+    [S] bevy_platform::collections::HashSet<T, S>: |elements| Some(elements.into_iter().collect()),
+        where [T: Eq + std::hash::Hash, S: BuildHasher + Default];
+);
 
 /// Maps read every entry of a table, with keys of any type.
 macro_rules! impl_map {
@@ -587,9 +699,36 @@ impl IntoSink for Arc<dyn Callable> {
     }
 }
 
-/// Tuples are several values (`return a, b` in Lua), through [`Sink::multiple`].
+/// Tuples are several values (`return a, b` in Lua), through [`Sink::multiple`], and read from a table's sequence part.
 macro_rules! impl_tuple {
     ($(($T:ident, $value:ident, $resolved:ident)),*) => {
+        impl<$($T: FromArg),*> FromArg for ($($T,)*) {
+            type Resolved = ($($T::Resolved,)*);
+
+            unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
+                // SAFETY: the caller's guarantee, for each value
+                unsafe { Ok(($($T::resolve(schema)?,)*)) }
+            }
+
+            unsafe fn from_arg(
+                arg: Arg<'_>,
+                ($($resolved,)*): Self::Resolved,
+                frame: &Frame<'_>,
+            ) -> Result<Self, InteropError> {
+                let Arg::Table(table) = arg else {
+                    return Err(InteropError::mismatch::<Self>(arg.kind()));
+                };
+                let mut index = 0..;
+                // SAFETY: the caller's guarantee, for each value
+                $(let $value = unsafe { read_element(table, index.next().unwrap_or_default(), $resolved, frame) }?;)*
+                Ok(($($value,)*))
+            }
+
+            fn script_type() -> ScriptTypeDescriptor {
+                ScriptTypeDescriptor::Tuple(vec![$($T::script_type()),*])
+            }
+        }
+
         impl<$($T: IntoSink),*> IntoSink for ($($T,)*) {
             type Resolved = ($($T::Resolved,)*);
 

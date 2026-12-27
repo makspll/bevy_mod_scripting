@@ -23,7 +23,7 @@
                     "primitive": "string"
                   },
                   {
-                    "primitive": "string"
+                    "primitive": "usize"
                   }
                 ]
               }

@@ -1024,9 +1024,14 @@ fn enum_variant_modules(
                 .iter()
                 .filter(|(variant, _)| *variant == variant_name)
                 .filter_map(|(_, function)| {
-                    // the variant is bound, so it isn't a parameter
                     match lad_function_to_lua_function(ladfile, function) {
-                        Ok(lua_function) => Some(lua_function),
+                        Ok(mut lua_function) => {
+                            // the receiver is the variant itself
+                            if let Some(receiver) = lua_function.params.first_mut() {
+                                receiver.ty = LuaType::Alias(class_name.clone());
+                            }
+                            Some(lua_function)
+                        }
                         Err(err) => {
                             log::warn!(
                                 "Error converting function {} for variant {class_name}: {err}. Ignoring function.",
@@ -1497,13 +1502,16 @@ mod test {
                     type_id: enum_type.clone().into(),
                     variant: variant.into(),
                 },
-                vec![arg(
-                    "payload",
-                    LadTypeKind::Fields {
-                        of: enum_type.clone().into(),
-                        variant: Some(variant.into()),
-                    },
-                )],
+                vec![
+                    arg("variant", LadTypeKind::Val(variant_ref.clone().into())),
+                    arg(
+                        "payload",
+                        LadTypeKind::Fields {
+                            of: enum_type.clone().into(),
+                            variant: Some(variant.into()),
+                        },
+                    ),
+                ],
                 LadTypeKind::Val(enum_type.clone().into()),
             );
         }
@@ -1802,14 +1810,15 @@ mod test {
             ),
             "{rendered}"
         );
-        // and share one class for their fields, of which there are none. The variant is bound, so not a parameter
-        let unit = block(&rendered, "---@param payload NoFields");
+        // and share one class for their fields, of which there are none
+        let unit = block(&rendered, "---@param variant ladfile_builder.EnumType.Unit");
+        assert!(unit.contains("---@param payload NoFields"), "{unit}");
         assert!(
             unit.contains("---@return ladfile_builder.EnumType"),
             "{unit}"
         );
         assert!(
-            unit.contains("function EnumType.Unit.new(payload)"),
+            unit.contains("function EnumType.Unit.new(variant,payload)"),
             "{unit}"
         );
         assert!(
@@ -1824,11 +1833,15 @@ mod test {
 
         let new = block(
             &rendered,
-            "---@param payload ladfile_builder.EnumType.Struct.Fields",
+            "---@param variant ladfile_builder.EnumType.Struct",
+        );
+        assert!(
+            new.contains("---@param payload ladfile_builder.EnumType.Struct.Fields"),
+            "{new}"
         );
         assert!(new.contains("---@return ladfile_builder.EnumType"), "{new}");
         assert!(
-            new.contains("function EnumType.Struct.new(payload)"),
+            new.contains("function EnumType.Struct.new(variant,payload)"),
             "{new}"
         );
 

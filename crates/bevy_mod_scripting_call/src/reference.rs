@@ -410,7 +410,7 @@ impl IntoSink for ReflectReference {
     }
 
     fn script_type() -> ScriptTypeDescriptor {
-        ScriptTypeDescriptor::Reference
+        ScriptTypeDescriptor::Any
     }
 }
 
@@ -464,7 +464,12 @@ mod test {
         bonuses: Vec<Bonus>,
         pair: [Bonus; 2],
         by_level: BTreeMap<u32, f32>,
+        by_slot: Vec<BTreeMap<Slot, f32>>,
     }
+
+    /// Doesn't reflect `Hash`, which dynamic maps need of their keys
+    #[derive(Reflect, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    struct Slot(u32);
 
     #[derive(Reflect, Clone, Debug, Default, PartialEq)]
     struct Bonus {
@@ -884,6 +889,18 @@ mod test {
             reprs
                 .set(&frame, &field(&loadout, "by_level"), Arg::Table(&levels))
                 .unwrap();
+            // a nested map is built dynamically, which needs keys reflecting `Hash`: an error, not a panic
+            let slot = ReflectReference::allocated_boxed(Box::new(Slot(1)), &schema).unwrap();
+            let slots = crate::test::Table {
+                sequence: &[],
+                entries: &[(Arg::reference(&slot), Arg::Float(1.0))],
+            };
+            let list = crate::test::Table {
+                sequence: &[Arg::Table(&slots)],
+                entries: &[],
+            };
+            let nested_map = field(&loadout, "by_slot");
+            assert!(reprs.set(&frame, &nested_map, Arg::Table(&list)).is_err());
         });
         let health = world.get::<Health>(entity).unwrap();
         assert_eq!((health.current, health.max), (4.0, 12.0));

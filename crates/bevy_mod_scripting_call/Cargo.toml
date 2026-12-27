@@ -20,6 +20,7 @@ bevy_mod_scripting_world = { workspace = true }
 bevy_platform = { workspace = true }
 bevy_reflect = { workspace = true }
 variadics_please = { workspace = true }
+nonmax = { workspace = true }
 
 [dev-dependencies]
 bevy_asset = { workspace = true }

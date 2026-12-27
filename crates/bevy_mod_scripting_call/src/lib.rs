@@ -55,7 +55,11 @@ pub mod __private {
 mod test {
     use super::*;
     use bevy_mod_scripting_schema::{FunctionId, Member, MemberKey, Schema};
-    use std::{any::TypeId, collections::HashMap, sync::Arc};
+    use std::{
+        any::TypeId,
+        collections::{HashMap, HashSet, VecDeque},
+        sync::Arc,
+    };
 
     /// A value written into a sink, for assertions.
     #[derive(Debug, PartialEq)]
@@ -210,6 +214,15 @@ mod test {
             })
         ));
 
+        let non_max = (|a: nonmax::NonMaxU32| a).into_callable();
+        assert_eq!(
+            call(&non_max, &[Arg::Integer(3)]).unwrap(),
+            Recorded::Integer(3)
+        );
+        for out_of_range in [-1, u32::MAX.into()] {
+            assert!(call(&non_max, &[Arg::Integer(out_of_range)]).is_err());
+        }
+
         let or_seven = (|a: Option<i64>| a.unwrap_or(7)).into_callable();
         assert_eq!(call(&or_seven, &[]).unwrap(), Recorded::Integer(7));
 
@@ -245,6 +258,28 @@ mod test {
             call(&doubled, &[Arg::Table(&sequence)]).unwrap(),
             Recorded::List(vec![Recorded::Float(2.0), Recorded::Float(5.0)])
         );
+        // the other sequences, of the exact length for arrays
+        let sequences = (|array: [f64; 2], deque: VecDeque<f64>, (a, b): (i64, f64)| {
+            let set: HashSet<i64> = HashSet::from([a]);
+            (array, deque, set, b)
+        })
+        .into_callable();
+        let table = Arg::Table(&sequence);
+        let floats = || Recorded::List(vec![Recorded::Float(1.0), Recorded::Float(2.5)]);
+        assert_eq!(
+            call(&sequences, &[table; 3]).unwrap(),
+            Recorded::List(vec![
+                floats(),
+                floats(),
+                Recorded::List(vec![Recorded::Integer(1)]),
+                Recorded::Float(2.5)
+            ])
+        );
+        let distinct = (|set: HashSet<i64>, _: [i64; 3]| set.len()).into_callable();
+        assert!(matches!(
+            call(&distinct, &[table; 2]),
+            Err(InteropError::Argument { position: 1, .. })
+        ));
         let inverted = (|map: HashMap<i64, String>| {
             map.into_iter()
                 .map(|(key, value)| (value, key))

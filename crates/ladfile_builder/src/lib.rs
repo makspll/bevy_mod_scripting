@@ -1437,11 +1437,26 @@ impl<'t> LadFileBuilder<'t> {
                     rest: nested(self, inner),
                 },
             },
-            ScriptTypeDescriptor::Tuple(inner) => {
-                LadTypeKind::Tuple(inner.iter().map(|i| *nested(self, i)).collect())
-            }
+            ScriptTypeDescriptor::Tuple(inner) => match inner.split_last() {
+                Some((ScriptTypeDescriptor::Rest(rest), head)) => LadTypeKind::TupleWithRest {
+                    head: head.iter().map(|i| *nested(self, i)).collect(),
+                    rest: nested(self, rest),
+                },
+                _ => LadTypeKind::Tuple(inner.iter().map(|i| *nested(self, i)).collect()),
+            },
             ScriptTypeDescriptor::Union(inner) => {
-                LadTypeKind::Union(inner.iter().map(|i| *nested(self, i)).collect())
+                let mut kinds = Vec::with_capacity(inner.len());
+                for kind in inner {
+                    let kind = *nested(self, kind);
+                    // kinds scripts can't tell apart, i.e. a type and a component type
+                    if !kinds.contains(&kind) {
+                        kinds.push(kind);
+                    }
+                }
+                match kinds.len() {
+                    1 => kinds.remove(0),
+                    _ => LadTypeKind::Union(kinds),
+                }
             }
             ScriptTypeDescriptor::TypeOf(of, erased) => LadTypeKind::Type {
                 of: self.lad_named_type(of, register),
@@ -1874,7 +1889,7 @@ mod test {
                 "my_static_instance",
             )
             .add_namespace_value_of::<Vec<V<UnitType>>>("ladfile_builder", "my_non_static_instance")
-            .add_namespace_value_of::<HashMap<String, bevy_mod_scripting_bindings::UnionV<String, String>>>(
+            .add_namespace_value_of::<HashMap<String, bevy_mod_scripting_bindings::UnionV<String, usize>>>(
                 "ladfile_builder",
                 "map",
             )
@@ -2433,15 +2448,23 @@ mod test {
                 ]),
             ),
             (
+                "union of the same kind",
+                <UnionV<f32, f32> as FromArg>::script_type(),
+                Kind::Primitive(Primitive::F32),
+            ),
+            (
                 "variadic tuple",
                 Script::Rest(Box::new(Script::Any)),
                 Kind::UntypedTuple,
             ),
             (
                 "tuple with rest",
-                Script::Rest(Box::new(<f32 as FromArg>::script_type())),
+                Script::Tuple(vec![
+                    <V<FieldValue> as FromArg>::script_type(),
+                    Script::Rest(Box::new(<f32 as FromArg>::script_type())),
+                ]),
                 Kind::TupleWithRest {
-                    head: Vec::new(),
+                    head: vec![Kind::Val(value.clone().into())],
                     rest: Box::new(Kind::Primitive(Primitive::F32)),
                 },
             ),

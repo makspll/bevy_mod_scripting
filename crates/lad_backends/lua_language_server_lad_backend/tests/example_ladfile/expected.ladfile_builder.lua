@@ -197,7 +197,7 @@ local UnitType = {}
 ---@field  PlainStructType ladfile_builder.PlainStructType.Type
 ---@field  TupleStructType ladfile_builder.TupleStructType.Type
 ---@field  UnitType ladfile_builder.UnitType.Type
----@field  map table<string, string | string>
+---@field  map table<string, string | integer>
 ---@field  my_non_static_instance ladfile_builder.UnitType[]
 ---@field  my_static_instance ladfile_builder.GenericStructType.usize
 local namespace_ladfile_builder = {}

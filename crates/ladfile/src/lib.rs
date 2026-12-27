@@ -314,7 +314,7 @@ pub enum LadFunctionNamespace {
         /// The namespace
         namespace: Cow<'static, str>,
     },
-    /// A function on a variant of an enum, i.e. `MyEnum.Variant.new{...}`.
+    /// A function on a variant of an enum, i.e. `MyEnum.Variant:new{...}`.
     ///
     /// These are the functions of groups on variants, bound to it.
     Variant {

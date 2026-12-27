@@ -29,7 +29,6 @@ use std::{
     any::{Any, TypeId},
     borrow::Cow,
     collections::HashMap,
-    collections::HashMap as StdHashMap,
     ffi::OsString,
     path::PathBuf,
 };
@@ -210,7 +209,7 @@ impl ReprRegistry {
         T: FromArg<Resolved = ()> + IntoSink<Resolved = ()> + Reflect + Clone,
         Option<T>: Reflect,
         Vec<T>: Reflect,
-        StdHashMap<String, T>: Reflect,
+        HashMap<String, T>: Reflect,
         BevyHashMap<String, T>: Reflect,
     {
         self.values.insert(TypeId::of::<T>(), ValueRepr::of::<T>());
@@ -219,8 +218,8 @@ impl ReprRegistry {
         self.containers
             .insert(TypeId::of::<Vec<T>>(), ContainerRepr::of::<Vec<T>>());
         self.containers.insert(
-            TypeId::of::<StdHashMap<String, T>>(),
-            ContainerRepr::of::<StdHashMap<String, T>>(),
+            TypeId::of::<HashMap<String, T>>(),
+            ContainerRepr::of::<HashMap<String, T>>(),
         );
         self.containers.insert(
             TypeId::of::<BevyHashMap<String, T>>(),
@@ -721,7 +720,7 @@ impl Reprs {
                 let element = element_index(schema, set.value_ty())?;
                 let mut dynamic = DynamicSet::default();
                 for value in self.boxed_sequence(frame, element, table)? {
-                    dynamic.insert_boxed(value);
+                    dynamic.insert_boxed(hashable(value)?);
                 }
                 dynamic.set_represented_type(type_info);
                 Box::new(dynamic)
@@ -731,7 +730,7 @@ impl Reprs {
                 let value = element_index(schema, map.value_ty())?;
                 let mut dynamic = DynamicMap::default();
                 for (entry_key, entry_value) in self.boxed_entries(frame, key, value, table)? {
-                    dynamic.insert_boxed(entry_key, entry_value);
+                    dynamic.insert_boxed(hashable(entry_key)?, entry_value);
                 }
                 dynamic.set_represented_type(type_info);
                 Box::new(dynamic)
@@ -799,6 +798,17 @@ fn is_concrete(schema: &Schema, type_index: TypeIndex, value: &dyn PartialReflec
     value.try_as_reflect().is_some_and(|value| {
         Some(<dyn Any>::type_id(value.as_any())) == table_type_id(schema, type_index)
     })
+}
+
+/// `key`, if a dynamic map or set can hold it: they panic on keys not reflecting `Hash` and `PartialEq`.
+fn hashable(key: Box<dyn PartialReflect>) -> Result<Box<dyn PartialReflect>, InteropError> {
+    if key.reflect_hash().is_none() || key.reflect_partial_eq(&*key) != Some(true) {
+        return Err(InteropError::message(format!(
+            "`{}` can't be a key here, it needs `#[reflect(Hash, PartialEq)]`",
+            key.reflect_type_path()
+        )));
+    }
+    Ok(key)
 }
 
 /// A pointer to `value`, checked to be of the concrete type of `type_index`. Taken from its `dyn Any`, whose type id
@@ -896,12 +906,9 @@ pub fn copied_value(
     frame: &Frame<'_>,
     reference: &ReflectReference,
 ) -> Result<Box<dyn PartialReflect>, InteropError> {
-    with_reflect(frame, reference, |value| {
-        value
-            .reflect_clone()
-            .map(|value| value.into_partial_reflect())
-            .or_else(|_| value.to_dynamic())
-            .map_err(|error| InteropError::Custom(Box::new(error)))
+    // SAFETY: the place starts at the root's type, an invariant of `ReflectReference`
+    copied(frame, unsafe {
+        ReferenceArg::new(reference.base(), reference.place())
     })
 }
 

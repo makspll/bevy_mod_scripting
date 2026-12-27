@@ -4,4 +4,10 @@ pub fn main() {
     let node = NodeIndex.new(3);
     assert!(node.index() == 3, "index returns the number it was made from");
     assert!(NodeIndex.new(0).index() == 0, "index zero");
+
+    // clips are assets
+    let AnimationClip = import_namespace("animation").AnimationClip;
+    let clip = AnimationClip.load("model.glb#Animation0");
+    let path = import_namespace("bms.world").asset_path(clip);
+    assert!(path == "model.glb#Animation0", "asset path of the clip");
 }

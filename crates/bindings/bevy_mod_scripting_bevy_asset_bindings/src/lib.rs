@@ -85,12 +85,27 @@ fn reflect_asset(world: &WorldGuard, asset_type_id: TypeId) -> Result<ReflectAss
         })
 }
 
+/// [`reflect_asset`], or an error if the app has no `Assets<T>` for the type: bevy panics on making handles without it.
+fn initialized_asset(
+    world: &WorldGuard,
+    asset_type_id: TypeId,
+) -> Result<ReflectAsset, InteropError> {
+    let reflect_asset = reflect_asset(world, asset_type_id)?;
+    match world.get_component_id(reflect_asset.assets_resource_type_id())? {
+        Some(_) => Ok(reflect_asset),
+        None => Err(InteropError::str(
+            "the asset type is not initialized, use `init_asset` or add its bevy plugin",
+        )),
+    }
+}
+
 /// Starts loading an asset of the given type, returning a reference to its `Handle<T>`.
 fn load(
     ctxt: FunctionCallContext,
     asset_type_id: TypeId,
     path: String,
 ) -> Result<ReflectReference, InteropError> {
+    initialized_asset(&ctxt.world()?, asset_type_id)?;
     let handle = ctxt.world()?.with_resource(|asset_server: &AssetServer| {
         asset_server.load_builder().load_erased(asset_type_id, path)
     })?;
@@ -116,7 +131,7 @@ fn add(
         ));
     }
     let world = ctxt.world()?;
-    let reflect_asset = reflect_asset(&world, asset_type_id)?;
+    let reflect_asset = initialized_asset(&world, asset_type_id)?;
     let handle = world.with_world_mut(|w| reflect_asset.add(w, owned.as_ref()))?;
     typed_handle_reference(ctxt, asset_type_id, handle)
 }

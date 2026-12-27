@@ -219,7 +219,8 @@ fn add_registered_type(
                     }
                     // the documentation is the same for every variant, and stays on the group's function.
                     // Copying it would multiply it by the number of variants of all enums, a large part of the file
-                    let mut bound = RegisteredFunction {
+                    // The receiver stays the variant: `MyEnum.Variant:new{}`
+                    let bound = RegisteredFunction {
                         docs: None,
                         signature: function
                             .signature
@@ -227,10 +228,6 @@ fn add_registered_type(
                             .bind_self(type_info, Some(variant.name())),
                         ..function.clone()
                     };
-                    // the variant is the receiver, bound rather than passed
-                    if !bound.signature.params.is_empty() {
-                        bound.signature.params.remove(0);
-                    }
                     builder.add_variant_function_info(&bound, type_id, variant.name());
                 }
             }
@@ -585,10 +582,11 @@ mod test {
                 })
                 .unwrap_or_else(|| panic!("`new` missing on variant {variant}"));
 
-            // the variant is bound, so it is not an argument
-            assert_eq!(new.arguments.len(), 1, "{:?}", new.arguments);
+            // the receiver is the variant, which is not bound
+            assert!(new.receiver);
+            assert_eq!(new.arguments[0].name.as_deref(), Some("variant"));
             assert_eq!(
-                new.arguments[0].kind,
+                new.arguments[1].kind,
                 LadTypeKind::Fields {
                     of: enum_id.clone().into(),
                     variant: Some(variant.into())

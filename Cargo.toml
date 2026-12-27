@@ -94,7 +94,10 @@ lua_language_server_files = [
 # bindings 
 core_functions = ["bevy_mod_scripting_functions/core_functions"]
 
-bevy_animation_bindings = ["bevy_mod_scripting_functions/bevy_animation"]
+bevy_animation_bindings = [
+    "bevy_mod_scripting_functions/bevy_animation",
+    "script_integration_test_harness/bevy_animation",
+]
 bevy_asset_bindings = ["bevy_mod_scripting_functions/bevy_asset"]
 bevy_camera_bindings = ["bevy_mod_scripting_functions/bevy_camera"]
 bevy_color_bindings = ["bevy_mod_scripting_functions/bevy_color"]
