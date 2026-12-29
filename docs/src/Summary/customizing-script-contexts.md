@@ -16,11 +16,7 @@ i.e. setting some globals for every Lua script:
 
 ```rust,ignore
 let plugin = LuaScriptingPlugin::default().add_context_initializer(|_attachment, context| {
-    let globals = context.globals();
-    for i in 0..10 {
-        globals.set(i, i).map_err(IntoInteropError::to_bms_error)?;
-    }
-    Ok(())
+    context.exec("globals.lua", b"MAX_ENEMIES = 10")
 });
 
 app.add_plugins(plugin);
@@ -28,16 +24,13 @@ app.add_plugins(plugin);
 
 ## Pre handling initializers
 
-These receive the attachment of the script about to run, i.e. to expose its name:
+These receive the attachment of the script about to run, i.e. to give scripts on entities less memory:
 
 ```rust,ignore
 app.add_plugins(LuaScriptingPlugin::default().add_context_pre_handling_initializer(
     |attachment, context| {
-        let name = attachment.script().path().map(|p| p.to_string());
-        context
-            .globals()
-            .set("script_name", name)
-            .map_err(IntoInteropError::to_bms_error)?;
+        let is_on_entity = matches!(attachment, ScriptAttachment::EntityScript(..));
+        context.set_memory_limit(is_on_entity.then_some(1024 * 1024));
         Ok(())
     },
 ));
@@ -45,7 +38,7 @@ app.add_plugins(LuaScriptingPlugin::default().add_context_pre_handling_initializ
 
 ## Runtime initializers
 
-Some languages have a `runtime`, shared by all contexts, which is customized with `add_runtime_initializer(|runtime| { ... })`. Lua's runtime type is `()`, as `mlua` has no separate runtime.
+Some languages have a `runtime`, shared by all contexts, which is customized with `add_runtime_initializer(|runtime| { ... })`. Lua's runtime type is `()`, as each context has its own VM.
 
 ## Accessing the world
 

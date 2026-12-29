@@ -608,7 +608,7 @@ enum Xtasks {
     },
 }
 
-/// The languages benchmarked by their own build: mlua's Lua dialects are exclusive features
+/// The languages benchmarked by their own build: the Lua dialects are exclusive features
 #[derive(
     Debug,
     Clone,
@@ -1248,7 +1248,7 @@ impl Xtasks {
             unsafe { std::env::set_var("RUST_LOG", "bevy_mod_scripting=error") };
         }
 
-        // mlua's Lua dialects are exclusive features, so every language is benchmarked by its own build, CI runs
+        // the Lua dialects are exclusive features, so every language is benchmarked by its own build, CI runs
         // one job per language
         let languages = lang
             .map(|lang| vec![lang])
@@ -2152,11 +2152,6 @@ impl Xtasks {
             // choose language features
             for exclusive_category in FeatureGroup::iter().filter(|g| g.is_exclusive()) {
                 feature_set.0.insert(exclusive_category.default_feature());
-            }
-
-            // include all non-bms features
-            if let Some(f) = grouped.get(&FeatureGroup::ForExternalCrate) {
-                feature_set.0.extend(f.iter().cloned());
             }
 
             // include all features which are excluded from powersetting

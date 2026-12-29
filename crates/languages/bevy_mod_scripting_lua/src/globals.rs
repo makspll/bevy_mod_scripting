@@ -13,7 +13,7 @@ use bevy_ecs::resource::Resource;
 /// Where Lua's `pairs` only takes tables (Lua 5.1, LuaJIT and Luau), it takes references too.
 ///
 /// ```
-/// # use bevy_mod_scripting_lua2::LuaGlobals;
+/// # use bevy_mod_scripting_lua::LuaGlobals;
 /// let globals = LuaGlobals::default().deny("print");
 /// // SAFETY: the scripts of this app are trusted
 /// let globals = unsafe { globals.allow("io") };

@@ -54,10 +54,6 @@ pub enum Feature {
     Luajit,
     Luajit52,
     Luau,
-    UnsafeLuaModules,
-    MluaSerialize,
-    MluaMacros,
-    MluaAsync,
     Rune,
 
     // Profiling
@@ -68,7 +64,6 @@ pub enum Feature {
 pub enum FeatureGroup {
     LuaExclusive,
     RuneExclusive,
-    ForExternalCrate,
     BMSFeature,
     BMSFeatureNotInPowerset,
 }
@@ -105,10 +100,6 @@ impl IntoFeatureGroup for Feature {
             | Feature::Luajit52
             | Feature::Luau => FeatureGroup::LuaExclusive,
             Feature::Rune => FeatureGroup::RuneExclusive,
-            Feature::MluaAsync
-            | Feature::MluaMacros
-            | Feature::MluaSerialize
-            | Feature::UnsafeLuaModules => FeatureGroup::ForExternalCrate,
             Feature::BevyEcsBindings
             | Feature::BevyInputBindings
             | Feature::BevyMathBindings

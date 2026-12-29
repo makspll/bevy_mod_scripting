@@ -1,169 +1,75 @@
-//! Lua integration for the bevy_mod_scripting system.
-use std::{
-    ops::{Deref, DerefMut},
-    sync::Arc,
-};
+//! Lua integration for bevy_mod_scripting, on `mlua-sys`.
+#![cfg(any(
+    feature = "lua51",
+    feature = "lua52",
+    feature = "lua53",
+    feature = "lua54",
+    feature = "luajit",
+    feature = "luau"
+))]
 
-use ::bevy_app::Plugin;
-use bevy_app::App;
-use bevy_asset::AssetPath;
-use bevy_ecs::world::{Mut, WorldId};
-use bevy_log::trace;
+mod function;
+mod globals;
+mod stack;
+mod vm;
+
+pub use globals::LuaGlobals;
+pub use vm::LuaVM;
+
+use bevy_app::{App, Plugin};
+use bevy_ecs::world::WorldId;
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::{Args, FunctionScope, InteropError, Sink, WorldExtensions};
+use bevy_mod_scripting_bindings::{
+    Args, FunctionScope, InteropError, IntoCallable, Sink, WorldExtensions,
+};
 use bevy_mod_scripting_core::{
     IntoScriptPluginParams, ScriptingPlugin,
-    callbacks::ScriptCallbacks,
     config::{GetPluginThreadConfig, ScriptingPluginConfiguration},
+    context::{ContextLoadFn, ContextReloadFn},
     event::CallbackLabel,
+    handler::HandlerFn,
     make_plugin_config_static,
-    script::ContextPolicy,
+    script::{ContextPolicy, ScriptContexts},
 };
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_world::ThreadWorldContainer;
-use bindings::{
-    reference::{in_callback, schema_of, with_frame},
-    script_value::{LuaFunctionCache, lua_args, member_function, write_value},
-};
-pub use mlua;
-use mlua::{Function, Lua, Value};
-
-/// Bindings for lua.
-pub mod bindings;
 
 make_plugin_config_static!(LuaScriptingPlugin);
 
-/// A newtype around a lua context.
-#[derive(Debug, Clone)]
-pub struct LuaContext(Lua);
-
-impl Deref for LuaContext {
-    type Target = Lua;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for LuaContext {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl IntoScriptPluginParams for LuaScriptingPlugin {
-    type C = LuaContext;
-    type R = ();
-    const LANGUAGE: Language = Language::Lua;
-
-    fn build_runtime() -> Self::R {}
-
-    fn handler() -> bevy_mod_scripting_core::handler::HandlerFn<Self> {
-        lua_handler
-    }
-
-    fn context_loader() -> bevy_mod_scripting_core::context::ContextLoadFn<Self> {
-        lua_context_load
-    }
-
-    fn context_reloader() -> bevy_mod_scripting_core::context::ContextReloadFn<Self> {
-        lua_context_reload
-    }
-}
-
-// necessary for automatic config goodies
-impl AsMut<ScriptingPlugin<Self>> for LuaScriptingPlugin {
-    fn as_mut(&mut self) -> &mut ScriptingPlugin<LuaScriptingPlugin> {
-        &mut self.scripting_plugin
-    }
-}
-
-/// The lua scripting plugin. Used to add lua scripting to a bevy app within the context of the BMS framework.
+/// Adds Lua scripting to an app.
 pub struct LuaScriptingPlugin {
     /// The internal scripting plugin
     pub scripting_plugin: ScriptingPlugin<Self>,
-}
-
-fn register_plugin_globals(lua: &mut Lua) -> Result<(), mlua::Error> {
-    lua.globals().set(
-        "register_callback",
-        lua.create_function(|_lua: &Lua, (callback, func): (String, Function)| {
-            let thread_ctxt =
-                ThreadWorldContainer::try_get_context().map_err(IntoMluaError::to_lua_error)?;
-            let world = thread_ctxt.world;
-            let attachment = world.current_attachment().0.ok_or_else(|| {
-                mlua::Error::external(
-                    "Cannot register callback, missing script attachment context.",
-                )
-            })?;
-
-            world
-                .with_resource_mut(|res: Mut<ScriptCallbacks<LuaScriptingPlugin>>| {
-                    let mut callbacks = res.callbacks.write();
-                    callbacks.insert(
-                        (attachment.clone(), callback),
-                        Arc::new(
-                            move |args: &dyn Args,
-                                  lua: &mut LuaContext,
-                                  world_id: WorldId,
-                                  result: &mut dyn Sink| {
-                                let pre_handling_callbacks =
-                                    LuaScriptingPlugin::readonly_configuration(world_id)
-                                        .pre_handling_callbacks;
-
-                                pre_handling_callbacks
-                                    .iter()
-                                    .try_for_each(|init| init(&attachment, lua))?;
-
-                                let out = func
-                                    .call::<Value>(lua_args(lua, args)?)
-                                    .map_err(IntoInteropError::to_bms_error)?;
-                                write_value(&out, result)
-                            },
-                        ),
-                    )
-                })
-                .map_err(mlua::Error::external)?;
-            Ok(())
-        })?,
-    )?;
-    Ok(())
+    /// Lua's own globals scripts can use
+    pub globals: LuaGlobals,
 }
 
 impl Default for LuaScriptingPlugin {
     fn default() -> Self {
-        LuaScriptingPlugin {
+        Self {
             scripting_plugin: ScriptingPlugin {
-                runtime_initializers: Vec::default(),
+                runtime_initializers: vec![],
                 supported_extensions: vec!["lua", "luau"],
-                // the builtins are the only globals, everything else is imported from namespaces
-                context_initializers: vec![|_script_id, context| {
-                    with_frame(|_, script_schema| {
-                        let functions = &schema_of(script_schema)?.functions;
-                        for (name, id) in functions.in_scope(&FunctionScope::Builtin) {
-                            let function = member_function(context, functions, id, None)?;
-                            context
-                                .globals()
-                                .set(name.to_string(), function)
-                                .map_err(IntoInteropError::to_bms_error)?;
-                        }
-                        Ok(())
-                    })?;
-                    register_plugin_globals(context).map_err(IntoInteropError::to_bms_error)?;
-                    Ok(())
-                }],
-                // the running script's entity and handle are looked up when needed, see `bms.current_entity()`
+                context_initializers: vec![],
                 context_pre_handling_initializers: vec![],
                 context_policy: ContextPolicy::default(),
                 emit_responses: false,
                 processing_pipeline_plugin: Default::default(),
             },
+            globals: LuaGlobals::default(),
         }
+    }
+}
+
+impl AsMut<ScriptingPlugin<Self>> for LuaScriptingPlugin {
+    fn as_mut(&mut self) -> &mut ScriptingPlugin<Self> {
+        &mut self.scripting_plugin
     }
 }
 
 impl Plugin for LuaScriptingPlugin {
     fn build(&self, app: &mut App) {
+        app.insert_resource(self.globals.clone());
         self.scripting_plugin.build(app);
     }
 
@@ -172,276 +78,678 @@ impl Plugin for LuaScriptingPlugin {
     }
 }
 
-fn load_lua_content_into_context(
-    context: &mut LuaContext,
-    context_key: &ScriptAttachment,
+impl IntoScriptPluginParams for LuaScriptingPlugin {
+    type C = LuaVM;
+    type R = ();
+    const LANGUAGE: Language = Language::Lua;
+
+    fn build_runtime() -> Self::R {}
+
+    fn handler() -> HandlerFn<Self> {
+        handle
+    }
+
+    fn context_loader() -> ContextLoadFn<Self> {
+        load
+    }
+
+    fn context_reloader() -> ContextReloadFn<Self> {
+        reload
+    }
+}
+
+fn load(
+    attachment: &ScriptAttachment,
     content: &[u8],
+    world_id: WorldId,
+) -> Result<LuaVM, InteropError> {
+    let world = ThreadWorldContainer::try_get_context()?.world;
+    let schema = world.script_schema()?;
+    let contexts = world.with_resource(ScriptContexts::<LuaScriptingPlugin>::clone)?;
+    let mut vm = world.with_resource(|globals: &LuaGlobals| LuaVM::new(globals, &contexts))??;
+    for (name, id) in schema.functions.in_scope(&FunctionScope::Builtin) {
+        if let Some(function) = schema.functions.get(id) {
+            vm.set_global_function(name, function.callable.clone())?;
+        }
+    }
+    let register_callback = function::register_callback.into_callable();
+    register_callback.resolve(&schema.schema)?;
+    vm.set_global_function("register_callback", register_callback)?;
+    reload(attachment, content, &mut vm, world_id)?;
+    Ok(vm)
+}
+
+/// Runs the script in its VM, which keeps the globals of the previous version.
+fn reload(
+    attachment: &ScriptAttachment,
+    content: &[u8],
+    vm: &mut LuaVM,
     world_id: WorldId,
 ) -> Result<(), InteropError> {
     let config = LuaScriptingPlugin::readonly_configuration(world_id);
-    let initializers = config.context_initialization_callbacks;
-    let pre_handling_initializers = config.pre_handling_callbacks;
-    initializers
-        .iter()
-        .try_for_each(|init| init(context_key, context))?;
-
-    pre_handling_initializers
-        .iter()
-        .try_for_each(|init| init(context_key, context))?;
-
-    in_callback(|| {
-        context
-            .load(content)
-            .exec()
-            .map_err(IntoInteropError::to_bms_error)
-    })?;
-
-    Ok(())
+    let initializers = config.context_initialization_callbacks.iter();
+    for initialize in initializers.chain(config.pre_handling_callbacks) {
+        initialize(attachment, vm)?;
+    }
+    let name = match attachment.script().path() {
+        Some(path) => path.to_string(),
+        None => attachment.to_string(),
+    };
+    vm.exec(&name, content)
 }
 
-/// App data which can be retrieved via [`mlua::Lua::app_data_ref`], containing some metadata about scripts present
-#[derive(Default, Debug)]
-pub struct LuaContextAppData {
-    /// the asset path of the script loaded last if this is a shared context, or the only script if it's not.
-    pub last_loaded_script_name: Option<AssetPath<'static>>,
-}
-
-#[profiling::function]
-/// Load a lua context from a script
-pub fn lua_context_load(
-    context_key: &ScriptAttachment,
-    content: &[u8],
-    world_id: WorldId,
-) -> Result<LuaContext, InteropError> {
-    #[cfg(feature = "unsafe_lua_modules")]
-    let mut context = LuaContext(unsafe { Lua::unsafe_new() });
-    #[cfg(not(feature = "unsafe_lua_modules"))]
-    let mut context = LuaContext(Lua::new());
-
-    context.set_app_data(LuaContextAppData {
-        last_loaded_script_name: context_key.script().path().cloned(),
-    });
-    context.set_app_data(LuaFunctionCache::default());
-
-    // some Lua versions seed `math.random` randomly per state, use a fixed seed so scripts are deterministic by default
-    context
-        .globals()
-        .get::<mlua::Table>("math")
-        .and_then(|math| math.get::<mlua::Function>("randomseed"))
-        .and_then(|randomseed| randomseed.call::<()>(0))
-        .map_err(IntoInteropError::to_bms_error)?;
-
-    load_lua_content_into_context(&mut context, context_key, content, world_id)?;
-    Ok(context)
-}
-
-#[profiling::function]
-/// Reload a lua context from a script
-pub fn lua_context_reload(
-    context_key: &ScriptAttachment,
-    content: &[u8],
-    old_ctxt: &mut LuaContext,
-    world_id: WorldId,
-) -> Result<(), InteropError> {
-    load_lua_content_into_context(old_ctxt, context_key, content, world_id)?;
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-#[profiling::function]
-/// The lua handler for events
-pub fn lua_handler(
+/// Calls the script's global function named like the callback, if it has one.
+fn handle(
     args: &dyn Args,
-    context_key: &ScriptAttachment,
-    callback_label: &CallbackLabel,
-    context: &mut LuaContext,
+    attachment: &ScriptAttachment,
+    callback: &CallbackLabel,
+    vm: &mut LuaVM,
     world_id: WorldId,
     result: &mut dyn Sink,
 ) -> Result<(), InteropError> {
+    pre_handle(attachment, vm, world_id)?;
+    vm.call(attachment, callback.as_ref(), args, result)
+}
+
+/// Runs the initializers which come before every call into a script.
+fn pre_handle(
+    attachment: &ScriptAttachment,
+    vm: &mut LuaVM,
+    world_id: WorldId,
+) -> Result<(), InteropError> {
     let config = LuaScriptingPlugin::readonly_configuration(world_id);
-
-    config
-        .pre_handling_callbacks
-        .iter()
-        .try_for_each(|init| init(context_key, context))?;
-
-    let handler: Function = match context.globals().raw_get(callback_label.as_ref()) {
-        Ok(handler) => handler,
-        // not subscribed to this event type
-        Err(_) => {
-            trace!(
-                "Context {} is not subscribed to callback {}",
-                context_key,
-                callback_label.as_ref()
-            );
-            return Ok(());
-        }
-    };
-
-    let input = lua_args(context, args)?;
-
-    let out = in_callback(|| {
-        handler
-            .call::<Value>(input)
-            .map_err(IntoInteropError::to_bms_error)
-    })?;
-
-    write_value(&out, result)
-}
-
-/// A trait to convert between mlua::Error and InteropError
-pub trait IntoInteropError {
-    /// Convert into InteropError
-    fn to_bms_error(self) -> InteropError;
-}
-
-impl IntoInteropError for mlua::Error {
-    fn to_bms_error(self) -> InteropError {
-        match self {
-            mlua::Error::CallbackError { traceback, cause }
-                if matches!(cause.as_ref(), mlua::Error::ExternalError(_)) =>
-            {
-                let inner = cause.deref().clone();
-                inner.to_bms_error().with_context(traceback)
-            }
-            // a busy context is retried by the caller, which tells it apart by its kind
-            mlua::Error::ExternalError(ref error)
-                if error
-                    .downcast_ref::<InteropError>()
-                    .is_some_and(InteropError::is_context_busy) =>
-            {
-                InteropError::context_busy(error.to_string())
-            }
-            e => InteropError::external(e),
-        }
+    for initialize in config.pre_handling_callbacks {
+        initialize(attachment, vm)?;
     }
-}
-
-/// A trait to convert between InteropError and mlua::Error
-pub trait IntoMluaError {
-    /// Convert into mlua::Error
-    fn to_lua_error(self) -> mlua::Error;
-}
-
-impl<T: Into<InteropError>> IntoMluaError for T {
-    fn to_lua_error(self) -> mlua::Error {
-        let error: InteropError = self.into();
-        mlua::Error::external(error)
-    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod test {
-    use ::bevy_asset::Handle;
-    use bevy_ecs::entity::Entity;
-    use bevy_mod_scripting_asset::LanguageExtensions;
+    use std::{
+        any::TypeId,
+        sync::{
+            Arc,
+            atomic::{AtomicI64, Ordering},
+        },
+    };
+
+    use bevy_app::TaskPoolPlugin;
+    use bevy_asset::{AssetPlugin, Handle};
+    use bevy_mod_scripting_bindings::{
+        Arg, Callable, CurrentScriptAttachment, EnumVariantRef, Frame, FunctionCallContext,
+        FunctionGroup, R, Receiver, RegisteredFunction, Rest, ScriptSchema, ScriptValue,
+        ScriptValueArgs, TypeIndex, V, builtins::builtins,
+    };
+    use bevy_mod_scripting_core::{
+        callbacks::ScriptCallbacks, context::ScriptingLoader, handler::ScriptingHandler,
+        script::Context,
+    };
+    use bevy_mod_scripting_world::WorldGuard;
+    use bevy_reflect::Reflect;
+    use parking_lot::Mutex;
 
     use super::*;
 
-    #[test]
-    fn test_reload_doesnt_overwrite_old_context() {
-        let lua = Lua::new();
-        let mut old_ctxt = LuaContext(lua.clone());
-        let handle = Handle::default();
-        let context_key = ScriptAttachment::EntityScript(Entity::from_raw_u32(1).unwrap(), handle);
-        let world_id = WorldId::new().unwrap();
-        LuaScriptingPlugin::set_world_local_config(
-            world_id,
-            ScriptingPluginConfiguration {
-                pre_handling_callbacks: &[],
-                context_initialization_callbacks: &[],
-                emit_responses: false,
-                runtime: &(),
-                language_extensions: Box::leak(Box::new(LanguageExtensions::default())),
+    const MB: usize = 1024 * 1024;
+
+    enum OnTypes {}
+    enum OnVariants {}
+
+    fn app(functions: impl IntoIterator<Item = RegisteredFunction>) -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            LuaScriptingPlugin {
+                globals: LuaGlobals::default().deny("print"),
+                ..Default::default()
             },
-        );
-        lua_context_load(
-            &context_key,
-            "function hello_world_from_first_load()
-
-            end"
-            .as_bytes(),
-            world_id,
-        )
-        .unwrap();
-
-        lua_context_reload(
-            &context_key,
-            "function hello_world_from_second_load()
-
-            end"
-            .as_bytes(),
-            &mut old_ctxt,
-            world_id,
-        )
-        .unwrap();
-
-        // assert both functions exist in globals
-        let globals = lua.globals();
-        assert!(globals.get::<Value>("hello_world_from_first_load").is_ok());
-        assert!(globals.get::<Value>("hello_world_from_second_load").is_ok());
-    }
-
-    #[test]
-    fn math_random_is_seeded_the_same_in_every_context() {
-        let context_key = ScriptAttachment::StaticScript(Handle::default());
-        let world_id = WorldId::new().unwrap();
-        LuaScriptingPlugin::set_world_local_config(
-            world_id,
-            ScriptingPluginConfiguration {
-                pre_handling_callbacks: &[],
-                context_initialization_callbacks: &[],
-                emit_responses: false,
-                runtime: &(),
-                language_extensions: Box::leak(Box::new(LanguageExtensions::default())),
-            },
-        );
-        let first_random = || {
-            let context = lua_context_load(&context_key, b"", world_id).unwrap();
-            context.load("return math.random()").eval::<f64>().unwrap()
-        };
-        assert_eq!(first_random(), first_random());
-    }
-
-    /// Values allocated for scripts are freed with their last reference, which can be a userdata collected by Lua,
-    /// freeing Lua values held by the allocated value from inside Lua's garbage collector.
-    #[test]
-    fn allocated_values_holding_lua_values_can_be_freed_by_lua_gc() {
-        use bevy_ecs::{reflect::AppTypeRegistry, world::World};
-        use bevy_mod_scripting_bindings::{ReflectReference, ScriptSchema, ScriptValue};
-        use bindings::reference::LuaReflectReference;
-        use mlua::IntoLua;
-
-        let mut world = World::default();
-        world
-            .get_resource_or_init::<AppTypeRegistry>()
-            .write()
-            .register::<ScriptValue>();
-        ScriptSchema::freeze(&mut world);
-        let schema = world.resource::<ScriptSchema>().schema.clone();
-
-        let lua = Lua::new();
-        // dropped with the Lua function, which our value must release first
-        let alive = std::sync::Arc::new(());
-        for _ in 0..100 {
-            // a value holding a Lua function, only referenced from a Lua userdata
-            let captured = alive.clone();
-            let function = lua
-                .create_function(move |_, ()| Ok(std::sync::Arc::strong_count(&captured)))
-                .unwrap();
-            let mut value = ScriptValue::Unit;
-            write_value(&Value::Function(function), &mut value).unwrap();
-            let reference = ReflectReference::allocated(value, &schema).unwrap();
-            let userdata = LuaReflectReference(reference).into_lua(&lua).unwrap();
-            lua.globals().set("held", userdata).unwrap();
-            lua.globals().set("held", Value::Nil).unwrap();
-            lua.gc_collect().unwrap();
-            lua.gc_collect().unwrap();
+        ));
+        app.register_type::<Option<i64>>().register_type::<Point>();
+        app.finish();
+        for (marker, receiver) in [
+            (TypeId::of::<OnTypes>(), Receiver::Type),
+            (TypeId::of::<OnVariants>(), Receiver::Variant),
+        ] {
+            let group = FunctionGroup {
+                name: "test".into(),
+                receiver,
+                applies_to: None,
+                docs: None,
+            };
+            ScriptSchema::register_group(app.world_mut(), marker, group).unwrap();
         }
-        lua.gc_collect().unwrap();
-        // every value and Lua function was freed
-        assert_eq!(std::sync::Arc::strong_count(&alive), 1);
-        // the state still works
-        assert_eq!(lua.load("return 1 + 1").eval::<i64>().unwrap(), 2);
+        for function in builtins().into_iter().chain(functions) {
+            ScriptSchema::register_function(app.world_mut(), function).unwrap();
+        }
+        ScriptSchema::freeze(app.world_mut());
+        app
+    }
+
+    fn adder(ctxt: FunctionCallContext, a: i64) -> Result<Arc<dyn Callable>, InteropError> {
+        let add = (move |b: i64| a + b).into_callable();
+        add.resolve(ctxt.schema()?)?;
+        Ok(add)
+    }
+
+    fn assert_same(value: ScriptValue, expected: ScriptValue) {
+        assert_eq!(format!("{value:?}"), format!("{expected:?}"));
+    }
+
+    #[test]
+    fn scripts_load_and_call_functions() {
+        let builtin = FunctionScope::Builtin;
+        let mut app = app([
+            RegisteredFunction::new(builtin.clone(), "add", |a: i64, b: i64| a + b),
+            RegisteredFunction::new(builtin.clone(), "echo", |value: ScriptValue| value),
+            RegisteredFunction::new(builtin.clone(), "pair", || (1i64, "b".to_owned())),
+            RegisteredFunction::new(builtin.clone(), "big", || "x".repeat(2 * MB)),
+            RegisteredFunction::new(builtin.clone(), "panics", || -> i64 { panic!("oh no") }),
+            RegisteredFunction::new(builtin.clone(), "map", |keys: Vec<ScriptValue>| {
+                let entries = keys.into_iter().map(|key| (key, ScriptValue::Bool(true)));
+                ScriptValue::Map(entries.collect())
+            }),
+            RegisteredFunction::new(builtin, "adder", adder),
+            RegisteredFunction::new(
+                FunctionScope::OnType(TypeId::of::<Option<i64>>()),
+                "double",
+                |a: i64| a * 2,
+            ),
+            RegisteredFunction::new(
+                FunctionScope::Group(TypeId::of::<OnTypes>()),
+                "itself",
+                |itself: TypeIndex, value: i64| (itself, value),
+            ),
+            RegisteredFunction::new(
+                FunctionScope::Group(TypeId::of::<OnVariants>()),
+                "itself",
+                |itself: EnumVariantRef, value: i64| (itself, value),
+            ),
+        ]);
+
+        let attachment = ScriptAttachment::StaticScript(Handle::default());
+        let cache = WorldGuard::setup_cache(app.world(), CurrentScriptAttachment(None));
+        let guard = WorldGuard::new_exclusive(app.world_mut(), cache);
+        let load =
+            |source: &str| LuaScriptingPlugin::load(&attachment, source.as_bytes(), guard.clone());
+        let reload = |source: &str, vm: &mut LuaVM| {
+            LuaScriptingPlugin::reload(&attachment, source.as_bytes(), vm, guard.clone())
+        };
+        assert!(load("print('hi')").is_err());
+
+        let mut vm = load("assert(print == nil) x = 1").unwrap();
+        reload("assert(x == 1)", &mut vm).unwrap();
+
+        let calls = r#"
+            -- Luau doesn't know the names of functions
+            local function named(name, message) return typeof and message or name .. ": " .. message end
+            assert(add(1, 2) == 3 and coroutine.wrap(function(...) return add(...) end)(1, 2) == 3)
+            for _, value in ipairs({ false, 1, 1.5, "a\0b", "" }) do
+                assert(echo(value) == value and (not math.type or math.type(echo(value)) == math.type(value)))
+            end
+            assert(echo(nil) == nil)
+            local a, b, c = pair()
+            assert(a == 1 and b == "b" and c == nil)
+
+            local function check_error(expected, ...)
+                local ok, message = pcall(...)
+                assert(not ok and message:find(expected, 1, true), message)
+            end
+            check_error("argument 1: expected i64", add, 1, "x")
+            check_error("expected 2 arguments, received 1", add, 1)
+            check_error("a Lua thread can't be passed to Rust yet", echo, coroutine.create(function() end))
+            check_error("isn't valid UTF-8", echo, "\255")
+            check_error("panicked: oh no", panics)
+            check_error(":22: " .. named("add", "expected 2 arguments"), function()
+                add()
+            end)
+            local namespace = { sum = add }
+            check_error(named("sum", "expected 2 arguments"), function() namespace.sum() end)
+            check_error(named("sum", "argument 0: expected i64"), function() namespace:sum() end)
+
+            local function same(a, b)
+                if type(a) ~= "table" then return a == b end
+                for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+                for k in pairs(b) do if a[k] == nil then return false end end
+                return true
+            end
+            for _, value in ipairs({ {}, { 1, "a", { 2.5, { true } } }, { a = { b = { 1 } }, c = "d" }, { [5] = 1, [-1] = 2 } }) do
+                assert(same(echo(value), value))
+            end
+            local long = {}
+            for i = 1, 1000 do long[i] = { i } end
+            assert(same(echo(long), long))
+            local cyclic, deep = {}, {}
+            cyclic[1] = cyclic
+            check_error("is the table cyclic?", echo, cyclic)
+            for _ = 1, 100 do deep = { deep } end
+            assert(same(echo(deep), deep))
+            assert(map({ "a", 1 }).a and map({ "a", 1 })[1])
+            check_error("can't be keys", map, { 0 / 0 })
+
+            -- its own functions come back as themselves, Rust's are garbage collected
+            assert(echo(same) == same and echo({ same })[1] == same)
+            assert(adder(1)(2) == 3)
+            assert(echo(adder(1))(2) == 3)
+            check_error("i64", adder(1), "x")
+            for i = 1, 10000 do adder(i) end
+
+            local Option = import_namespace("core")["Option<i64>"]
+            assert(Option == import_namespace("core")["Option<i64>"] and echo(Option) == Option)
+            assert(echo({ Option.None })[1] == Option.None and Option.None ~= Option.Some)
+            assert(Option.double(2) == 4)
+            -- types are bound, variants are passed with `:`
+            local itself, two = Option.itself(2)
+            assert(itself == Option and two == 2)
+            itself, two = Option.Some:itself(2)
+            assert(itself == Option.Some and two == 2)
+            check_error('no member "doubel" on ', function() Option.doubel(2) end)
+            check_error('no member "double" on ', function() Option.None.double(2) end)
+            check_error(named("itself", "expected 2 arguments"), function() Option.itself() end)
+            assert(getmetatable(Option) == false)
+            -- Lua 5.1, 5.2 and LuaJIT don't use the names of types
+            assert(not utf8 or tostring(Option):find("Option<", 1, true))
+        "#;
+        reload(calls, &mut vm).unwrap();
+
+        let call = |name: &str, args: Vec<ScriptValue>, vm: &mut LuaVM| {
+            let callback = CallbackLabel::from(name);
+            WorldGuard::with_existing_static_guard(guard.clone(), |world| {
+                let (args, mut result) = (ScriptValueArgs(&args), ScriptValue::Unit);
+                handle(&args, &attachment, &callback, vm, world.id(), &mut result)?;
+                Ok::<_, InteropError>(result)
+            })
+        };
+        let callbacks = r#"
+            function on_sum(...)
+                local sum = 0
+                for _, value in ipairs({ ... }) do sum = add(sum, value) end
+                return sum, "ignored"
+            end
+            function on_error() error("oops") end
+            function on_table(table) return table end
+            function on_thread() return coroutine.create(on_error) end
+            on_number = 1
+        "#;
+        reload(callbacks, &mut vm).unwrap();
+        // more arguments than Lua has room for by default
+        let result = call("on_sum", vec![ScriptValue::Integer(2); 100], &mut vm);
+        assert!(matches!(result, Ok(ScriptValue::Integer(200))));
+        for not_a_function in ["on_missing", "on_number"] {
+            let result = call(not_a_function, vec![], &mut vm);
+            assert!(matches!(result, Ok(ScriptValue::Unit)));
+        }
+        let list = ScriptValue::List(vec![ScriptValue::Integer(1), ScriptValue::Bool(true)]);
+        let result = call("on_table", vec![list.clone()], &mut vm);
+        assert_same(result.unwrap(), list.clone());
+        for (name, args, expected) in [
+            ("on_error", vec![], "oops"),
+            (
+                "on_thread",
+                vec![],
+                "a Lua thread can't be passed to Rust yet",
+            ),
+            ("on_sum", vec![list], "argument 1: expected i64"),
+        ] {
+            let error = call(name, args, &mut vm).unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+            assert_eq!(vm.stack_len(), 0);
+        }
+
+        // functions can go over the limit, the script fails at its next allocation
+        vm.set_memory_limit(Some(MB));
+        reload("assert(#big() == 2 * 1024 * 1024)", &mut vm).unwrap();
+        let error = reload("local text = big() .. 'x'", &mut vm).unwrap_err();
+        assert!(error.to_string().contains("not enough memory"), "{error}");
+    }
+
+    #[derive(Reflect, Clone, PartialEq)]
+    struct Point {
+        x: f32,
+        tags: Vec<String>,
+    }
+
+    /// Counts to `x`, once
+    fn count_to(
+        ctxt: FunctionCallContext,
+        point: R<Point>,
+    ) -> Result<Arc<dyn Callable>, InteropError> {
+        let (last, count) = (point.x as i64, AtomicI64::new(0));
+        let next = move || Some(count.fetch_add(1, Ordering::Relaxed) + 1).filter(|n| *n <= last);
+        let next = next.into_callable();
+        next.resolve(ctxt.schema()?)?;
+        Ok(next)
+    }
+
+    #[test]
+    fn references_reach_values_in_the_world() {
+        let point = |x| {
+            V(Point {
+                x,
+                tags: vec!["a".into()],
+            })
+        };
+        let on_point = |name, function: Arc<dyn Callable>| RegisteredFunction {
+            callable: function,
+            ..RegisteredFunction::new(FunctionScope::OnType(TypeId::of::<Point>()), name, || {})
+        };
+        let mut app = app([
+            RegisteredFunction::new(FunctionScope::Builtin, "point", point),
+            RegisteredFunction::new(FunctionScope::Builtin, "echo", |value: ScriptValue| value),
+            RegisteredFunction::new(
+                FunctionScope::Group(TypeId::of::<OnVariants>()),
+                "eq",
+                |_: EnumVariantRef, other: ScriptValue| matches!(other, ScriptValue::Reference(_)),
+            ),
+            on_point("double", (|a: R<Point>| a.x * 2.0).into_callable()),
+            on_point(
+                "add",
+                (move |a: R<Point>, b: R<Point>| point(a.x + b.x)).into_callable(),
+            ),
+            on_point(
+                "mul",
+                (move |a: R<Point>, b: f32| point(a.x * b)).into_callable(),
+            ),
+            on_point(
+                "rsub",
+                (move |a: R<Point>, b: f32| point(b - a.x)).into_callable(),
+            ),
+            on_point("neg", (move |a: R<Point>| point(-a.x)).into_callable()),
+            on_point("len", (|_: R<Point>| 7i64).into_callable()),
+            on_point("eq", (|a: R<Point>, b: R<Point>| *a == *b).into_callable()),
+            on_point("lt", (|a: R<Point>, b: R<Point>| a.x < b.x).into_callable()),
+            on_point(
+                "display",
+                (|a: R<Point>| format!("at {}", a.x)).into_callable(),
+            ),
+            on_point("iter", count_to.into_callable()),
+        ]);
+
+        let attachment = ScriptAttachment::StaticScript(Handle::default());
+        let cache = WorldGuard::setup_cache(app.world(), CurrentScriptAttachment(None));
+        let guard = WorldGuard::new_exclusive(app.world_mut(), cache);
+        let source = r#"
+            local function check_error(expected, ...)
+                local ok, message = pcall(...)
+                assert(not ok and message:find(expected, 1, true), message)
+            end
+            local a, b = point(1), point(2)
+
+            -- fields are read and written in place, also through other references
+            a.x = a.x + 2
+            assert(a.x == 3 and echo(a).x == 3 and echo({ a })[1].x == 3)
+            a.x = 1
+            assert(a.tags[1] == "a")
+            a.tags[1] = "b"
+            assert(a.tags[1] == "b" and b.tags[1] == "a")
+            check_error("no member", function() return a.y end)
+            check_error("no member", function() a.y = 1 end)
+            check_error("invalid", function() return a.tags[5] end)
+            check_error("expected f32", function() a.x = "text" end)
+            check_error("a method can't be assigned to", function() a.double = 1 end)
+
+            assert(a:double() == 2 and a.double == b.double)
+            assert((a + b).x == 3 and (a * 5).x == 5 and (5 * a).x == 5 and (5 - a).x == 4 and (-a).x == -1)
+            check_error("isn't supported between", function() return a - b end)
+            check_error("Point has no `div`", function() return a / 2 end)
+            check_error("Point has no `rdiv`", function() return 2 / a end)
+            check_error("isn't supported between", function() return import_namespace("core")["Option<i64>"] + a end)
+            check_error("argument 1", function() return a + 1 end)
+            assert(a ~= b and a == a and point(5) == point(5) and a ~= 1)
+            assert(a < b and a <= b and b > a and b >= a and not (b <= a) and a <= a)
+            assert(#a == 7 and tostring(a) == "at 1")
+            local count = 0
+            for n in pairs(point(3)) do count = count + n end
+            assert(count == 6)
+            local _, message = pcall(function() for _ in pairs(1) do end end)
+            assert(message:find("}%):%d+: ") and message:find("table expected"), message)
+
+            local Option = import_namespace("core")["Option<i64>"]
+            assert(Option.None == a and Option.None ~= Option.Some and Option ~= Option.None)
+            assert(getmetatable(a) == false)
+            for i = 1, 10000 do assert(point(i).tags[1] == "a") end
+        "#;
+        let source = if cfg!(feature = "luau") {
+            format!("{source} for n in point(1) do assert(n == 1) end")
+        } else {
+            source.to_owned()
+        };
+        let mut vm =
+            LuaScriptingPlugin::load(&attachment, source.as_bytes(), guard.clone()).unwrap();
+
+        // the first reference to a type can be an argument, before the VM is entered
+        let world = guard.clone();
+        WorldGuard::with_existing_static_guard(guard, |static_guard| {
+            let reference = {
+                let schema = world.script_schema().unwrap();
+                let frame = schema.frame(static_guard.clone(), Language::Lua).unwrap();
+                let mut result = ScriptValue::Unit;
+                let id = (schema.functions.in_scope(&FunctionScope::Builtin))
+                    .find_map(|(name, id)| (name == "point").then_some(id));
+                let point = &schema.functions.get(id.unwrap()).unwrap().callable;
+                let args = [ScriptValue::Float(4.5)];
+                point
+                    .call(&frame, &ScriptValueArgs(&args), &mut result)
+                    .unwrap();
+                result
+            };
+            let source =
+                b"function on_point(p) return p.tags, p.x end function on_x(p) return p.x end";
+            let mut other =
+                LuaScriptingPlugin::load(&attachment, source, static_guard.clone()).unwrap();
+            for vm in [&mut vm, &mut other] {
+                reload(&attachment, source, vm, static_guard.id()).unwrap();
+                let args = [reference.clone()];
+                for (name, expected) in [("on_point", "Reference"), ("on_x", "Float(4.5)")] {
+                    let mut result = ScriptValue::Unit;
+                    let args = ScriptValueArgs(&args);
+                    vm.call(&attachment, name, &args, &mut result).unwrap();
+                    assert!(format!("{result:?}").contains(expected), "{result:?}");
+                }
+                assert_eq!(vm.stack_len(), 0);
+            }
+        });
+    }
+
+    /// Calls its second argument for each element of the first
+    struct CallsWhileReading;
+
+    impl Callable for CallsWhileReading {
+        fn call(
+            &self,
+            frame: &Frame<'_>,
+            args: &dyn Args,
+            _: &mut dyn Sink,
+        ) -> Result<(), InteropError> {
+            args.with_arg(0, &mut |table| {
+                let Arg::Table(table) = table else {
+                    return Ok(());
+                };
+                table.for_each(&mut |_, _| {
+                    args.with_arg(1, &mut |function| match function {
+                        Arg::Function(function) => {
+                            function.call(frame, &ScriptValueArgs(&[]), &mut ScriptValue::Unit)
+                        }
+                        _ => Ok(()),
+                    })
+                })
+            })
+        }
+    }
+
+    #[test]
+    fn kept_functions_run_in_their_script() {
+        type Function = Arc<dyn Callable>;
+        type Values = Rest<ScriptValue>;
+
+        fn call(
+            ctxt: FunctionCallContext,
+            function: Function,
+            args: Values,
+        ) -> Result<ScriptValue, InteropError> {
+            let mut result = ScriptValue::Unit;
+            function.call(ctxt.frame(), &ScriptValueArgs(&args.0), &mut result)?;
+            Ok(result)
+        }
+
+        let kept = Arc::new(Mutex::new(None::<Function>));
+        let (keep, get) = (kept.clone(), kept.clone());
+        let builtin = FunctionScope::Builtin;
+        let mut app = app([
+            RegisteredFunction::new(builtin.clone(), "call", call),
+            RegisteredFunction::new(builtin.clone(), "keep", move |function: Function| {
+                *keep.lock() = Some(function);
+            }),
+            RegisteredFunction::new(builtin.clone(), "kept", move || get.lock().clone().unwrap()),
+            RegisteredFunction::new(
+                builtin.clone(),
+                "script",
+                |ctxt: FunctionCallContext| -> Result<String, InteropError> {
+                    let script = ctxt.world()?.current_attachment().0;
+                    Ok(script.map(|script| script.to_string()).unwrap_or_default())
+                },
+            ),
+            RegisteredFunction::new(builtin, "reader", || {
+                Arc::new(CallsWhileReading) as Arc<dyn Callable>
+            }),
+        ]);
+
+        let entities = [(); 2].map(|_| app.world_mut().spawn_empty().id());
+        let [a, b] = entities.map(|e| ScriptAttachment::EntityScript(e, Handle::default()));
+        let contexts = app
+            .world()
+            .resource::<ScriptContexts<LuaScriptingPlugin>>()
+            .clone();
+        let callbacks = app
+            .world()
+            .resource::<ScriptCallbacks<LuaScriptingPlugin>>()
+            .clone();
+        let cache = WorldGuard::setup_cache(app.world(), CurrentScriptAttachment(None));
+        let guard = WorldGuard::new_exclusive(app.world_mut(), cache);
+
+        let load = |attachment: &ScriptAttachment, source: &str| {
+            let vm = LuaScriptingPlugin::load(attachment, source.as_bytes(), guard.clone())?;
+            let vm = Arc::new(Mutex::new(vm));
+            let context = Context::LoadedAndActive(vm.clone());
+            let inserted = contexts.write().insert(attachment.clone(), context);
+            assert!(inserted.is_ok());
+            Ok::<_, InteropError>(vm)
+        };
+        let run = |attachment: &ScriptAttachment, vm: &Arc<Mutex<LuaVM>>, callback: &str| {
+            let result = LuaScriptingPlugin::handle(
+                &ScriptValueArgs(&[]),
+                attachment,
+                &callback.into(),
+                vm,
+                callbacks.clone(),
+                guard.clone(),
+            );
+            assert_eq!(vm.lock().stack_len(), 0);
+            result
+        };
+
+        let source_a = r#"
+            local me, count = script(), 0
+            function count_up(n)
+                assert(script() == me)
+                count = count + (n or 1)
+                return count, "second"
+            end
+            keep(count_up)
+            assert(kept() == count_up)
+
+            -- while it runs: directly, in a coroutine, failing, and recursing until Lua gives up
+            local first, second = call(count_up)
+            assert(first == 1 and second == "second")
+            assert(coroutine.wrap(function() return (call(count_up)) end)() == 2)
+            local ok, message = pcall(call, function() error("oops") end)
+            assert(not ok and message:find("oops", 1, true), message)
+            local function recurse() return call(recurse) end
+            ok, message = pcall(recurse)
+            assert(not ok and message:find("stack overflow", 1, true), message:sub(-200))
+            assert(call(function(...) return select('#', ...) end, 1, nil, 3) == 3)
+
+            local read, t = 0, { a = 1, b = 2, c = 3 }
+            reader()(t, function() read = read + 1 end)
+            assert(read == 3)
+            ok, message = pcall(reader(), t, function()
+                for key in pairs(t) do t[key] = nil end
+                for i = 1, 100 do t[i] = i end
+            end)
+            assert(not ok and message:find("a table was changed", 1, true), message)
+
+            register_callback("on_count", function() return count_up(100) end)
+            function on_count() error("replaced") end
+            assert(not pcall(register_callback, "on_count"))
+            export_namespace("script.a", "count", "on_count")
+            function on_fail() call(function() error("inner") end) end
+            export_namespace("script.a", "fail", "on_fail")
+            function on_keep_other() keep(function(f) return f() end) end
+        "#;
+        let vm_a = load(&a, source_a).unwrap();
+        let source_b = r#"
+            local me, count_up = script(), kept()
+            function on_through_core()
+                local n = count_up()
+                assert(script() == me)
+                return n
+            end
+            function on_import() return import_namespace("script.a").count() end
+            function on_fail()
+                local fail = import_namespace("script.a").fail
+                local ok, message = pcall(fail)
+                assert(not ok and message:find("inner") and not message:find("traceback"), message)
+                fail()
+            end
+            -- waits for a, which calls back into this script
+            function on_callback() return kept()(function() return script() == me end) end
+        "#;
+        let vm_b = load(&b, source_b).unwrap();
+
+        let integer = ScriptValue::Integer;
+        // through core, as a isn't entered
+        assert_same(run(&b, &vm_b, "on_through_core").unwrap(), integer(3));
+        assert_same(run(&a, &vm_a, "on_count").unwrap(), integer(103));
+        assert_same(run(&b, &vm_b, "on_import").unwrap(), integer(203));
+        // one traceback, of the innermost function
+        for (script, vm) in [(&a, &vm_a), (&b, &vm_b)] {
+            let error = run(script, vm, "on_fail").unwrap_err().to_string();
+            assert!(error.contains("inner"), "{error}");
+            assert_eq!(error.matches("stack traceback").count(), 1, "{error}");
+        }
+
+        let count_up = kept.lock().take().unwrap();
+        let count = |world: Option<WorldGuard>| {
+            let mut result = ScriptValue::Unit;
+            let args = ScriptValueArgs(&[ScriptValue::Integer(1)]);
+            let called = match world {
+                Some(world) => {
+                    let schema = world.script_schema()?;
+                    let frame = schema.frame(world.clone(), Language::Lua)?;
+                    count_up.call(&frame, &args, &mut result)
+                }
+                None => count_up.call(&Frame::default(), &args, &mut result),
+            };
+            called.map(|()| result)
+        };
+        let second = ScriptValue::String("second".into());
+        let both = ScriptValue::Tuple(vec![integer(204), second]);
+        assert_same(count(Some(guard.clone())).unwrap(), both);
+        assert!(count(None).is_err());
+
+        run(&a, &vm_a, "on_keep_other").unwrap();
+        let result = run(&b, &vm_b, "on_callback").unwrap();
+        assert_same(result, ScriptValue::Bool(true));
+
+        // the script is loaded again, in a new VM
+        load(&a, "").unwrap();
+        for _ in 0..2 {
+            let error = count(Some(guard.clone())).unwrap_err();
+            assert!(error.to_string().contains("isn't loaded"), "{error}");
+            contexts.write().remove_resident(&a);
+        }
+        std::thread::spawn(move || drop(count_up)).join().unwrap();
+        run(&a, &vm_a, "on_keep_other").unwrap();
     }
 }

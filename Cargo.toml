@@ -115,14 +115,6 @@ bevy_window_bindings = ["bevy_mod_scripting_functions/bevy_window"]
 bevy_audio_bindings = ["bevy_mod_scripting_functions/bevy_audio"]
 bevy_state_bindings = ["bevy_mod_scripting_functions/bevy_state"]
 
-# optional
-# of the previous Lua crate, without effect on `bevy_mod_scripting_lua2`
-unsafe_lua_modules = []
-mlua_serialize = []
-mlua_macros = []
-mlua_async = []
-
-
 ## rune
 rune = [
     "bevy_mod_scripting_rune",
@@ -164,8 +156,7 @@ bevy_mod_scripting_value = { path = "crates/bevy_mod_scripting_value", version =
 bevy_system_reflection = { path = "crates/bevy_system_reflection", version = "0.24.0", default-features = false }
 ladfile = { path = "crates/ladfile", version = "0.24.0" }
 ladfile_builder = { path = "crates/ladfile_builder", version = "0.24.0" }
-# the rewrite, `bevy_mod_scripting_lua` itself is only built and tested on its own
-bevy_mod_scripting_lua = { package = "bevy_mod_scripting_lua2", path = "crates/languages/bevy_mod_scripting_lua2", version = "0.24.0", default-features = false }
+bevy_mod_scripting_lua = { path = "crates/languages/bevy_mod_scripting_lua", version = "0.24.0", default-features = false }
 bevy_mod_scripting_rune = { path = "crates/languages/bevy_mod_scripting_rune", version = "0.24.0", default-features = false }
 bevy_mod_scripting_asset = { path = "crates/bevy_mod_scripting_asset", version = "0.24.0", default-features = false }
 bevy_mod_scripting_bindings = { path = "crates/bevy_mod_scripting_bindings", version = "0.24.0", default-features = false }
@@ -244,7 +235,6 @@ serde = { version = "1.0", default-features = false }
 dot-writer = { version = "0.1.4", default-features = false }
 parking_lot = { version = "0.12.1", default-features = false }
 strum = { version = "0.26", default-features = false }
-mlua = { version = "0.12", default-features = false }
 mlua-sys = { version = "0.14", default-features = false }
 rune = { version = "0.14" }
 log = { version = "0.4.33", default-features = false }
@@ -313,7 +303,6 @@ serde_json = { workspace = true, features = ["std"] }
 members = [
     "crates/bevy_mod_scripting_core",
     "crates/languages/bevy_mod_scripting_lua",
-    "crates/languages/bevy_mod_scripting_lua2",
     "crates/languages/bevy_mod_scripting_rune",
     "crates/bevy_mod_scripting_functions",
     "crates/testing_crates/test_utils",
