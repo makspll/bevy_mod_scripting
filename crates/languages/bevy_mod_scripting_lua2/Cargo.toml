@@ -11,7 +11,13 @@ publish = false
 
 [features]
 # the crate is empty without a Lua version
+lua51 = ["mlua-sys/lua51"]
+lua52 = ["mlua-sys/lua52"]
+lua53 = ["mlua-sys/lua53"]
 lua54 = ["mlua-sys/lua54"]
+luajit = ["mlua-sys/luajit"]
+luajit52 = ["luajit", "mlua-sys/luajit52"]
+luau = ["mlua-sys/luau"]
 
 [dependencies]
 bevy_app = { workspace = true }

@@ -12,7 +12,7 @@
 //! `__index` is a function and not the table of methods, as in [`types`](super::types): fields need the reference, which Lua
 //! doesn't pass on to a fallback of the table.
 
-use std::{ffi::c_int, ptr};
+use std::ffi::c_int;
 
 use bevy_mod_scripting_bindings::{
     Frame, Indexed, InteropError, LookupOn, ReflectReference, TypeIndex, WorldExtensions, index,
@@ -26,16 +26,14 @@ use super::{
     table::{lua_raw_set_field, lua_reserve},
     types::lua_push_members,
     userdata::{
-        address_key, lua_drop_userdata, lua_push_marked_metatable, lua_to_userdata, type_name,
+        address_key, lua_push_marked_metatable, lua_push_userdata, lua_set_finaliser,
+        lua_to_userdata, type_name,
     },
     value::{StackSink, lua_with_value},
 };
 
 /// Its address is the key of the table of all metatables made so far in the registry, and marks them.
 static REFERENCES: u8 = 0;
-
-/// Lua aligns userdata for its own numbers and pointers
-const _: () = assert!(align_of::<ReflectReference>() <= align_of::<lua_Integer>());
 
 /// `[-0, +0, m]` Adds the table [`lua_push_reference`] needs to the registry.
 ///
@@ -62,7 +60,7 @@ pub(super) unsafe fn lua_push_reference(
     reference: ReflectReference,
 ) -> Result<(), InteropError> {
     let type_index = reference.place().end_type();
-    // SAFETY: promised by the caller. Userdata is aligned for a reference, and its finaliser drops it
+    // SAFETY: promised by the caller
     unsafe {
         lua_reserve(state, 4)?;
         lua_rawgetp(state, LUA_REGISTRYINDEX, address_key(&REFERENCES)); // metatables
@@ -78,8 +76,7 @@ pub(super) unsafe fn lua_push_reference(
             lua_pushvalue(state, -1); // metatables metatable metatable
             lua_rawseti(state, metatables, type_index.0.into()); // metatables metatable
         }
-        let userdata = lua_newuserdatauv(state, size_of::<ReflectReference>(), 0); // metatables metatable reference
-        ptr::write(userdata.cast(), reference);
+        lua_push_userdata(state, reference); // metatables metatable reference
         lua_replace(state, metatables); // reference metatable
         lua_setmetatable(state, -2); // reference
     }
@@ -105,8 +102,7 @@ unsafe fn lua_push_reference_metatable(
     unsafe {
         lua_reserve(state, 5)?;
         lua_push_marked_metatable(state, &REFERENCES, type_name(&schema, type_index)?)?; // metatable
-        lua_pushcfunction(state, lua_drop_userdata::<ReflectReference>); // metatable function
-        lua_raw_set_field(state, -2, "__gc"); // metatable
+        lua_set_finaliser::<ReflectReference>(state); // metatable
         lua_push_members(state, &schema, on)?; // metatable methods
         lua_pushcclosure(state, lua_index_reference, 1); // metatable function
         lua_raw_set_field(state, -2, "__index"); // metatable

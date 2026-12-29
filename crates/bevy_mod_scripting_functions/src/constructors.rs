@@ -1,4 +1,4 @@
-//! The `new` constructors available on every type and enum variant, i.e. `MyType.new{...}` and `MyEnum.Variant.new{...}`.
+//! The `new` constructors available on every type and enum variant, i.e. `MyType.new{...}` and `MyEnum.Variant:new{...}`.
 
 use std::borrow::Cow;
 
@@ -13,7 +13,7 @@ use bevy_reflect::TypeRegistration;
 /// The constructor of every type, i.e. `MyType.new{...}`, see [`ConstructorsPlugin`].
 pub enum Constructors {}
 
-/// The constructor of every enum variant, i.e. `MyEnum.Variant.new{...}`, see [`ConstructorsPlugin`].
+/// The constructor of every enum variant, i.e. `MyEnum.Variant:new{...}`, see [`ConstructorsPlugin`].
 pub enum VariantConstructors {}
 
 /// Whether scripts construct values of the type: unless it opts out with [`ReflectNoConstructor`].
@@ -37,7 +37,7 @@ fn construct_type(
     .map(BoundValue::new)
 }
 
-/// The constructor of a variant, bound to the variant it's reached on, i.e. `MyEnum.Variant.new{...}`.
+/// The constructor of a variant, bound to the variant it's reached on, i.e. `MyEnum.Variant:new{...}`.
 fn construct_variant(
     ctxt: FunctionCallContext,
     variant: EnumVariantRef,
@@ -53,7 +53,7 @@ fn construct_variant(
     .map(BoundValue::new)
 }
 
-/// Adds a type level constructor to scripts, i.e. `MyType.new{ field = value }`, and to enum variants, i.e. `MyEnum.Variant.new{ field = value }`.
+/// Adds a type level constructor to scripts, i.e. `MyType.new{ field = value }`, and to enum variants, i.e. `MyEnum.Variant:new{ field = value }`.
 ///
 /// The constructors are groups ([`Constructors`], [`VariantConstructors`]) on every type not opting out with
 /// [`ReflectNoConstructor`]. Functions registered on the type itself with the same name take priority.

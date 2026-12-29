@@ -52,6 +52,7 @@ pub(super) unsafe fn lua_with_nested_value(
         match lua_type(state, index) {
             LUA_TNIL => visit(Arg::Unit),
             LUA_TBOOLEAN => visit(Arg::Bool(lua_toboolean(state, index) != 0)),
+            // Lua versions without integers count floats without a fraction
             LUA_TNUMBER if lua_isinteger(state, index) != 0 => {
                 visit(Arg::Integer(lua_tointeger(state, index)))
             }
@@ -138,7 +139,10 @@ pub(crate) unsafe fn lua_push(
         match value {
             LuaValue::Nil => lua_pushnil(state),
             LuaValue::Boolean(value) => lua_pushboolean(state, value.into()),
+            #[cfg(any(feature = "lua53", feature = "lua54"))]
             LuaValue::Integer(value) => lua_pushinteger(state, value),
+            #[cfg(not(any(feature = "lua53", feature = "lua54")))]
+            LuaValue::Integer(value) => lua_pushnumber(state, value as lua_Number),
             LuaValue::Number(value) => lua_pushnumber(state, value),
             LuaValue::String(value) => {
                 lua_pushlstring(state, value.as_ptr().cast(), value.len());

@@ -2,13 +2,14 @@
 
 use std::{
     ffi::{CStr, c_int},
-    slice,
+    ptr, slice,
 };
 
 use bevy_mod_scripting_bindings::{Args, InteropError};
 use mlua_sys::*;
 
-use super::{table::lua_raw_get_field, value::lua_push_arg};
+use super::{table::lua_raw_get_field, userdata::address_key, value::lua_push_arg};
+use crate::vm::{VmData, keep_traceback, outside_script};
 
 /// `[-0, +(0|1), -]` Runs Lua source code. Returns `LUA_OK`, or the kind of error after pushing the error. Bytecode is an
 /// error: Lua doesn't verify it, so it can break memory safety.
@@ -19,19 +20,93 @@ use super::{table::lua_raw_get_field, value::lua_push_arg};
 /// ```
 ///
 /// # Safety
-/// See [`stack`](super).
+/// See [`stack`](super). The VM is entered, but no script is running (see `VmData::in_script`).
 pub(crate) unsafe fn lua_run_source(state: *mut lua_State, name: &CStr, source: &[u8]) -> c_int {
     // SAFETY: promised by the caller, and `source` is only read while loading
     unsafe {
         let (source, len) = (source.as_ptr().cast(), source.len());
-        match luaL_loadbufferx(state, source, len, name.as_ptr(), c"t".as_ptr()) {
-            LUA_OK => lua_pcall(state, 0, 0, 0), // chunk  ->  (nothing) or error
-            status => status,                    // error
+        let load = || luaL_loadbufferx(state, source, len, name.as_ptr(), c"t".as_ptr());
+        match VmData::of(state).run_script(load) {
+            LUA_OK => lua_call_script(state, 0, 0), // chunk  ->  (nothing) or error
+            status => status,                       // error
         }
     }
 }
 
-/// `[-0, +(0|1+n), -]` Pushes the global function `name` and its `n` arguments, ready for `lua_pcall`, and returns `n`. Pushes
+/// Its address is the key of [`lua_keep_traceback`] in the registry. Pushing it from Rust would allocate for each call in LuaJIT,
+/// Luau and Lua 5.1.
+static HANDLER: u8 = 0;
+
+/// `[-0, +0, m]` Adds the function [`lua_call_script`] needs to the registry.
+///
+/// # Safety
+/// See [`stack`](super).
+pub(crate) unsafe fn lua_add_message_handler(state: *mut lua_State) {
+    // SAFETY: promised by the caller
+    unsafe {
+        lua_pushcfunction(state, lua_keep_traceback); // function
+        lua_rawsetp(state, LUA_REGISTRYINDEX, address_key(&HANDLER)); //
+    }
+}
+
+/// `[-(1+args), +(results|1), -]` Calls a function like `lua_pcall`. If it fails, keeps a traceback (see
+/// [`attach_traceback`](crate::vm::attach_traceback)).
+///
+/// ```text
+/// Stack: .. function args..  ->  .. results..  (LUA_OK)
+///                            ->  .. error      (otherwise)
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). There are a function and `args` arguments on top. The VM is entered, but no script is running (see
+/// `VmData::in_script`).
+pub(crate) unsafe fn lua_call_script(state: *mut lua_State, args: c_int, results: c_int) -> c_int {
+    // SAFETY: promised by the caller
+    unsafe {
+        let mut handler = 0;
+        // on a full stack there is just no traceback
+        if lua_checkstack(state, 1) != 0 {
+            handler = lua_gettop(state) - args;
+            lua_rawgetp(state, LUA_REGISTRYINDEX, address_key(&HANDLER)); // function args.. handler
+            lua_insert(state, handler); // handler function args..
+        }
+        let status = VmData::of(state).run_script(|| lua_pcall(state, args, results, handler));
+        // handler results.. or handler error
+        if handler != 0 {
+            lua_remove(state, handler);
+        }
+        status
+    }
+}
+
+/// `[-0, +0, -]` The message handler of [`lua_call_script`]. Lua calls it before unwinding the stack, for all errors scripts
+/// don't catch themselves but running out of memory.
+///
+/// ```text
+/// Stack: error  ->  error
+/// ```
+///
+/// # Safety
+/// Only called by Lua, as a message handler.
+unsafe extern "C-unwind" fn lua_keep_traceback(state: *mut lua_State) -> c_int {
+    // SAFETY: promised by the caller, nothing can raise an error outside of the script
+    unsafe {
+        outside_script(state, |_| {
+            let is_text = lua_type(state, -1) == LUA_TSTRING;
+            let message = lua_error_text(state);
+            keep_traceback(message, is_text, || {
+                // from the function which raised the error
+                luaL_traceback(state, state, ptr::null(), 1); // error traceback
+                let traceback = lua_error_text(state);
+                lua_pop(state, 1); // error
+                traceback
+            });
+        });
+    }
+    1
+}
+
+/// `[-0, +(0|1+n), -]` Pushes the global function `name` and its `n` arguments, ready for [`lua_call_script`], and returns `n`. Pushes
 /// nothing if there is no such function (`None`), or an argument can't be passed to Lua.
 ///
 /// ```text
@@ -49,7 +124,7 @@ pub(crate) unsafe fn lua_push_call(
     // SAFETY: promised by the caller
     unsafe {
         let top = lua_gettop(state);
-        lua_rawgeti(state, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS); // script
+        lua_pushglobaltable(state); // script
         let kind = lua_raw_get_field(state, -1, name); // script function
         lua_remove(state, -2); // function
         if kind != LUA_TFUNCTION {
@@ -76,18 +151,29 @@ pub(crate) unsafe fn lua_push_call(
 /// # Safety
 /// See [`stack`](super). There is a value on top.
 pub(crate) unsafe fn lua_pop_error(state: *mut lua_State) -> String {
+    // SAFETY: promised by the caller
+    unsafe {
+        let message = lua_error_text(state);
+        lua_pop(state, 1);
+        message
+    }
+}
+
+/// `[-0, +0, m]` Copies the text of the error on top.
+///
+/// # Safety
+/// See [`stack`](super). There is a value on top.
+unsafe fn lua_error_text(state: *mut lua_State) -> String {
     let mut len = 0;
-    // SAFETY: promised by the caller, and the text is copied before the error is popped, which can free it
+    // SAFETY: promised by the caller, and the text is copied while it is on the stack
     unsafe {
         let text = lua_tolstring(state, -1, &mut len);
-        let message = if text.is_null() {
+        if text.is_null() {
             let kind = CStr::from_ptr(lua_typename(state, lua_type(state, -1)));
             format!("error is a {} value", kind.to_string_lossy())
         } else {
             String::from_utf8_lossy(slice::from_raw_parts(text.cast(), len)).into_owned()
-        };
-        lua_pop(state, 1);
-        message
+        }
     }
 }
 

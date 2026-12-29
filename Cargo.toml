@@ -116,10 +116,11 @@ bevy_audio_bindings = ["bevy_mod_scripting_functions/bevy_audio"]
 bevy_state_bindings = ["bevy_mod_scripting_functions/bevy_state"]
 
 # optional
-unsafe_lua_modules = ["bevy_mod_scripting_lua?/unsafe_lua_modules"]
-mlua_serialize = ["bevy_mod_scripting_lua?/mlua_serialize"]
-mlua_macros = ["bevy_mod_scripting_lua?/mlua_macros"]
-mlua_async = ["bevy_mod_scripting_lua?/mlua_async"]
+# of the previous Lua crate, without effect on `bevy_mod_scripting_lua2`
+unsafe_lua_modules = []
+mlua_serialize = []
+mlua_macros = []
+mlua_async = []
 
 
 ## rune
@@ -163,7 +164,8 @@ bevy_mod_scripting_value = { path = "crates/bevy_mod_scripting_value", version =
 bevy_system_reflection = { path = "crates/bevy_system_reflection", version = "0.24.0", default-features = false }
 ladfile = { path = "crates/ladfile", version = "0.24.0" }
 ladfile_builder = { path = "crates/ladfile_builder", version = "0.24.0" }
-bevy_mod_scripting_lua = { path = "crates/languages/bevy_mod_scripting_lua", version = "0.24.0", default-features = false }
+# the rewrite, `bevy_mod_scripting_lua` itself is only built and tested on its own
+bevy_mod_scripting_lua = { package = "bevy_mod_scripting_lua2", path = "crates/languages/bevy_mod_scripting_lua2", version = "0.24.0", default-features = false }
 bevy_mod_scripting_rune = { path = "crates/languages/bevy_mod_scripting_rune", version = "0.24.0", default-features = false }
 bevy_mod_scripting_asset = { path = "crates/bevy_mod_scripting_asset", version = "0.24.0", default-features = false }
 bevy_mod_scripting_bindings = { path = "crates/bevy_mod_scripting_bindings", version = "0.24.0", default-features = false }

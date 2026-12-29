@@ -22,7 +22,9 @@ use mlua_sys::*;
 use super::{
     operators::lua_set_operators,
     table::{lua_raw_set_field, lua_reserve},
-    userdata::{address_key, lua_push_marked_metatable, lua_to_userdata, type_name},
+    userdata::{
+        address_key, lua_push_marked_metatable, lua_push_userdata, lua_to_userdata, type_name,
+    },
     value::{LuaValue, lua_push},
 };
 use crate::function::BoundFunction;
@@ -54,19 +56,20 @@ pub(super) unsafe fn lua_push_type(
     state: *mut lua_State,
     value: Bound,
 ) -> Result<(), InteropError> {
-    let index = match value {
-        Bound::Type(type_index) => -1 - lua_Integer::from(type_index.0),
+    let key = match value {
+        Bound::Type(type_index) => -1 - i64::from(type_index.0),
+        // exact as a float, all numbers some Lua versions have: there are less than 2^21 types
         Bound::Variant(variant) => {
-            (lua_Integer::from(variant.type_index.0) << 32)
-                | lua_Integer::from(variant.variant_index)
+            (i64::from(variant.type_index.0) << 32) | i64::from(variant.variant_index)
         }
     };
     // SAFETY: promised by the caller
     unsafe {
-        lua_reserve(state, 3)?;
+        lua_reserve(state, 4)?;
         lua_rawgetp(state, LUA_REGISTRYINDEX, address_key(&TYPES)); // types
         let types = lua_gettop(state);
-        if lua_rawgeti(state, types, index) == LUA_TNIL {
+        lua_push(state, LuaValue::Integer(key))?; // types key
+        if lua_rawget(state, types) == LUA_TNIL {
             // types nil
             lua_pop(state, 1); // types
             if let Err(error) = lua_push_new_type(state, value) {
@@ -74,8 +77,9 @@ pub(super) unsafe fn lua_push_type(
                 return Err(error);
             }
             // types type
-            lua_pushvalue(state, -1); // types type type
-            lua_rawseti(state, types, index); // types type
+            lua_push(state, LuaValue::Integer(key))?; // types type key
+            lua_pushvalue(state, -2); // types type key type
+            lua_rawset(state, types); // types type
         }
         lua_remove(state, types); // type
     }
@@ -103,11 +107,10 @@ unsafe fn lua_push_new_type(state: *mut lua_State, value: Bound) -> Result<(), I
             format!("{} variant", type_name(&schema, variant.type_index)?),
         ),
     };
-    // SAFETY: promised by the caller. Userdata is aligned for a `Bound`, which has nothing to drop
+    // SAFETY: promised by the caller, a `Bound` has nothing to drop
     unsafe {
         lua_reserve(state, 6)?;
-        let userdata = lua_newuserdatauv(state, size_of::<Bound>(), 0); // type
-        ptr::write(userdata.cast(), value);
+        lua_push_userdata(state, value); // type
 
         lua_push_marked_metatable(state, &TYPES, &name)?; // type metatable
         if let Bound::Variant(_) = value {
@@ -155,7 +158,13 @@ pub(super) unsafe fn lua_push_members(
                 continue;
             };
             let member = match member {
-                ScriptMember::Function(id) => LuaValue::Function(callable(id)?),
+                // `Shape.Rect:new{..}` passes the variant itself
+                ScriptMember::Function(id)
+                | ScriptMember::Shared {
+                    function: id,
+                    bound: Bound::Variant(_),
+                } => LuaValue::Function(callable(id)?),
+                // `Shape.new{..}` doesn't pass the type
                 ScriptMember::Shared { function, bound } => {
                     LuaValue::Function(Arc::new(BoundFunction::new(callable(function)?, bound)))
                 }

@@ -17,6 +17,13 @@ use super::{
 };
 use crate::vm::outside_script;
 
+/// The field of metatables Lua gets the name of a type from, for errors.
+pub(super) const NAME_FIELD: &str = if cfg!(feature = "luau") {
+    "__type"
+} else {
+    "__name"
+};
+
 /// The address of `of` as a key scripts can't have, unique as statics don't overlap. Its value is never read.
 pub(super) fn address_key(of: &'static u8) -> *const c_void {
     ptr::from_ref(of).cast()
@@ -42,7 +49,7 @@ pub(super) unsafe fn lua_push_marked_metatable(
         lua_pushboolean(state, 1); // metatable true
         lua_rawsetp(state, -2, address_key(mark)); // metatable
         lua_push(state, LuaValue::String(name))?; // metatable name
-        lua_raw_set_field(state, -2, "__name"); // metatable
+        lua_raw_set_field(state, -2, NAME_FIELD); // metatable
         // what `getmetatable` returns, scripts could change the real one
         lua_pushboolean(state, 0); // metatable false
         lua_raw_set_field(state, -2, "__metatable"); // metatable
@@ -74,7 +81,50 @@ pub(super) unsafe fn lua_to_userdata<T>(
     }
 }
 
-/// `[-1, +0, -]` The finaliser of userdata holding a `T`.
+/// `[-0, +1, m]` Pushes a new userdata owning `value`. It needs a metatable with [`lua_set_finaliser`] for `value` to be dropped.
+///
+/// ```text
+/// Stack: ..  ->  .. userdata
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). No script is running (see `VmData::in_script`).
+pub(super) unsafe fn lua_push_userdata<T>(state: *mut lua_State, value: T) {
+    // Lua aligns userdata for its own numbers
+    const { assert!(align_of::<T>() <= align_of::<lua_Number>()) };
+    // SAFETY: promised by the caller, userdata has the size and alignment of a `T`
+    unsafe {
+        #[cfg(feature = "luau")]
+        let userdata = lua_newuserdatadtor(state, size_of::<T>(), lua_destroy_userdata::<T>); // userdata
+        #[cfg(feature = "lua54")]
+        let userdata = lua_newuserdatauv(state, size_of::<T>(), 0); // userdata
+        #[cfg(not(any(feature = "luau", feature = "lua54")))]
+        let userdata = lua_newuserdata(state, size_of::<T>()); // userdata
+        ptr::write(userdata.cast(), value);
+    }
+}
+
+/// `[-0, +0, m]` Lets the metatable on top drop the `T` in its userdata, once Lua collects it. Luau has no `__gc`: there each
+/// userdata has a destructor instead.
+///
+/// ```text
+/// Stack: .. metatable
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). There is a metatable on top, only used for userdata of [`lua_push_userdata`] with this `T`.
+pub(super) unsafe fn lua_set_finaliser<T>(state: *mut lua_State) {
+    #[cfg(feature = "luau")]
+    let _ = (state, size_of::<T>());
+    // SAFETY: promised by the caller
+    #[cfg(not(feature = "luau"))]
+    unsafe {
+        lua_pushcfunction(state, lua_drop_userdata::<T>); // metatable function
+        lua_raw_set_field(state, -2, "__gc"); // metatable
+    }
+}
+
+/// `[-1, +0, -]` The `__gc` of userdata holding a `T`.
 ///
 /// ```text
 /// Stack: userdata  ->
@@ -82,10 +132,30 @@ pub(super) unsafe fn lua_to_userdata<T>(
 ///
 /// # Safety
 /// Only called by Lua, once per userdata, which holds a `T`.
-pub(super) unsafe extern "C-unwind" fn lua_drop_userdata<T>(state: *mut lua_State) -> c_int {
-    // SAFETY: promised by the caller, nothing uses the userdata after this
+#[cfg(not(feature = "luau"))]
+unsafe extern "C-unwind" fn lua_drop_userdata<T>(state: *mut lua_State) -> c_int {
+    // SAFETY: promised by the caller
+    unsafe { lua_drop_value::<T>(state, lua_touserdata(state, 1).cast()) };
+    0
+}
+
+/// `[-0, +0, -]` The destructor of userdata holding a `T`.
+///
+/// # Safety
+/// Only called by Luau, once per userdata, which holds a `T`.
+#[cfg(feature = "luau")]
+unsafe extern "C" fn lua_destroy_userdata<T>(state: *mut lua_State, userdata: *mut c_void) {
+    // SAFETY: promised by the caller
+    unsafe { lua_drop_value::<T>(state, userdata.cast()) }
+}
+
+/// `[-0, +0, -]` Drops a `T` Lua owned.
+///
+/// # Safety
+/// See [`stack`](super). `value` is valid, and not used after this.
+unsafe fn lua_drop_value<T>(state: *mut lua_State, value: *mut T) {
+    // SAFETY: promised by the caller
     unsafe {
-        let value = lua_touserdata(state, 1).cast::<T>();
         outside_script(state, |_| {
             // panics can't unwind through Lua, and dropping what they carry can panic again
             if let Err(panic) = catch_unwind(AssertUnwindSafe(|| ptr::drop_in_place(value))) {
@@ -93,7 +163,6 @@ pub(super) unsafe extern "C-unwind" fn lua_drop_userdata<T>(state: *mut lua_Stat
             }
         });
     }
-    0
 }
 
 /// The name of a type, for errors.

@@ -1,6 +1,13 @@
 //! Lua integration for bevy_mod_scripting, on `mlua-sys`. A draft: scripts and Rust can call each other with nil, booleans,
 //! numbers, strings, tables, functions, types, enum variants and references.
-#![cfg(feature = "lua54")]
+#![cfg(any(
+    feature = "lua51",
+    feature = "lua52",
+    feature = "lua53",
+    feature = "lua54",
+    feature = "luajit",
+    feature = "luau"
+))]
 
 mod function;
 mod globals;
@@ -276,9 +283,11 @@ mod test {
         reload("assert(x == 1)", &mut vm).unwrap();
 
         let calls = r#"
-            assert(add(1, 2) == 3 and coroutine.wrap(add)(1, 2) == 3)
+            -- Luau doesn't know the names of functions
+            local function named(name, message) return typeof and message or name .. ": " .. message end
+            assert(add(1, 2) == 3 and coroutine.wrap(function(...) return add(...) end)(1, 2) == 3)
             for _, value in ipairs({ false, 1, 1.5, "a\0b", "" }) do
-                assert(echo(value) == value and math.type(echo(value)) == math.type(value))
+                assert(echo(value) == value and (not math.type or math.type(echo(value)) == math.type(value)))
             end
             assert(echo(nil) == nil)
             local a, b, c = pair()
@@ -290,15 +299,15 @@ mod test {
             end
             check_error("argument 1: expected i64", add, 1, "x")
             check_error("expected 2 arguments, received 1", add, 1)
-            check_error("a Lua thread can't be passed to Rust yet", echo, coroutine.create(echo))
-            check_error("isn't valid UTF-8", echo, "\xff")
+            check_error("a Lua thread can't be passed to Rust yet", echo, coroutine.create(function() end))
+            check_error("isn't valid UTF-8", echo, "\255")
             check_error("panicked: oh no", panics)
-            check_error(":20: add: expected 2 arguments", function()
+            check_error(":22: " .. named("add", "expected 2 arguments"), function()
                 add()
             end)
             local namespace = { sum = add }
-            check_error("sum: expected 2 arguments", function() namespace.sum() end)
-            check_error("sum: argument 0: expected i64", function() namespace:sum() end)
+            check_error(named("sum", "expected 2 arguments"), function() namespace.sum() end)
+            check_error(named("sum", "argument 0: expected i64"), function() namespace:sum() end)
 
             local function same(a, b)
                 if type(a) ~= "table" then return a == b end
@@ -331,14 +340,17 @@ mod test {
             assert(Option == import_namespace("core")["Option<i64>"] and echo(Option) == Option)
             assert(echo({ Option.None })[1] == Option.None and Option.None ~= Option.Some)
             assert(Option.double(2) == 4)
-            for _, value in ipairs({ Option, Option.Some }) do
-                local itself, two = value.itself(2)
-                assert(itself == value and two == 2)
-            end
+            -- types are bound, variants are passed with `:`
+            local itself, two = Option.itself(2)
+            assert(itself == Option and two == 2)
+            itself, two = Option.Some:itself(2)
+            assert(itself == Option.Some and two == 2)
             check_error('no member "doubel" on ', function() Option.doubel(2) end)
             check_error('no member "double" on ', function() Option.None.double(2) end)
-            check_error("itself: expected 2 arguments", function() Option.itself() end)
-            assert(getmetatable(Option) == false and tostring(Option):find("Option<", 1, true))
+            check_error(named("itself", "expected 2 arguments"), function() Option.itself() end)
+            assert(getmetatable(Option) == false)
+            -- Lua 5.1, 5.2 and LuaJIT don't use the names of types
+            assert(not utf8 or tostring(Option):find("Option<", 1, true))
         "#;
         reload(calls, &mut vm).unwrap();
 
@@ -379,7 +391,7 @@ mod test {
                 vec![],
                 "a Lua thread can't be passed to Rust yet",
             ),
-            ("on_sum", vec![list], "add: argument 1: expected i64"),
+            ("on_sum", vec![list], "argument 1: expected i64"),
         ] {
             let error = call(name, args, &mut vm).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
@@ -481,7 +493,8 @@ mod test {
             assert(a:double() == 2 and a.double == b.double)
             assert((a + b).x == 3 and (a * 5).x == 5 and (5 * a).x == 5 and (5 - a).x == 4 and (-a).x == -1)
             check_error("isn't supported between", function() return a - b end)
-            check_error("attempt to perform arithmetic on a ", function() return a / 2 end)
+            check_error("Point has no `div`", function() return a / 2 end)
+            check_error("Point has no `rdiv`", function() return 2 / a end)
             check_error("isn't supported between", function() return import_namespace("core")["Option<i64>"] + a end)
             check_error("argument 1", function() return a + 1 end)
             assert(a ~= b and a == a and point(5) == point(5) and a ~= 1)
@@ -490,12 +503,19 @@ mod test {
             local count = 0
             for n in pairs(point(3)) do count = count + n end
             assert(count == 6)
+            local _, message = pcall(function() for _ in pairs(1) do end end)
+            assert(message:find("}%):%d+: ") and message:find("table expected"), message)
 
             local Option = import_namespace("core")["Option<i64>"]
             assert(Option.None == a and Option.None ~= Option.Some and Option ~= Option.None)
             assert(getmetatable(a) == false)
             for i = 1, 10000 do assert(point(i).tags[1] == "a") end
         "#;
+        let source = if cfg!(feature = "luau") {
+            format!("{source} for n in point(1) do assert(n == 1) end")
+        } else {
+            source.to_owned()
+        };
         let mut vm =
             LuaScriptingPlugin::load(&attachment, source.as_bytes(), guard.clone()).unwrap();
 
@@ -509,7 +529,7 @@ mod test {
                 let id = (schema.functions.in_scope(&FunctionScope::Builtin))
                     .find_map(|(name, id)| (name == "point").then_some(id));
                 let point = &schema.functions.get(id.unwrap()).unwrap().callable;
-                let args = [ScriptValue::Float(4.0)];
+                let args = [ScriptValue::Float(4.5)];
                 point
                     .call(&frame, &ScriptValueArgs(&args), &mut result)
                     .unwrap();
@@ -522,7 +542,7 @@ mod test {
             for vm in [&mut vm, &mut other] {
                 reload(&attachment, source, vm, static_guard.id()).unwrap();
                 let args = [reference.clone()];
-                for (name, expected) in [("on_point", "Reference"), ("on_x", "Float(4)")] {
+                for (name, expected) in [("on_point", "Reference"), ("on_x", "Float(4.5)")] {
                     let mut result = ScriptValue::Unit;
                     let args = ScriptValueArgs(&args);
                     vm.call(&attachment, name, &args, &mut result).unwrap();
@@ -648,7 +668,7 @@ mod test {
             assert(not ok and message:find("oops", 1, true), message)
             local function recurse() return call(recurse) end
             ok, message = pcall(recurse)
-            assert(not ok and message:find("stack overflow", 1, true), message)
+            assert(not ok and message:find("stack overflow", 1, true), message:sub(-200))
             assert(call(function(...) return select('#', ...) end, 1, nil, 3) == 3)
 
             local read, t = 0, { a = 1, b = 2, c = 3 }
@@ -664,6 +684,8 @@ mod test {
             function on_count() error("replaced") end
             assert(not pcall(register_callback, "on_count"))
             export_namespace("script.a", "count", "on_count")
+            function on_fail() call(function() error("inner") end) end
+            export_namespace("script.a", "fail", "on_fail")
             function on_keep_other() keep(function(f) return f() end) end
         "#;
         let vm_a = load(&a, source_a).unwrap();
@@ -675,6 +697,12 @@ mod test {
                 return n
             end
             function on_import() return import_namespace("script.a").count() end
+            function on_fail()
+                local fail = import_namespace("script.a").fail
+                local ok, message = pcall(fail)
+                assert(not ok and message:find("inner") and not message:find("traceback"), message)
+                fail()
+            end
             -- waits for a, which calls back into this script
             function on_callback() return kept()(function() return script() == me end) end
         "#;
@@ -685,6 +713,12 @@ mod test {
         assert_same(run(&b, &vm_b, "on_through_core").unwrap(), integer(3));
         assert_same(run(&a, &vm_a, "on_count").unwrap(), integer(103));
         assert_same(run(&b, &vm_b, "on_import").unwrap(), integer(203));
+        // one traceback, of the innermost function
+        for (script, vm) in [(&a, &vm_a), (&b, &vm_b)] {
+            let error = run(script, vm, "on_fail").unwrap_err().to_string();
+            assert!(error.contains("inner"), "{error}");
+            assert_eq!(error.matches("stack traceback").count(), 1, "{error}");
+        }
 
         let count_up = kept.lock().take().unwrap();
         let count = |world: Option<WorldGuard>| {

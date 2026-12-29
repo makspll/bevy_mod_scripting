@@ -4,10 +4,9 @@
 //! results. Lua removes the rest.
 
 use std::{
-    ffi::c_int,
+    ffi::{c_int, c_void},
     mem,
     panic::{AssertUnwindSafe, catch_unwind},
-    ptr,
     sync::Arc,
 };
 
@@ -15,9 +14,10 @@ use bevy_mod_scripting_bindings::{ArgFunction, Args, Callable, Frame, InteropErr
 use mlua_sys::*;
 
 use super::{
-    call::{lua_call_wrapped, lua_pop_error},
-    table::{lua_raw_get_field, lua_raw_set_field, lua_reserve},
-    userdata::lua_drop_userdata,
+    call::{lua_call_script, lua_call_wrapped, lua_pop_error},
+    operators::PAIRS_FIELD,
+    table::{lua_raw_get_field, lua_reserve},
+    userdata::{lua_push_userdata, lua_set_finaliser},
     value::{StackArgs, StackSink, lua_push_arg, lua_with_value},
 };
 use crate::{
@@ -63,11 +63,10 @@ pub(super) unsafe fn lua_push_owned_callable(
     state: *mut lua_State,
     callable: Arc<dyn Callable>,
 ) -> Result<(), InteropError> {
-    // SAFETY: promised by the caller. Userdata is aligned for pointers, and its finaliser drops what is written to it
+    // SAFETY: promised by the caller
     unsafe {
         lua_reserve(state, 2)?;
-        let userdata = lua_newuserdatauv(state, size_of::<Arc<dyn Callable>>(), 0); // userdata
-        ptr::write(userdata.cast(), callable);
+        lua_push_userdata(state, callable); // userdata
         lua_rawgetp(
             state,
             LUA_REGISTRYINDEX,
@@ -89,8 +88,7 @@ pub(crate) unsafe fn lua_add_callable_metatable(state: *mut lua_State) {
     // SAFETY: promised by the caller
     unsafe {
         lua_createtable(state, 0, 1); // metatable
-        lua_pushcfunction(state, lua_drop_userdata::<Arc<dyn Callable>>); // metatable function
-        lua_raw_set_field(state, -2, "__gc"); // metatable
+        lua_set_finaliser::<Arc<dyn Callable>>(state); // metatable
         lua_rawsetp(
             state,
             LUA_REGISTRYINDEX,
@@ -109,24 +107,23 @@ pub(crate) unsafe fn lua_add_callable_metatable(state: *mut lua_State) {
 /// Only called by Lua, as a function made by [`lua_push_callable`].
 unsafe extern "C-unwind" fn lua_call_callable(state: *mut lua_State) -> c_int {
     // SAFETY: promised by the caller
-    unsafe { lua_call_owned(state, 1) }
+    unsafe { lua_call_owned(state, lua_touserdata(state, lua_upvalueindex(1))) }
 }
 
-/// `[-0, +?, e]` Calls the [`Callable`] the running function's `upvalue` owns with everything on the stack, and returns the
-/// number of results. If that fails or panics, raises an error.
+/// `[-0, +?, e]` Calls the [`Callable`] in a userdata with everything on the stack, and returns the number of results. If that
+/// fails or panics, raises an error.
 ///
 /// ```text
 /// Stack: arguments..  ->  arguments.. results..
 /// ```
 ///
 /// # Safety
-/// See [`stack`](super). The running function was called by Lua, and has a userdata of [`lua_push_owned_callable`] as that
-/// upvalue.
-pub(super) unsafe fn lua_call_owned(state: *mut lua_State, upvalue: c_int) -> c_int {
-    // SAFETY: promised by the caller. The upvalue isn't collected while the function runs
+/// See [`stack`](super). The running function was called by Lua. `userdata` is one of [`lua_push_owned_callable`], which isn't
+/// collected while this runs.
+pub(super) unsafe fn lua_call_owned(state: *mut lua_State, userdata: *const c_void) -> c_int {
+    // SAFETY: promised by the caller
     unsafe {
-        let callable = lua_touserdata(state, lua_upvalueindex(upvalue)).cast::<Arc<dyn Callable>>();
-        let callable = &**callable;
+        let callable = &**userdata.cast::<Arc<dyn Callable>>();
         lua_run(state, |frame| lua_call_with_stack(state, callable, frame))
     }
 }
@@ -211,10 +208,12 @@ unsafe fn lua_push_called_name(state: *mut lua_State) {
     // SAFETY: promised by the caller. The name is valid while the function runs, if there is one
     unsafe {
         let mut info = mem::zeroed::<lua_Debug>();
-        if lua_getstack(state, 0, &mut info) != 0
-            && lua_getinfo(state, c"n".as_ptr(), &mut info) != 0
-            && !info.name.is_null()
-        {
+        #[cfg(feature = "luau")]
+        let found = lua_getinfo(state, 0, c"n".as_ptr(), &mut info) != 0;
+        #[cfg(not(feature = "luau"))]
+        let found = lua_getstack(state, 0, &mut info) != 0
+            && lua_getinfo(state, c"n".as_ptr(), &mut info) != 0;
+        if found && !info.name.is_null() {
             lua_pushstring(state, info.name); // name
             lua_pushstring(state, c": ".as_ptr()); // name ": "
             lua_concat(state, 2); // name
@@ -331,6 +330,10 @@ unsafe fn lua_call_value(
     // SAFETY: promised by the caller
     unsafe {
         let first = lua_gettop(state);
+        if VmData::of(state).is_too_deep() {
+            lua_settop(state, first - 1); //
+            return Err(InteropError::str("stack overflow"));
+        }
         for index in 0..args.len() {
             // function args..
             if let Err(error) = args.with_arg(index, &mut |arg| lua_push_arg(state, arg)) {
@@ -339,7 +342,7 @@ unsafe fn lua_call_value(
             }
         }
         let len = lua_gettop(state) - first;
-        let status = VmData::of(state).run_script(|| lua_pcall(state, len, results, 0));
+        let status = lua_call_script(state, len, results);
         if status != LUA_OK {
             // error
             return Err(InteropError::string(lua_pop_error(state))); //
@@ -384,6 +387,7 @@ unsafe fn lua_call_value(
 ///
 /// # Safety
 /// Only called by Lua, with Lua's `load` as the first upvalue.
+#[cfg(not(feature = "lua51"))]
 pub(crate) unsafe extern "C-unwind" fn lua_load_source(state: *mut lua_State) -> c_int {
     // SAFETY: promised by the caller, and nothing here needs dropping
     unsafe {
@@ -397,6 +401,39 @@ pub(crate) unsafe extern "C-unwind" fn lua_load_source(state: *mut lua_State) ->
     }
 }
 
+/// `[-(1|2), +(1|2), e]` Lua 5.1's `loadstring`, also used for its `load`, which takes a function. Bytecode is an error: Lua
+/// doesn't verify it, so it can break memory safety. This doesn't use Lua's own, as there is no mode to forbid it with.
+///
+/// ```text
+/// Stack: chunk [name]  ->  function
+///                      ->  nil error
+/// ```
+///
+/// # Safety
+/// Only called by Lua.
+#[cfg(feature = "lua51")]
+pub(crate) unsafe extern "C-unwind" fn lua_load_source(state: *mut lua_State) -> c_int {
+    // SAFETY: promised by the caller, and nothing here needs dropping. The strings stay on the stack
+    unsafe {
+        if lua_type(state, 1) != LUA_TSTRING {
+            return luaL_error(state, c"only strings can be loaded".as_ptr());
+        }
+        let mut len = 0;
+        let chunk = lua_tolstring(state, 1, &mut len);
+        let name = match lua_type(state, 2) {
+            LUA_TSTRING => lua_tostring(state, 2),
+            _ => chunk,
+        };
+        if luaL_loadbufferx(state, chunk, len, name, c"t".as_ptr()) == LUA_OK {
+            return 1; // .. function
+        }
+        // .. error
+        lua_pushnil(state); // .. error nil
+        lua_insert(state, -2); // .. nil error
+        2
+    }
+}
+
 /// `[-2, +1, e]` Lua's `setmetatable`, but `__gc` is an error. Lua runs finalisers at any allocation, so also in the middle of
 /// Rust functions. Adding `__gc` to the metatable afterwards does nothing.
 ///
@@ -406,6 +443,11 @@ pub(crate) unsafe extern "C-unwind" fn lua_load_source(state: *mut lua_State) ->
 ///
 /// # Safety
 /// Only called by Lua, with Lua's `setmetatable` as the first upvalue.
+#[allow(
+    unreachable_code,
+    clippy::diverging_sub_expression,
+    reason = "`luaL_error` returns `!` for Luau"
+)]
 pub(crate) unsafe extern "C-unwind" fn lua_set_metatable_without_gc(
     state: *mut lua_State,
 ) -> c_int {
@@ -418,6 +460,33 @@ pub(crate) unsafe extern "C-unwind" fn lua_set_metatable_without_gc(
             }
             lua_pop(state, 1); // table metatable
         }
+        lua_call_wrapped(state)
+    }
+}
+
+/// `[-1, +3, e]` Lua's `pairs`, for the versions where it only takes tables: also iterates over references.
+///
+/// ```text
+/// Stack: value  ->  next state control
+/// ```
+///
+/// # Safety
+/// Only called by Lua, with Lua's `pairs` as the first upvalue.
+pub(crate) unsafe extern "C-unwind" fn lua_pairs_of_references(state: *mut lua_State) -> c_int {
+    // SAFETY: promised by the caller, and nothing here needs dropping
+    unsafe {
+        if lua_type(state, 1) == LUA_TUSERDATA && lua_getmetatable(state, 1) != 0 {
+            // value metatable
+            if lua_raw_get_field(state, -1, PAIRS_FIELD) != LUA_TNIL {
+                // value metatable iter
+                lua_pushvalue(state, 1); // value metatable iter value
+                lua_call(state, 1, 3); // value metatable next state control
+                return 3;
+            }
+            lua_pop(state, 2); // value
+        }
+        // here, as Lua's own error would say this function called it instead of the script
+        luaL_checktype(state, 1, LUA_TTABLE);
         lua_call_wrapped(state)
     }
 }

@@ -8,8 +8,9 @@ use bevy_ecs::resource::Resource;
 /// scripts, but strings keep their methods without `string`.
 ///
 /// No script can break memory safety with the default ones. They leave out files, processes, C modules, `debug`,
-/// `require` and `collectgarbage`. Three always differ from Lua's: `load` only loads source code, `setmetatable` rejects
-/// `__gc`, and `os` only has `clock`, `date`, `difftime` and `time`.
+/// `require`, `collectgarbage` and LuaJIT's `ffi`. Three always differ from Lua's: `load` (and `loadstring`) only loads source
+/// code, in Lua 5.1 only from strings, `setmetatable` rejects `__gc`, and `os` only has `clock`, `date`, `difftime` and `time`.
+/// Where Lua's `pairs` only takes tables (Lua 5.1, LuaJIT and Luau), it takes references too.
 ///
 /// ```
 /// # use bevy_mod_scripting_lua2::LuaGlobals;
@@ -41,14 +42,12 @@ const DEFAULT: &[&str] = &[
     "error",
     "getmetatable",
     "ipairs",
-    "load",
     "next",
     "pairs",
     "pcall",
     "print",
     "rawequal",
     "rawget",
-    "rawlen",
     "rawset",
     "select",
     "setmetatable",
@@ -60,8 +59,36 @@ const DEFAULT: &[&str] = &[
     "math",
     "string",
     "table",
-    "utf8",
     "os",
+];
+
+/// As [`DEFAULT`], but only some Lua versions have them.
+const DEFAULT_OF_VERSION: &[(&str, bool)] = &[
+    ("load", cfg!(not(feature = "luau"))),
+    (
+        "loadstring",
+        cfg!(any(feature = "lua51", feature = "luajit")),
+    ),
+    (
+        "unpack",
+        cfg!(any(feature = "lua51", feature = "luajit", feature = "luau")),
+    ),
+    (
+        "rawlen",
+        cfg!(not(any(
+            feature = "lua51",
+            all(feature = "luajit", not(feature = "luajit52"))
+        ))),
+    ),
+    (
+        "utf8",
+        cfg!(any(feature = "lua53", feature = "lua54", feature = "luau")),
+    ),
+    ("bit32", cfg!(any(feature = "lua52", feature = "luau"))),
+    ("bit", cfg!(feature = "luajit")),
+    ("buffer", cfg!(feature = "luau")),
+    ("typeof", cfg!(feature = "luau")),
+    ("vector", cfg!(feature = "luau")),
 ];
 
 /// All scripts get of `os`: the rest runs processes, changes files, or closes the app.
@@ -69,7 +96,9 @@ pub(crate) const SAFE_OS: &[&str] = &["clock", "date", "difftime", "time"];
 
 impl Default for LuaGlobals {
     fn default() -> Self {
-        let rules = DEFAULT.iter().map(|name| ((*name).into(), Access::Allow));
+        let of_version = DEFAULT_OF_VERSION.iter().filter(|(_, exists)| *exists);
+        let names = DEFAULT.iter().chain(of_version.map(|(name, _)| name));
+        let rules = names.map(|name| ((*name).into(), Access::Allow));
         Self {
             rules: rules.collect(),
         }
@@ -116,13 +145,22 @@ mod test {
             assert(getmetatable("").__index == string and ("x"):rep(2) == "xx")
 
             -- chunks see the same globals, whether an `env` is given matters
-            assert(load("return _G")() == _G)
-            assert(load("return x", "name", "bt", { x = 1 })() == 1)
-            assert(not pcall(load("return x", "name", "t", nil)))
-            assert(coroutine.wrap(function() return load("return io")() end)() == nil)
-            local chunk, error = load(string.dump(function() end))
-            assert(chunk == nil and error:find("binary chunk"), error)
-            assert(not load(string.dump(function() end), "name", "b"))
+            local is_5_1, is_luajit = _VERSION == "Lua 5.1", bit ~= nil
+            if load then
+                assert(load("return _G")() == _G)
+                assert(coroutine.wrap(function() return load("return io")() end)() == nil)
+                if not is_5_1 or is_luajit then
+                    assert(load("return x", "name", "bt", { x = 1 })() == 1)
+                end
+                if not is_5_1 then
+                    assert(not pcall(load("return x", "name", "t", nil)))
+                end
+                for _, load in pairs({ load, loadstring }) do
+                    local chunk, error = load(string.dump(function() end))
+                    assert(chunk == nil and error:find("chunk"), error)
+                    assert(not load(string.dump(function() end), "name", "b"))
+                end
+            end
 
             assert(getmetatable(setmetatable({}, { __index = string })).__index == string)
             assert(setmetatable(setmetatable({}, {}), nil))
@@ -132,11 +170,13 @@ mod test {
         vm.exec("a.lua", source.as_bytes()).unwrap();
     }
 
+    // Luau has no `io`, `load` or `package`
+    #[cfg(not(feature = "luau"))]
     #[test]
     fn the_last_rule_about_a_name_wins() {
         let globals = LuaGlobals::default()
             .deny("print")
-            .deny("utf8")
+            .deny("table")
             .deny("load")
             .deny("string")
             .deny("math");
@@ -149,12 +189,12 @@ mod test {
                 .allow("package")
         };
         let source = r#"
-            assert(print == nil and utf8 == nil and io.open and math.pi)
+            assert(print == nil and table == nil and io.open and math.pi)
             assert(string == nil and ("x"):rep(2) == "xx")
             assert(os.time and os.execute == nil and os.getenv == nil)
             -- Lua's own table keeps the original functions
             local lua = package.loaded._G
-            assert(load == nil and lua.load(("").dump(function() end)))
+            assert(load == nil and (lua.loadstring or lua.load)(("").dump(function() end)))
             assert(setmetatable ~= lua.setmetatable)
         "#;
         LuaVM::new(&globals, &Default::default())

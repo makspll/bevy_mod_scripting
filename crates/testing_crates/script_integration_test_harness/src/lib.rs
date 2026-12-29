@@ -23,8 +23,6 @@ use ::{
 use bevy_asset::Assets;
 use bevy_mod_scripting_asset::ScriptAsset;
 use bevy_mod_scripting_bindings::{CoreScriptGlobalsPlugin, WorldExtensions};
-#[cfg(feature = "lua")]
-use bevy_mod_scripting_core::error::ScriptError;
 use bevy_mod_scripting_core::{
     BMSScriptingInfrastructurePlugin, IntoScriptPluginParams,
     commands::{AttachScript, RunScriptCallback},
@@ -76,49 +74,17 @@ pub fn install_test_plugin(app: &mut App, include_test_functions: bool) {
 #[cfg(feature = "lua")]
 pub fn make_test_lua_plugin() -> bevy_mod_scripting_lua::LuaScriptingPlugin {
     use bevy_mod_scripting_core::ConfigureScriptPlugin;
-    use bevy_mod_scripting_lua::{LuaScriptingPlugin, mlua};
+    use bevy_mod_scripting_lua::{LuaScriptingPlugin, LuaVM};
 
-    LuaScriptingPlugin::default().add_context_initializer(
-        |_, ctxt: &mut bevy_mod_scripting_lua::LuaContext| {
-            use bevy_mod_scripting_lua::IntoInteropError;
-
-            let globals = ctxt.globals();
-            globals
-                .set(
-                    "assert_throws",
-                    ctxt.create_function(|_lua, (f, reg): (mlua::Function, String)| {
-                        let result = f.call::<()>(mlua::MultiValue::new());
-                        let err = match result {
-                            Ok(_) => {
-                                return Err(mlua::Error::external(
-                                    "Expected function to throw error, but it did not.",
-                                ));
-                            }
-                            Err(e) => format!(
-                                "{}",
-                                ScriptError::from(
-                                    bevy_mod_scripting_lua::IntoInteropError::to_bms_error(e),
-                                )
-                            ),
-                        };
-
-                        let regex = regex::Regex::new(&reg).unwrap();
-                        if regex.is_match(&err) {
-                            Ok(())
-                        } else {
-                            Err(mlua::Error::external(format!(
-                                "Expected error message to match the regex: \n{}\n\nBut got:\n{}",
-                                regex.as_str(),
-                                err
-                            )))
-                        }
-                    })
-                    .map_err(IntoInteropError::to_bms_error)?,
-                )
-                .map_err(IntoInteropError::to_bms_error)?;
-            Ok(())
-        },
-    )
+    LuaScriptingPlugin::default().add_context_initializer(|_, vm: &mut LuaVM| {
+        // runs the function and expects it to fail with a message matching the regex
+        let source = r#"
+            function assert_throws(f, pattern)
+                import_namespace("bms.world")._assert_throws(f, pattern)
+            end
+        "#;
+        vm.exec("test_harness", source.as_bytes())
+    })
 }
 
 #[cfg(feature = "rune")]
@@ -182,14 +148,11 @@ pub fn execute_integration_test(workspace_dir: &Path, scenario: Scenario) -> Res
 }
 
 #[cfg(feature = "lua")]
-pub fn run_lua_benchmark<M: criterion::measurement::Measurement>(
+pub fn run_lua_benchmark<M: criterion::measurement::Measurement<Value = Duration>>(
     script_id: &str,
     label: &str,
     criterion: &mut criterion::BenchmarkGroup<M>,
 ) -> Result<(), String> {
-    use bevy_mod_scripting_lua::mlua::Function;
-    let span = tracing::trace_span!("bench_fn");
-
     let plugin = make_test_lua_plugin();
     run_plugin_benchmark(
         plugin,
@@ -197,22 +160,16 @@ pub fn run_lua_benchmark<M: criterion::measurement::Measurement>(
         label,
         criterion,
         |ctxt, _runtime, label, criterion| {
-            let bencher: Function = ctxt.globals().get("bench").map_err(|e| e.to_string())?;
-            let pre_bencher: Option<Function> = ctxt.globals().get("pre_bench").ok();
             criterion.bench_function(label, |c| {
-                if let Some(pre_bencher) = &pre_bencher {
-                    pre_bencher.call::<()>(()).unwrap();
-                }
-                // as a callback runs it, with one frame for the functions it calls
-                bevy_mod_scripting_lua::bindings::reference::in_callback(|| {
-                    c.iter(|| {
-                        span.in_scope(|| {
-                            bencher.call::<()>(()).unwrap();
-                        })
-                    });
-                    Ok(())
-                })
-                .unwrap();
+                let pre_bench = "if pre_bench then pre_bench() end";
+                ctxt.exec("pre_bench", pre_bench.as_bytes()).unwrap();
+                c.iter_custom(|iterations| {
+                    // one call into Lua runs all of them, as a callback would
+                    let source = format!("for _ = 1, {iterations} do bench() end");
+                    let start = Instant::now();
+                    ctxt.exec("bench", source.as_bytes()).unwrap();
+                    start.elapsed()
+                });
             });
             Ok(())
         },

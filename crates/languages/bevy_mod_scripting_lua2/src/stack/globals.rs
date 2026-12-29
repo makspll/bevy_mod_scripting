@@ -5,7 +5,7 @@ use std::ffi::c_int;
 use mlua_sys::*;
 
 use super::{
-    functions::{lua_load_source, lua_set_metatable_without_gc},
+    functions::{lua_load_source, lua_pairs_of_references, lua_set_metatable_without_gc},
     table::{lua_raw_get_field, lua_raw_set_field},
 };
 use crate::globals::{Access, Rule, SAFE_OS};
@@ -22,7 +22,7 @@ pub(crate) unsafe fn lua_install_globals(
     // SAFETY: promised by the caller
     unsafe {
         luaL_openlibs(state);
-        lua_rawgeti(state, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS); // lua
+        lua_pushglobaltable(state); // lua
         let lua = lua_gettop(state);
         lua_createtable(state, 0, 0); // lua script
         let script = lua_gettop(state);
@@ -43,9 +43,21 @@ pub(crate) unsafe fn lua_install_globals(
         }
         // only for scripts, Lua's own table keeps the originals
         lua_wrap_field(state, script, "load", lua_load_source);
+        lua_wrap_field(state, script, "loadstring", lua_load_source);
         lua_wrap_field(state, script, "setmetatable", lua_set_metatable_without_gc);
+        if cfg!(any(
+            feature = "lua51",
+            feature = "luau",
+            all(feature = "luajit", not(feature = "luajit52"))
+        )) {
+            lua_wrap_field(state, script, "pairs", lua_pairs_of_references);
+        }
         lua_keep_fields(state, script, "os", SAFE_OS);
 
+        // before 5.2, each thread has a global table, new ones get that of the thread making them
+        #[cfg(any(feature = "lua51", feature = "luajit", feature = "luau"))]
+        lua_replace(state, LUA_GLOBALSINDEX); // lua
+        #[cfg(any(feature = "lua52", feature = "lua53", feature = "lua54"))]
         lua_rawseti(state, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS); // lua
         lua_pop(state, 1); //
         Ok(())
@@ -63,7 +75,7 @@ pub(crate) unsafe fn lua_install_globals(
 pub(crate) unsafe fn lua_set_script_global(state: *mut lua_State, name: &str) {
     // SAFETY: promised by the caller
     unsafe {
-        lua_rawgeti(state, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS); // value script
+        lua_pushglobaltable(state); // value script
         lua_insert(state, -2); // script value
         lua_raw_set_field(state, -2, name); // script
         lua_pop(state, 1); //

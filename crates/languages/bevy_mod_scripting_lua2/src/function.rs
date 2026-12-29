@@ -19,7 +19,7 @@ use mlua_sys::LUA_MULTRET;
 use crate::{
     LuaScriptingPlugin, LuaVM, pre_handle,
     stack::functions::lua_call_kept,
-    vm::{VmData, VmShared},
+    vm::{VmData, VmShared, attach_traceback},
 };
 
 /// A function of a script, kept in the registry of its VM. Can be dropped on any thread, and after the VM is closed.
@@ -126,6 +126,7 @@ impl LuaFunction {
                 })?
             },
         )
+        .map_err(attach_traceback)
     }
 }
 

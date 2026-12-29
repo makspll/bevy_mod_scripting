@@ -43,7 +43,7 @@
 pub(crate) mod call;
 pub(crate) mod functions;
 pub(crate) mod globals;
-mod operators;
+pub(crate) mod operators;
 pub(crate) mod references;
 pub(crate) mod table;
 pub(crate) mod types;
