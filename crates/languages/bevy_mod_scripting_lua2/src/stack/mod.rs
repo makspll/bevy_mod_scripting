@@ -1,9 +1,9 @@
 //! Every function that touches the Lua stack.
 //!
-//! - [`table`]: fields and copies of tables
+//! - [`table`]: tables, and passing them to and from Rust
 //! - [`call`]: running code, and its errors
 //! - [`globals`]: building the global table of scripts
-//! - [`functions`]: functions called by Lua, and how they call Rust
+//! - [`functions`]: functions called by Lua, and Lua's called by Rust
 //! - [`value`]: values crossing between Rust and the stack
 //!
 //! They all start with `lua_`, like Lua's own. Lua's don't have underscores after that: `lua_rawget` is Lua's,

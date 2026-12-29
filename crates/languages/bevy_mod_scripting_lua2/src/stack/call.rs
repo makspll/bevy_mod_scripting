@@ -8,7 +8,7 @@ use std::{
 use bevy_mod_scripting_bindings::{Args, InteropError};
 use mlua_sys::*;
 
-use super::{table::lua_raw_get_field, value::lua_push_value};
+use super::{table::lua_raw_get_field, value::lua_push_arg};
 
 /// `[-0, +(0|1), -]` Runs Lua source code. Returns `LUA_OK`, or the kind of error after pushing the error. Bytecode is an
 /// error: Lua doesn't verify it, so it can break memory safety.
@@ -57,7 +57,7 @@ pub(crate) unsafe fn lua_push_call(
             return Ok(None);
         }
         for index in 0..args.len() {
-            if let Err(error) = args.with_arg(index, &mut |arg| lua_push_value(state, arg)) {
+            if let Err(error) = args.with_arg(index, &mut |arg| lua_push_arg(state, arg)) {
                 lua_settop(state, top); //
                 return Err(error);
             }

@@ -1,4 +1,7 @@
-use std::{hash::Hash, sync::Arc};
+use std::{
+    hash::Hash,
+    sync::{Arc, Weak},
+};
 
 use bevy_mod_scripting_script::ScriptAttachment;
 use parking_lot::{Mutex, RwLock};
@@ -292,6 +295,21 @@ impl<P: IntoScriptPluginParams> ScriptContexts<P> {
     /// Write to the inner data with a write lock.
     pub fn write(&self) -> parking_lot::RwLockWriteGuard<'_, ScriptContextInner<P>> {
         self.0.write()
+    }
+
+    /// A handle for contexts to find each other with, which doesn't keep them alive.
+    pub fn downgrade(&self) -> WeakScriptContexts<P> {
+        WeakScriptContexts(Arc::downgrade(&self.0))
+    }
+}
+
+/// [`ScriptContexts`] which may be gone, see [`ScriptContexts::downgrade`].
+pub struct WeakScriptContexts<P: IntoScriptPluginParams>(Weak<RwLock<ScriptContextInner<P>>>);
+
+impl<P: IntoScriptPluginParams> WeakScriptContexts<P> {
+    /// The contexts, unless their app is gone.
+    pub fn upgrade(&self) -> Option<ScriptContexts<P>> {
+        self.0.upgrade().map(ScriptContexts)
     }
 }
 

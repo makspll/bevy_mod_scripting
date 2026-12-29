@@ -1,5 +1,7 @@
-//! Values crossing between Rust and the stack, over the call protocol. Only nil, booleans, numbers and strings for now,
-//! anything else is an error.
+//! Values crossing between Rust and the stack, over the call protocol. References, types and enum variants are errors for now.
+//!
+//! Rust can write to a stack while it reads from it: `Arg::write` copies a table by visiting each element, and pushing what it
+//! becomes. So what a read keeps on the stack while visiting is removed from where it is, not popped: there can be results above.
 
 use std::{
     ffi::{CStr, c_int},
@@ -13,14 +15,34 @@ use bevy_mod_scripting_bindings::{
 };
 use mlua_sys::*;
 
+use super::{
+    functions::{StackFunction, lua_push_callable},
+    table::{StackTable, TableFill, lua_reserve},
+};
+
 /// `[-0, +0, -]` Lends the value at `index` to `visit`. Strings are borrowed from Lua, which keeps them as long as they are on
 /// the stack.
 ///
 /// # Safety
-/// See [`stack`](super). There is a value at `index`, and `visit` leaves it there.
+/// See [`stack`](super). There is a value at `index`, and `visit` leaves it there. No script is running (see
+/// `VmData::in_script`).
 pub(crate) unsafe fn lua_with_value(
     state: *mut lua_State,
     index: c_int,
+    visit: &mut ArgVisitor<'_>,
+) -> Result<(), InteropError> {
+    // SAFETY: promised by the caller
+    unsafe { lua_with_nested_value(state, index, 0, visit) }
+}
+
+/// `[-0, +0, -]` [`lua_with_value`], for a value inside of `depth` tables.
+///
+/// # Safety
+/// As [`lua_with_value`].
+pub(super) unsafe fn lua_with_nested_value(
+    state: *mut lua_State,
+    index: c_int,
+    depth: usize,
     visit: &mut ArgVisitor<'_>,
 ) -> Result<(), InteropError> {
     // SAFETY: promised by the caller
@@ -41,6 +63,8 @@ pub(crate) unsafe fn lua_with_value(
                     Err(_) => Err(InteropError::str("a Lua string isn't valid UTF-8")),
                 }
             }
+            LUA_TTABLE => visit(Arg::Table(&StackTable::new(state, index, depth)?)),
+            LUA_TFUNCTION => visit(Arg::Function(&StackFunction::new(state, index))),
             other => {
                 let kind = CStr::from_ptr(lua_typename(state, other)).to_string_lossy();
                 Err(InteropError::string(format!(
@@ -71,6 +95,48 @@ pub(crate) unsafe fn lua_pop_value(
     }
 }
 
+/// A single value Rust passes to Lua, [`lua_push`] is how Lua represents each. Tables aren't one, they are filled in place by
+/// [`StackSink`]. The other way around, values are [`Arg`]s, see [`lua_with_value`].
+pub(crate) enum LuaValue<'a> {
+    Nil,
+    Boolean(bool),
+    Integer(i64),
+    Number(f64),
+    /// Copied by Lua
+    String(&'a str),
+    /// Owned by Lua from then on, see [`lua_push_callable`]
+    Function(Arc<dyn Callable>),
+}
+
+/// `[-0, +1, -]` Pushes `value`, or nothing if that fails.
+///
+/// ```text
+/// Stack: ..  ->  .. value
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). No script is running (see `VmData::in_script`).
+#[inline] // without it every push goes through the match
+pub(crate) unsafe fn lua_push(
+    state: *mut lua_State,
+    value: LuaValue<'_>,
+) -> Result<(), InteropError> {
+    // SAFETY: promised by the caller
+    unsafe {
+        match value {
+            LuaValue::Nil => lua_pushnil(state),
+            LuaValue::Boolean(value) => lua_pushboolean(state, value.into()),
+            LuaValue::Integer(value) => lua_pushinteger(state, value),
+            LuaValue::Number(value) => lua_pushnumber(state, value),
+            LuaValue::String(value) => {
+                lua_pushlstring(state, value.as_ptr().cast(), value.len());
+            }
+            LuaValue::Function(function) => lua_push_callable(state, function)?,
+        }
+    }
+    Ok(())
+}
+
 /// `[-0, +1, -]` Pushes `value`. If it can't be passed to Lua, there may be nothing or part of it on the stack.
 ///
 /// ```text
@@ -79,15 +145,13 @@ pub(crate) unsafe fn lua_pop_value(
 ///
 /// # Safety
 /// See [`stack`](super), but there may be no free slots. No script is running (see `VmData::in_script`).
-pub(crate) unsafe fn lua_push_value(
+pub(crate) unsafe fn lua_push_arg(
     state: *mut lua_State,
     value: Arg<'_>,
 ) -> Result<(), InteropError> {
-    // SAFETY: promised by the caller, `lua_checkstack` returns 0 instead of raising an error
+    // SAFETY: promised by the caller
     let mut sink = unsafe {
-        if lua_checkstack(state, 1) == 0 {
-            return Err(InteropError::str("too many values on the Lua stack"));
-        }
+        lua_reserve(state, 1)?;
         StackSink::new(state)
     };
     value.write(&mut sink)?;
@@ -134,7 +198,7 @@ pub(crate) struct StackSink {
     state: *mut lua_State,
     /// How many values were on the stack before the results
     below: c_int,
-    /// In a tuple, one inside of it is a list
+    /// In a tuple or table, a tuple inside of it is a list
     in_tuple: bool,
     /// The first value which couldn't be pushed
     error: Option<InteropError>,
@@ -165,39 +229,87 @@ impl StackSink {
         }
     }
 
-    fn unsupported(&mut self, kind: &str) {
-        self.error.get_or_insert_with(|| unsupported(kind));
+    /// `[-0, +1, -]` Pushes `value`, or keeps the error.
+    ///
+    /// ```text
+    /// Stack: ..  ->  .. value
+    /// ```
+    #[inline]
+    fn push_value(&mut self, value: LuaValue<'_>) {
+        // SAFETY: promised in `new`
+        if let Err(error) = unsafe { lua_push(self.state, value) } {
+            self.error.get_or_insert(error);
+        }
     }
-}
 
-fn unsupported(kind: &str) -> InteropError {
-    InteropError::string(format!("{kind} can't be passed to Lua yet"))
+    fn unsupported(&mut self, kind: &str) {
+        self.error.get_or_insert_with(|| {
+            InteropError::string(format!("{kind} can't be passed to Lua yet"))
+        });
+    }
+
+    /// `[-0, +1, -]` Pushes the one value `fill` writes, nil if it writes none.
+    ///
+    /// ```text
+    /// Stack: ..  ->  .. value
+    /// ```
+    pub(super) fn push_one(&mut self, fill: &mut SinkFill<'_>) -> Result<(), InteropError> {
+        // SAFETY: promised in `new`
+        unsafe {
+            lua_reserve(self.state, 1)?;
+            let top = lua_gettop(self.state);
+            fill(self)?;
+            if let Some(error) = self.error.take() {
+                return Err(error);
+            }
+            lua_settop(self.state, top + 1); // value
+        }
+        Ok(())
+    }
+
+    /// `[-0, +1, -]` Pushes a table, and lets `fill` fill it. A tuple inside of it is a list.
+    ///
+    /// ```text
+    /// Stack: ..  ->  .. table
+    /// ```
+    fn push_table(
+        &mut self,
+        list_len: usize,
+        map_len: usize,
+        fill: impl FnOnce(&mut TableFill<'_>) -> Result<(), InteropError>,
+    ) -> Result<(), InteropError> {
+        // only hints, so too many are none
+        let hint = |len: usize| c_int::try_from(len).unwrap_or(0);
+        let was_in_tuple = std::mem::replace(&mut self.in_tuple, true);
+        // SAFETY: promised in `new`. The table stays below the values pushed for it
+        let filled = unsafe {
+            lua_createtable(self.state, hint(list_len), hint(map_len)); // table
+            fill(&mut TableFill::new(self.state, self))
+        };
+        self.in_tuple = was_in_tuple;
+        filled
+    }
 }
 
 impl Sink for StackSink {
     fn unit(&mut self) {
-        // SAFETY: promised in `new`
-        unsafe { lua_pushnil(self.state) };
+        self.push_value(LuaValue::Nil);
     }
 
     fn bool(&mut self, value: bool) {
-        // SAFETY: promised in `new`
-        unsafe { lua_pushboolean(self.state, value.into()) };
+        self.push_value(LuaValue::Boolean(value));
     }
 
     fn integer(&mut self, value: i64) {
-        // SAFETY: promised in `new`
-        unsafe { lua_pushinteger(self.state, value) };
+        self.push_value(LuaValue::Integer(value));
     }
 
     fn float(&mut self, value: f64) {
-        // SAFETY: promised in `new`
-        unsafe { lua_pushnumber(self.state, value) };
+        self.push_value(LuaValue::Number(value));
     }
 
     fn str(&mut self, value: &str) {
-        // SAFETY: promised in `new`, Lua copies the string
-        unsafe { lua_pushlstring(self.state, value.as_ptr().cast(), value.len()) };
+        self.push_value(LuaValue::String(value));
     }
 
     fn reference(&mut self, _: ReflectReference) {
@@ -212,24 +324,24 @@ impl Sink for StackSink {
         self.unsupported("an enum variant");
     }
 
-    fn function(&mut self, _: Arc<dyn Callable>) {
-        self.unsupported("a function");
+    fn function(&mut self, function: Arc<dyn Callable>) {
+        self.push_value(LuaValue::Function(function));
     }
 
     fn list(
         &mut self,
-        _: usize,
-        _: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
+        size_hint: usize,
+        fill: &mut dyn FnMut(&mut dyn ListSink) -> Result<(), InteropError>,
     ) -> Result<(), InteropError> {
-        Err(unsupported("a list"))
+        self.push_table(size_hint, 0, |table| fill(table))
     }
 
     fn map(
         &mut self,
-        _: usize,
-        _: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
+        size_hint: usize,
+        fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
     ) -> Result<(), InteropError> {
-        Err(unsupported("a map"))
+        self.push_table(0, size_hint, |table| fill(table))
     }
 
     fn multiple(
@@ -250,10 +362,8 @@ impl Sink for StackSink {
 /// The values of a tuple, each one more result.
 impl ListSink for StackSink {
     fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), InteropError> {
-        // SAFETY: promised in `new`, returns 0 instead of raising an error
-        if unsafe { lua_checkstack(self.state, 1) } == 0 {
-            return Err(InteropError::str("too many results"));
-        }
+        // SAFETY: promised in `new`
+        unsafe { lua_reserve(self.state, 1)? };
         element(self)
     }
 }

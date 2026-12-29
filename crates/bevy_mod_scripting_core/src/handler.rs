@@ -45,6 +45,17 @@ impl Drop for RestoreAttachmentOnDrop<'_, '_> {
     }
 }
 
+/// Runs `run` as `attachment`, i.e. what it registers belongs to that script.
+pub fn with_attachment<R>(
+    world: &WorldGuard,
+    attachment: &ScriptAttachment,
+    run: impl FnOnce() -> R,
+) -> R {
+    let current = CurrentScriptAttachment(Some(attachment.clone()));
+    let _restore = RestoreAttachmentOnDrop(world, world.replace_cached_registry(current));
+    run()
+}
+
 /// A function that handles a callback event: reads `args` into the language's own values, and writes the callback's result into
 /// `result`. Writing nothing is returning nothing, i.e. if the script has no such callback.
 pub type HandlerFn<P> = fn(
@@ -61,14 +72,7 @@ pub type HandlerFn<P> = fn(
 /// Calls the underlying handler function with the provided arguments and context.
 /// Implementations will handle the necessary thread local context emplacement and retrieval.
 pub trait ScriptingHandler<P: IntoScriptPluginParams> {
-    /// Locks the given context and calls the handler function in it with the given arguments.
-    ///
-    /// Callbacks can run other callbacks while their own context is locked. Re-entering a context which is already
-    /// running a callback on this thread would deadlock, so this returns an error instead.
-    /// It also errors if callbacks are nested more than [`MAX_NESTED_CALLBACK_DEPTH`] levels deep.
-    /// Contexts locked by other threads are waited on as usual.
-    ///
-    /// Once the outermost callback on this thread finishes, the callbacks queued in the meantime are run, see [`run_queued_callbacks`].
+    /// Calls the handler function, or the callback the script registered, in the given context, see [`Self::run_in_context`].
     fn handle(
         args: &dyn Args,
         context_key: &ScriptAttachment,
@@ -77,6 +81,23 @@ pub trait ScriptingHandler<P: IntoScriptPluginParams> {
         script_callbacks: ScriptCallbacks<P>,
         world: WorldGuard,
     ) -> Result<ScriptValue, InteropError>;
+
+    /// Locks the given context and calls `run` in it, as the given script. Languages use this to call functions they kept from
+    /// a script which isn't running. `callback` is what errors call it.
+    ///
+    /// Callbacks can run other callbacks while their own context is locked. Re-entering a context which is already
+    /// running a callback on this thread would deadlock, so this returns an error instead.
+    /// It also errors if callbacks are nested more than [`MAX_NESTED_CALLBACK_DEPTH`] levels deep.
+    /// Contexts locked by other threads are waited on as usual.
+    ///
+    /// Once the outermost callback on this thread finishes, the callbacks queued in the meantime are run, see [`run_queued_callbacks`].
+    fn run_in_context<R>(
+        context_key: &ScriptAttachment,
+        callback: &CallbackLabel,
+        script_ctxt: &Arc<Mutex<P::C>>,
+        world: WorldGuard,
+        run: impl FnOnce(&mut P::C, WorldId) -> Result<R, InteropError>,
+    ) -> Result<R, InteropError>;
 }
 
 impl<P: IntoScriptPluginParams> ScriptingHandler<P> for P {
@@ -89,22 +110,12 @@ impl<P: IntoScriptPluginParams> ScriptingHandler<P> for P {
         script_callbacks: ScriptCallbacks<P>,
         world: WorldGuard,
     ) -> Result<ScriptValue, InteropError> {
-        let result = {
-            let _executing = ExecutingContext::enter(script_ctxt).map_err(|reason| {
-                // the guard still carries the attachment of the callback which is running right now
-                let caller = world.current_attachment().0;
-                reason.into_error(caller.as_ref(), attachment, callback)
-            })?;
-            let mut script_ctxt = script_ctxt.lock();
-            let script_ctxt = &mut *script_ctxt;
-            WorldGuard::with_existing_static_guard(world.clone(), |world| {
-                // restored on drop (also on panic), so that a callback running inside another one leaves the outer callback's attachment intact
-                let _restore = RestoreAttachmentOnDrop(
-                    &world,
-                    world
-                        .replace_cached_registry(CurrentScriptAttachment(Some(attachment.clone()))),
-                );
-                let world_id = world.id();
+        Self::run_in_context(
+            attachment,
+            callback,
+            script_ctxt,
+            world,
+            |script_ctxt, world_id| {
                 let mut result = ScriptValue::Unit;
                 let callbacks = script_callbacks.callbacks.read();
                 if let Some(callback) = callbacks
@@ -126,6 +137,28 @@ impl<P: IntoScriptPluginParams> ScriptingHandler<P> for P {
                     )?;
                 }
                 Ok(result)
+            },
+        )
+    }
+
+    fn run_in_context<R>(
+        attachment: &ScriptAttachment,
+        callback: &CallbackLabel,
+        script_ctxt: &Arc<Mutex<P::C>>,
+        world: WorldGuard,
+        run: impl FnOnce(&mut P::C, WorldId) -> Result<R, InteropError>,
+    ) -> Result<R, InteropError> {
+        let result = {
+            let _executing = ExecutingContext::enter(script_ctxt).map_err(|reason| {
+                // the guard still carries the attachment of the callback which is running right now
+                let caller = world.current_attachment().0;
+                reason.into_error(caller.as_ref(), attachment, callback)
+            })?;
+            let mut script_ctxt = script_ctxt.lock();
+            let script_ctxt = &mut *script_ctxt;
+            WorldGuard::with_existing_static_guard(world.clone(), |world| {
+                // restored on drop (also on panic), so that a callback running inside another one leaves the outer callback's attachment intact
+                with_attachment(&world, attachment, || run(script_ctxt, world.id()))
             })
         };
 

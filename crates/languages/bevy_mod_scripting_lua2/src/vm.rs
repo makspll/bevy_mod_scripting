@@ -2,23 +2,27 @@
 
 use std::{
     alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc},
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{CString, c_int, c_void},
+    mem,
     ptr::{NonNull, null, null_mut},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::{Args, Frame, Functions, InteropError, Sink, WorldExtensions};
+use bevy_mod_scripting_bindings::{Args, Callable, Frame, InteropError, Sink, WorldExtensions};
+use bevy_mod_scripting_core::script::{ScriptContexts, WeakScriptContexts};
+use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use mlua_sys::*;
 
 use crate::{
-    LuaGlobals,
+    LuaGlobals, LuaScriptingPlugin,
     stack::{
         call::{lua_pop_error, lua_push_call, lua_run_source},
-        globals::{lua_add_builtins, lua_install_globals},
-        value::lua_pop_value,
+        functions::lua_add_callable_metatable,
+        globals::{lua_install_globals, lua_set_script_global},
+        value::{LuaValue, lua_pop_value, lua_push},
     },
 };
 
@@ -28,8 +32,6 @@ pub struct LuaVM {
     state: NonNull<lua_State>,
     /// Owned, boxed because the allocator keeps a pointer to it
     data: NonNull<VmData>,
-    /// Lua's functions point into it. Never changes, and dropped after the state is closed.
-    functions: Arc<Functions>,
 }
 
 // SAFETY: the VM owns its state and memory, and hands out no pointers to them. Every Rust value stored in the VM must be
@@ -37,28 +39,43 @@ pub struct LuaVM {
 unsafe impl Send for LuaVM {}
 
 impl LuaVM {
-    /// Opens a VM whose scripts can use `globals`, and the builtins of `functions`.
-    pub fn new(globals: &LuaGlobals, functions: Arc<Functions>) -> Result<Self, InteropError> {
-        let data = NonNull::from(Box::leak(Box::<VmData>::default()));
+    /// Opens a VM whose scripts can use `globals`. Its functions find it in `contexts` when they are called later.
+    pub fn new(
+        globals: &LuaGlobals,
+        contexts: &ScriptContexts<LuaScriptingPlugin>,
+    ) -> Result<Self, InteropError> {
+        let data = NonNull::from(Box::leak(Box::new(VmData::new(contexts))));
         // SAFETY: `data` outlives the state, see `drop`
         let state = unsafe { lua_newstate(allocate, data.as_ptr().cast()) };
         let Some(state) = NonNull::new(state) else {
             // `allocate` never fails outside of scripts
             handle_alloc_error(Layout::new::<lua_State>())
         };
-        let vm = Self {
-            state,
-            data,
-            functions,
-        };
+        let vm = Self { state, data };
         let state = vm.state.as_ptr();
+        vm.data().state.set(state);
         // SAFETY: a new state
         if let Err(name) = unsafe { lua_install_globals(state, globals.rules()) } {
             return Err(InteropError::string(format!("Lua has no global `{name}`")));
         }
-        // SAFETY: the state is open, and `vm` keeps the functions until it is closed
-        unsafe { lua_add_builtins(state, &vm.functions) };
+        // SAFETY: the state is open
+        unsafe { lua_add_callable_metatable(state) };
         Ok(vm)
+    }
+
+    /// Gives scripts `function` as the global `name`.
+    pub(crate) fn set_global_function(
+        &mut self,
+        name: &str,
+        function: Arc<dyn Callable>,
+    ) -> Result<(), InteropError> {
+        let state = self.state.as_ptr();
+        // SAFETY: the state is open, and no script is running
+        unsafe {
+            lua_push(state, LuaValue::Function(function))?; // function
+            lua_set_script_global(state, name); //
+        }
+        Ok(())
     }
 
     /// The bytes allocated by Lua, garbage included.
@@ -78,7 +95,10 @@ impl LuaVM {
         let name = CString::new(format!("@{name}")).map_err(InteropError::external)?;
         let state = self.state.as_ptr();
         // SAFETY: the state is open, and only this method uses its stack
-        let status = self.enter(|| unsafe { lua_run_source(state, &name, source) })?;
+        let run = || unsafe { lua_run_source(state, &name, source) };
+        let world = ThreadWorldContainer::try_get_context().map(|context| context.world);
+        let script = world.ok().and_then(|world| world.current_attachment().0);
+        let status = self.enter(script.as_ref(), |data, _| data.run_script(run))?;
         if status == LUA_OK {
             return Ok(());
         }
@@ -86,9 +106,11 @@ impl LuaVM {
         Err(InteropError::string(unsafe { lua_pop_error(state) }))
     }
 
-    /// Calls the global function `name`, and writes its first result into `result`. Nothing happens if scripts didn't define it.
+    /// Calls the global function `name` as `script`, and writes its first result into `result`. Nothing happens if scripts
+    /// didn't define it.
     pub(crate) fn call(
         &mut self,
+        script: &ScriptAttachment,
         name: &str,
         args: &dyn Args,
         result: &mut dyn Sink,
@@ -99,15 +121,17 @@ impl LuaVM {
             let Some(args) = lua_push_call(state, name, args)? else {
                 return Ok(());
             };
-            // pops the call, and pushes a result or an error
-            match self.enter(|| lua_pcall(state, args, 1, 0)) {
-                Ok(LUA_OK) => lua_pop_value(state, result),
-                Ok(_) => Err(InteropError::string(lua_pop_error(state))),
-                Err(error) => {
-                    lua_settop(state, 0);
-                    Err(error)
+            let called = self.enter(Some(script), |data, _| {
+                // pops the call, and pushes a result or an error
+                match data.run_script(|| lua_pcall(state, args, 1, 0)) {
+                    LUA_OK => lua_pop_value(state, result),
+                    _ => Err(InteropError::string(lua_pop_error(state))),
                 }
-            }
+            });
+            called.unwrap_or_else(|error| {
+                lua_settop(state, 0);
+                Err(error)
+            })
         }
     }
 
@@ -123,18 +147,39 @@ impl LuaVM {
         unsafe { self.data.as_ref() }
     }
 
-    /// Runs `run`, which runs script code and returns its status: applies the memory limit, and builds one frame for all the
-    /// functions the script calls. `run` must catch Lua errors: one passing through would skip the reset. Fails without
-    /// running it if there is no frame for the current world.
-    fn enter(&self, run: impl FnOnce() -> c_int) -> Result<c_int, InteropError> {
+    pub(crate) fn shared(&self) -> &Arc<VmShared> {
+        &self.data().shared
+    }
+
+    /// Runs `run` with the VM entered for `script` on this thread, which can use [`VmData::run_script`]. Builds one frame for all the
+    /// functions scripts call in there. Fails without running it if there is no frame for the current world.
+    pub(crate) fn enter<R>(
+        &self,
+        script: Option<&ScriptAttachment>,
+        run: impl FnOnce(&VmData, &Frame<'_>) -> R,
+    ) -> Result<R, InteropError> {
+        /// Restored on drop, as `run` can panic
+        struct Entered<'a> {
+            data: &'a VmData,
+            outer_frame: *const c_void,
+        }
+
+        impl Drop for Entered<'_> {
+            fn drop(&mut self) {
+                ENTERED.with_borrow_mut(Vec::pop);
+                self.data.frame.set(self.outer_frame);
+            }
+        }
+
         with_frame(|frame| {
             let data = self.data();
-            let outer_frame = data.frame.replace((&raw const *frame).cast());
-            let was_in_script = data.in_script.replace(true);
-            let status = run();
-            data.in_script.set(was_in_script);
-            data.frame.set(outer_frame);
-            status
+            data.remove_released();
+            ENTERED.with_borrow_mut(|entered| entered.push(self.data));
+            let _entered = Entered {
+                data,
+                outer_frame: data.frame.replace((&raw const *frame).cast()),
+            };
+            data.run_as(script, || run(data, frame))
         })
     }
 }
@@ -149,9 +194,35 @@ impl Drop for LuaVM {
     }
 }
 
+thread_local! {
+    /// The VMs entered on this thread, innermost last. Pointers are valid while they are in here.
+    static ENTERED: RefCell<Vec<NonNull<VmData>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The part of a VM its functions share when Rust keeps them: it can be used on any thread, and outlives the VM.
+pub(crate) struct VmShared {
+    /// Weak, as contexts keep VMs which can keep functions
+    contexts: WeakScriptContexts<LuaScriptingPlugin>,
+    /// The registry keys of dropped functions, removed when the VM is entered next
+    released: Mutex<Vec<c_int>>,
+}
+
+impl VmShared {
+    /// The contexts the VM is in, unless the app is gone.
+    pub(crate) fn contexts(&self) -> Option<ScriptContexts<LuaScriptingPlugin>> {
+        self.contexts.upgrade()
+    }
+
+    /// Lets the VM remove a key from its registry.
+    pub(crate) fn release(&self, key: c_int) {
+        let mut released = self.released.lock().unwrap_or_else(PoisonError::into_inner);
+        released.push(key);
+    }
+}
+
 /// What the allocator and the functions called by scripts know about a VM. Reached from any of its `lua_State`s, as the
 /// allocator's data.
-struct VmData {
+pub(crate) struct VmData {
     /// The bytes allocated by Lua
     used: Cell<usize>,
     /// The most bytes scripts can allocate
@@ -161,15 +232,120 @@ struct VmData {
     in_script: Cell<bool>,
     /// The [`Frame`] of the running script, on the stack of [`LuaVM::enter`]. Null if none is running.
     frame: Cell<*const c_void>,
+    /// The state of the Rust function which is running, else the main thread. Calls into a waiting VM have to use it.
+    state: Cell<*mut lua_State>,
+    /// The script which is running in this VM, borrowed by [`VmData::run_as`]. The world's current one can be another, which a
+    /// function of this one was passed to.
+    script: Cell<*const ScriptAttachment>,
+    /// How often scripts were run
+    runs: Cell<usize>,
+    shared: Arc<VmShared>,
 }
 
-impl Default for VmData {
-    fn default() -> Self {
+impl VmData {
+    fn new(contexts: &ScriptContexts<LuaScriptingPlugin>) -> Self {
         Self {
             used: Cell::new(0),
             limit: Cell::new(usize::MAX),
             in_script: Cell::new(false),
             frame: Cell::new(null()),
+            state: Cell::new(null_mut()),
+            script: Cell::new(null()),
+            runs: Cell::new(0),
+            shared: Arc::new(VmShared {
+                contexts: contexts.downgrade(),
+                released: Mutex::default(),
+            }),
+        }
+    }
+
+    /// The data of a state's VM.
+    ///
+    /// # Safety
+    /// `state` is of a [`LuaVM`], which isn't dropped during `'a`.
+    pub(crate) unsafe fn of<'a>(state: *mut lua_State) -> &'a Self {
+        let mut data = null_mut();
+        // SAFETY: promised by the caller, `LuaVM` opens states with a `VmData` it frees after closing them
+        unsafe {
+            lua_getallocf(state, &mut data);
+            &*data.cast()
+        }
+    }
+
+    /// The data of `vm` if it is entered on this thread. Valid until that [`LuaVM::enter`] returns.
+    pub(crate) fn entered(vm: &Arc<VmShared>) -> Option<NonNull<Self>> {
+        ENTERED.with_borrow(|entered| {
+            let is_vm = |data: &&NonNull<Self>| {
+                // SAFETY: pointers in there are valid
+                Arc::ptr_eq(unsafe { &data.as_ref().shared }, vm)
+            };
+            entered.iter().rev().find(is_vm).copied()
+        })
+    }
+
+    pub(crate) fn shared(&self) -> &Arc<VmShared> {
+        &self.shared
+    }
+
+    pub(crate) fn state(&self) -> *mut lua_State {
+        self.state.get()
+    }
+
+    /// The script which is running, if it is known.
+    pub(crate) fn script(&self) -> Option<&ScriptAttachment> {
+        // SAFETY: null, or set by `run_as`, which is still running then and borrows it until it resets this
+        unsafe { self.script.get().as_ref() }
+    }
+
+    /// Runs `run` with `script` as the running one.
+    pub(crate) fn run_as<R>(
+        &self,
+        script: Option<&ScriptAttachment>,
+        run: impl FnOnce() -> R,
+    ) -> R {
+        /// Restored on drop, as `run` can panic
+        struct Restore<'a>(&'a VmData, *const ScriptAttachment);
+
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.0.script.set(self.1);
+            }
+        }
+
+        let script = script.map_or(null(), |script| &raw const *script);
+        let _restore = Restore(self, self.script.replace(script));
+        run()
+    }
+
+    /// How often scripts were run, to notice that one could have changed something.
+    pub(crate) fn runs(&self) -> usize {
+        self.runs.get()
+    }
+
+    /// The frame of the running script.
+    pub(crate) fn frame(&self) -> Option<&Frame<'_>> {
+        // SAFETY: null, or set by `enter`, which is still running then and keeps the frame until it resets this
+        unsafe { self.frame.get().cast::<Frame<'_>>().as_ref() }
+    }
+
+    /// Runs `run`, which runs script code and returns its status, with the memory limit. It must catch Lua errors: one passing
+    /// through would skip the reset.
+    pub(crate) fn run_script(&self, run: impl FnOnce() -> c_int) -> c_int {
+        self.runs.set(self.runs.get().wrapping_add(1));
+        let was_in_script = self.in_script.replace(true);
+        let status = run();
+        self.in_script.set(was_in_script);
+        status
+    }
+
+    /// Removes the functions Rust dropped from the registry, so that Lua can collect them.
+    fn remove_released(&self) {
+        let released = &self.shared.released;
+        let keys = mem::take(&mut *released.lock().unwrap_or_else(PoisonError::into_inner));
+        for key in keys {
+            // SAFETY: the state is open, no script is running, and each key is released once. The slot this needs is one Lua
+            // keeps spare on full stacks (`EXTRA_STACK`)
+            unsafe { luaL_unref(self.state(), LUA_REGISTRYINDEX, key) };
         }
     }
 }
@@ -193,16 +369,12 @@ pub(crate) unsafe fn outside_script<R>(
     state: *mut lua_State,
     run: impl FnOnce(Option<&Frame<'_>>) -> R,
 ) -> R {
-    let mut data = null_mut();
-    // SAFETY: promised by the caller, `LuaVM` opens states with a `VmData` it frees after closing them
-    let data = unsafe {
-        lua_getallocf(state, &mut data);
-        &*data.cast::<VmData>()
-    };
-    // SAFETY: null, or set by `enter`, which is still running then and keeps the frame until it resets this
-    let frame = unsafe { data.frame.get().cast::<Frame<'_>>().as_ref() };
+    // SAFETY: promised by the caller
+    let data = unsafe { VmData::of(state) };
     let was_in_script = data.in_script.replace(false);
-    let result = run(frame);
+    let outer_state = data.state.replace(state);
+    let result = run(data.frame());
+    data.state.set(outer_state);
     data.in_script.set(was_in_script);
     result
 }
@@ -261,7 +433,7 @@ mod test {
 
     #[test]
     fn code_runs_and_errors_leave_the_vm_usable() {
-        let mut vm = LuaVM::new(&LuaGlobals::default(), Default::default()).unwrap();
+        let mut vm = LuaVM::new(&LuaGlobals::default(), &Default::default()).unwrap();
         vm.exec("a.lua", b"x = 1").unwrap();
         for (source, expected) in [
             ("\nerror('oops')", "a.lua:2: oops"),
@@ -279,7 +451,7 @@ mod test {
     #[test]
     fn memory_limit_only_applies_to_scripts() {
         const MB: usize = 1024 * 1024;
-        let mut vm = LuaVM::new(&LuaGlobals::default(), Default::default()).unwrap();
+        let mut vm = LuaVM::new(&LuaGlobals::default(), &Default::default()).unwrap();
         vm.set_memory_limit(Some(MB));
         let fill = b"local t = {} while true do t[#t + 1] = ('x'):rep(1000) .. #t end";
         let error = vm.exec("a.lua", fill).unwrap_err();
@@ -299,7 +471,7 @@ mod test {
 
     #[test]
     fn closing_frees_everything() {
-        let memory = VmData::default();
+        let memory = VmData::new(&Default::default());
         // SAFETY: `memory` outlives the state
         unsafe {
             let state = lua_newstate(allocate, (&raw const memory).cast_mut().cast());

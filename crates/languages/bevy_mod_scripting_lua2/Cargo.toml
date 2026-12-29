@@ -26,6 +26,7 @@ mlua-sys = { workspace = true, features = ["vendored"], optional = true }
 
 [dev-dependencies]
 bevy_asset = { workspace = true }
+parking_lot = { workspace = true }
 
 [lints]
 workspace = true

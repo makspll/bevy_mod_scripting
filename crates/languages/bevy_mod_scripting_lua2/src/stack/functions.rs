@@ -1,58 +1,130 @@
-//! Functions called by Lua. Their stack only has their arguments, starting at 1, and they return how many values on top are
-//! their results. Lua removes the rest.
+//! Functions called by Lua, and Lua functions called by Rust.
+//!
+//! The stack of a function called by Lua only has its arguments, starting at 1, and it returns how many values on top are its
+//! results. Lua removes the rest.
 
 use std::{
     ffi::c_int,
+    mem,
     panic::{AssertUnwindSafe, catch_unwind},
+    ptr,
+    sync::Arc,
 };
 
-use bevy_mod_scripting_bindings::{Frame, InteropError, RegisteredFunction};
+use bevy_mod_scripting_bindings::{ArgFunction, Args, Callable, Frame, InteropError, Sink};
 use mlua_sys::*;
 
 use super::{
-    call::lua_call_wrapped,
-    table::lua_raw_get_field,
-    value::{StackArgs, StackSink},
+    call::{lua_call_wrapped, lua_pop_error},
+    table::{lua_raw_get_field, lua_raw_set_field, lua_reserve},
+    value::{StackArgs, StackSink, lua_push_arg, lua_with_value},
 };
-use crate::vm::outside_script;
+use crate::{
+    function::LuaFunction,
+    vm::{VmData, outside_script},
+};
 
-/// `[-0, +1, m]` Pushes a function calling `function`.
+/// `[-0, +1, m]` Pushes `callable`: a function of this VM as itself, any other as a function owning and calling it.
 ///
 /// ```text
 /// Stack: ..  ->  .. function
 /// ```
 ///
 /// # Safety
-/// See [`stack`](super). `function` isn't moved or dropped before the state is closed.
-pub(crate) unsafe fn lua_push_function(state: *mut lua_State, function: &RegisteredFunction) {
-    // SAFETY: promised by the caller
+/// See [`stack`](super). There is a free slot, and no script is running (see `VmData::in_script`).
+pub(super) unsafe fn lua_push_callable(
+    state: *mut lua_State,
+    callable: Arc<dyn Callable>,
+) -> Result<(), InteropError> {
+    // SAFETY: promised by the caller. Userdata is aligned for pointers, and `lua_drop_callable` drops what is written to it
     unsafe {
-        lua_pushlightuserdata(state, (&raw const *function).cast_mut().cast()); // pointer
-        lua_pushcclosure(state, lua_call_function, 1); // function
+        if let Some(function) = LuaFunction::of(&*callable)
+            && function.is_from(VmData::of(state).shared())
+        {
+            lua_rawgeti(state, LUA_REGISTRYINDEX, function.key().into()); // function
+            return Ok(());
+        }
+        lua_reserve(state, 2)?;
+        let userdata = lua_newuserdatauv(state, size_of::<Arc<dyn Callable>>(), 0); // userdata
+        ptr::write(userdata.cast(), callable);
+        lua_rawgetp(
+            state,
+            LUA_REGISTRYINDEX,
+            (&raw const CALLABLE_METATABLE).cast(),
+        ); // userdata metatable
+        lua_setmetatable(state, -2); // userdata
+        lua_pushcclosure(state, lua_call_callable, 1); // function
+        Ok(())
     }
 }
 
-/// `[-?, +?, e]` Calls the [`RegisteredFunction`] its first upvalue points to. If that fails or panics, raises a string saying
-/// where in the script and why.
+/// Its address is the key of the metatable of callables in the registry.
+static CALLABLE_METATABLE: u8 = 0;
+
+/// `[-0, +0, m]` Adds the metatable [`lua_push_callable`] needs to the registry.
+///
+/// # Safety
+/// See [`stack`](super).
+pub(crate) unsafe fn lua_add_callable_metatable(state: *mut lua_State) {
+    // SAFETY: promised by the caller
+    unsafe {
+        lua_createtable(state, 0, 1); // metatable
+        lua_pushcfunction(state, lua_drop_callable); // metatable function
+        lua_raw_set_field(state, -2, "__gc"); // metatable
+        lua_rawsetp(
+            state,
+            LUA_REGISTRYINDEX,
+            (&raw const CALLABLE_METATABLE).cast(),
+        ); //
+    }
+}
+
+/// `[-?, +?, e]` Calls the [`Callable`] its first upvalue owns. If that fails or panics, raises a string saying where in the
+/// script and why.
 ///
 /// ```text
 /// Stack: arguments..  ->  results..
 /// ```
 ///
 /// # Safety
-/// Only called by Lua, as a function made by [`lua_push_function`].
-unsafe extern "C-unwind" fn lua_call_function(state: *mut lua_State) -> c_int {
-    // SAFETY: promised by the caller. Everything which needs dropping is dropped when `lua_try_call_function` returns,
-    // before the error is raised
+/// Only called by Lua, as a function made by [`lua_push_callable`].
+unsafe extern "C-unwind" fn lua_call_callable(state: *mut lua_State) -> c_int {
+    // SAFETY: promised by the caller. The upvalue isn't collected while the function runs. Everything which needs dropping is
+    // dropped when `lua_try_call` returns, before the error is raised
     unsafe {
-        match outside_script(state, |frame| lua_try_call_function(state, frame)) {
+        let callable = lua_touserdata(state, lua_upvalueindex(1)).cast::<Arc<dyn Callable>>();
+        let callable = &**callable;
+        match outside_script(state, |frame| lua_try_call(state, frame, callable)) {
             Some(results) => results,
             None => lua_error(state),
         }
     }
 }
 
-/// `[-?, +?, -]` [`lua_call_function`], returning the number of results, or `None` after replacing the stack with the error.
+/// `[-1, +0, -]` The finaliser of the userdata made by [`lua_push_callable`].
+///
+/// ```text
+/// Stack: userdata  ->
+/// ```
+///
+/// # Safety
+/// Only called by Lua, once per userdata.
+unsafe extern "C-unwind" fn lua_drop_callable(state: *mut lua_State) -> c_int {
+    // SAFETY: promised by the caller, nothing uses the userdata after this
+    unsafe {
+        let callable = lua_touserdata(state, 1).cast::<Arc<dyn Callable>>();
+        outside_script(state, |_| {
+            // panics can't unwind through Lua, and dropping what they carry can panic again
+            if let Err(panic) = catch_unwind(AssertUnwindSafe(|| ptr::drop_in_place(callable))) {
+                mem::forget(panic);
+            }
+        });
+    }
+    0
+}
+
+/// `[-?, +?, -]` Calls `callable` with everything on the stack, and returns the number of results, or `None` after replacing the
+/// stack with the error.
 ///
 /// ```text
 /// Stack: arguments..  ->  arguments.. results..  (Some)
@@ -60,18 +132,20 @@ unsafe extern "C-unwind" fn lua_call_function(state: *mut lua_State) -> c_int {
 /// ```
 ///
 /// # Safety
-/// As [`lua_call_function`], but no script is running (see `VmData::in_script`).
-unsafe fn lua_try_call_function(state: *mut lua_State, frame: Option<&Frame<'_>>) -> Option<c_int> {
-    // SAFETY: promised by the caller, the upvalue is the pointer from `lua_push_function`
+/// See [`stack`](super). The running function was called by Lua, and no script is running (see `VmData::in_script`).
+unsafe fn lua_try_call(
+    state: *mut lua_State,
+    frame: Option<&Frame<'_>>,
+    callable: &dyn Callable,
+) -> Option<c_int> {
+    // SAFETY: promised by the caller
     unsafe {
-        let function = lua_touserdata(state, lua_upvalueindex(1)).cast::<RegisteredFunction>();
-        let function = &*function;
         // panics can't unwind through Lua. Making the message is inside, as it can run code of the error's type
         let called = catch_unwind(AssertUnwindSafe(|| {
             frame
                 .ok_or(InteropError::str("no script is running"))
-                .and_then(|frame| lua_call_registered(state, function, frame))
-                .map_err(|error| format!("{}: {error}", function.name))
+                .and_then(|frame| lua_call_with_stack(state, callable, frame))
+                .map_err(|error| error.to_string())
         }));
         let message = match called {
             Ok(Ok(results)) => return Some(results),
@@ -82,18 +156,45 @@ unsafe fn lua_try_call_function(state: *mut lua_State, frame: Option<&Frame<'_>>
                     .map(String::as_str)
                     .or_else(|| panic.downcast_ref::<&str>().copied())
                     .unwrap_or("unknown reason");
-                format!("{}: panicked: {reason}", function.name)
+                format!("panicked: {reason}")
             }
         };
         lua_settop(state, 0); //
         luaL_where(state, 1); // "script.lua:1: ", or "" if not called by a script
-        lua_pushlstring(state, message.as_ptr().cast(), message.len()); // where message
-        lua_concat(state, 2); // error
+        lua_push_called_name(state); // where name
+        lua_pushlstring(state, message.as_ptr().cast(), message.len()); // where name message
+        lua_concat(state, 3); // error
         None
     }
 }
 
-/// `[-0, +?, -]` Calls `function` with everything on the stack, pushes its results and returns how many. If it fails, some
+/// `[-0, +1, m]` Pushes what the script called the running function, like `"add: "`. That is the name of the variable or field it
+/// was in, so `""` if there is none: for `pcall(add)`, `pcall` is the caller.
+///
+/// ```text
+/// Stack: ..  ->  .. name
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). The running function was called by Lua.
+unsafe fn lua_push_called_name(state: *mut lua_State) {
+    // SAFETY: promised by the caller. The name is valid while the function runs, if there is one
+    unsafe {
+        let mut info = mem::zeroed::<lua_Debug>();
+        if lua_getstack(state, 0, &mut info) != 0
+            && lua_getinfo(state, c"n".as_ptr(), &mut info) != 0
+            && !info.name.is_null()
+        {
+            lua_pushstring(state, info.name); // name
+            lua_pushstring(state, c": ".as_ptr()); // name ": "
+            lua_concat(state, 2); // name
+        } else {
+            lua_pushstring(state, c"".as_ptr()); // ""
+        }
+    }
+}
+
+/// `[-0, +?, -]` Calls `callable` with everything on the stack, pushes its results and returns how many. If it fails, some
 /// results may be left on the stack.
 ///
 /// ```text
@@ -102,15 +203,144 @@ unsafe fn lua_try_call_function(state: *mut lua_State, frame: Option<&Frame<'_>>
 ///
 /// # Safety
 /// See [`stack`](super). No script is running (see `VmData::in_script`).
-unsafe fn lua_call_registered(
+unsafe fn lua_call_with_stack(
     state: *mut lua_State,
-    function: &RegisteredFunction,
+    callable: &dyn Callable,
     frame: &Frame<'_>,
 ) -> Result<c_int, InteropError> {
     // SAFETY: promised by the caller, results are pushed above the arguments
     let (args, mut sink) = unsafe { (StackArgs::new(state), StackSink::new(state)) };
-    function.callable.call(frame, &args, &mut sink)?;
+    callable.call(frame, &args, &mut sink)?;
     sink.finish()
+}
+
+/// A Lua function lent to Rust.
+pub(super) struct StackFunction {
+    state: *mut lua_State,
+    /// Absolute
+    index: c_int,
+}
+
+impl StackFunction {
+    /// `[-0, +0, -]` The function at `index`.
+    ///
+    /// # Safety
+    /// See [`stack`](super). There is a function at `index`, which stays there while this is used. No script is running (see
+    /// `VmData::in_script`), but the VM is entered.
+    pub(super) unsafe fn new(state: *mut lua_State, index: c_int) -> Self {
+        Self {
+            state,
+            // SAFETY: promised by the caller
+            index: unsafe { lua_absindex(state, index) },
+        }
+    }
+}
+
+impl ArgFunction for StackFunction {
+    fn call(
+        &self,
+        _: &Frame<'_>,
+        args: &dyn Args,
+        sink: &mut dyn Sink,
+    ) -> Result<(), InteropError> {
+        // SAFETY: promised in `new`
+        unsafe {
+            lua_reserve(self.state, 1)?;
+            lua_pushvalue(self.state, self.index); // function
+            lua_call_value(self.state, args, LUA_MULTRET, sink) //
+        }
+    }
+
+    fn retain(&self) -> Arc<dyn Callable> {
+        // SAFETY: promised in `new`. Even a full stack, for which `lua_checkstack` fails, has some spare slots (Lua's `EXTRA_STACK`)
+        let (data, key) = unsafe {
+            lua_checkstack(self.state, 2);
+            lua_pushvalue(self.state, self.index); // function
+            let key = luaL_ref(self.state, LUA_REGISTRYINDEX); //
+            (VmData::of(self.state), key)
+        };
+        Arc::new(LuaFunction::new(data, key))
+    }
+}
+
+/// `[-0, +0, -]` Calls the function kept as `key` in the registry, see [`lua_call_value`].
+///
+/// # Safety
+/// As [`lua_call_value`]. The key is one of a function.
+pub(crate) unsafe fn lua_call_kept(
+    state: *mut lua_State,
+    key: c_int,
+    args: &dyn Args,
+    results: c_int,
+    sink: &mut dyn Sink,
+) -> Result<(), InteropError> {
+    // SAFETY: promised by the caller
+    unsafe {
+        lua_reserve(state, 1)?;
+        lua_rawgeti(state, LUA_REGISTRYINDEX, key.into()); // function
+        lua_call_value(state, args, results, sink) //
+    }
+}
+
+/// `[-1, +0, -]` Pops a function, calls it with `args`, and writes its first `results` results into `sink` (all for
+/// `LUA_MULTRET`): several as a tuple.
+///
+/// ```text
+/// Stack: .. function  ->  ..
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). There is a function on top. The VM is entered, but no script is running (see `VmData::in_script`).
+unsafe fn lua_call_value(
+    state: *mut lua_State,
+    args: &dyn Args,
+    results: c_int,
+    sink: &mut dyn Sink,
+) -> Result<(), InteropError> {
+    // SAFETY: promised by the caller
+    unsafe {
+        let first = lua_gettop(state);
+        for index in 0..args.len() {
+            // function args..
+            if let Err(error) = args.with_arg(index, &mut |arg| lua_push_arg(state, arg)) {
+                lua_settop(state, first - 1); //
+                return Err(error);
+            }
+        }
+        let len = lua_gettop(state) - first;
+        let status = VmData::of(state).run_script(|| lua_pcall(state, len, results, 0));
+        if status != LUA_OK {
+            // error
+            return Err(InteropError::string(lua_pop_error(state))); //
+        }
+        // results..
+        let len = lua_gettop(state) - first + 1;
+        // Lua may have left no room above them
+        let written = lua_reserve(state, LUA_MINSTACK).and_then(|()| match len {
+            0 => {
+                sink.unit();
+                Ok(())
+            }
+            1 => lua_with_value(state, first, &mut |arg| arg.write(sink)),
+            _ => {
+                let mut index = first;
+                sink.multiple(len as usize, &mut |list| {
+                    while index < first + len {
+                        list.push(&mut |sink| {
+                            lua_with_value(state, index, &mut |arg| arg.write(sink))
+                        })?;
+                        index += 1;
+                    }
+                    Ok(())
+                })
+            }
+        });
+        // `sink` may have pushed something above
+        for _ in 0..len {
+            lua_remove(state, first);
+        }
+        written
+    }
 }
 
 /// `[-(0..4), +(1|2), e]` Lua's `load`, always with the mode "t". Bytecode is an error: Lua doesn't verify it, so it can break
