@@ -695,7 +695,7 @@ mod test {
         for attachment in &attachments {
             callbacks.callbacks.write().insert(
                 (attachment.clone(), "on_test".to_owned()),
-                Arc::new(|_, _, _| Ok(ScriptValue::Unit)),
+                Arc::new(|_, _, _, _| Ok(())),
             );
         }
         process(world, ScriptPipelineEvent::Detached(attachments[0].clone()));

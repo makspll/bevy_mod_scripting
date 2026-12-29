@@ -380,8 +380,7 @@ impl FromArg for ReflectReference {
         let Arg::Reference(reference) = arg else {
             return Err(InteropError::mismatch::<Self>(arg.kind()));
         };
-        // SAFETY: the argument's place starts at its root's type, as `ReferenceArg::new` requires
-        Ok(unsafe { ReflectReference::new(reference.root().clone(), reference.place().clone()) })
+        Ok(reference.to_reference())
     }
 
     fn script_type() -> ScriptTypeDescriptor {

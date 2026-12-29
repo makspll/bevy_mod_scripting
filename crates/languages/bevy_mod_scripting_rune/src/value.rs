@@ -1,12 +1,12 @@
 //! Rune values crossing into Rust and back, over the call protocol: Rune values are lent to calls as [`Arg`]s
 //! (`with_value`), vectors, tuples and objects as tables, and results are written into Rune values by a [`Sink`]
-//! (`RuneSink`). Only values kept past a call (callback arguments, the state store) go through a [`ScriptValue`].
+//! (`RuneSink`). Only values kept past a call (the state store) go through a [`ScriptValue`].
 use std::{any::Any as StdAny, sync::Arc};
 
 use bevy_platform::collections::HashMap;
 
 use bevy_mod_scripting_bindings::{
-    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, Callable, EnumVariantRef, Frame, FromArg,
+    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, Callable, EnumVariantRef, Frame,
     FunctionId, InteropError, ListSink, MapSink, ReflectReference, ScriptSchema,
     ScriptTypeDescriptor, ScriptValue, Sink, SinkFill, TypeIndex,
 };
@@ -131,6 +131,10 @@ impl ArgTable for RuneList<'_> {
         self.0.len()
     }
 
+    fn is_sequence(&self) -> bool {
+        true
+    }
+
     fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         match self.0.get(index) {
             Some(value) => with_value(value, visit).map(|()| true),
@@ -233,16 +237,16 @@ struct RuneFunctionArg<'a>(&'a Function);
 impl ArgFunction for RuneFunctionArg<'_> {
     fn call(
         &self,
-        frame: &Frame<'_>,
+        _: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
     ) -> Result<(), InteropError> {
         let result = self
             .0
-            .call::<Value>(rune_args(args, frame)?)
+            .call::<Value>(rune_args(args)?)
             .into_result()
             .map_err(IntoInteropError::to_bms_error)?;
-        write_value(&result, frame, sink)
+        write_value(&result, sink)
     }
 
     fn retain(&self) -> Arc<dyn Callable> {
@@ -267,12 +271,12 @@ pub(crate) struct RuneCallable(pub(crate) SyncFunction);
 impl Callable for RuneCallable {
     fn call(
         &self,
-        frame: &Frame<'_>,
+        _: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
     ) -> Result<(), InteropError> {
-        let result = call_sync(&self.0, rune_args(args, frame)?, None)?;
-        write_value(&result, frame, sink)
+        let result = call_sync(&self.0, rune_args(args)?, None)?;
+        write_value(&result, sink)
     }
 
     fn as_any(&self) -> Option<&dyn StdAny> {
@@ -319,41 +323,19 @@ fn vm_result(
 }
 
 /// The arguments of a call from Rust as Rune values.
-fn rune_args(args: &dyn Args, frame: &Frame<'_>) -> Result<Vec<Value>, InteropError> {
+pub(crate) fn rune_args(args: &dyn Args) -> Result<Vec<Value>, InteropError> {
     let mut values = Vec::with_capacity(args.len());
     for index in 0..args.len() {
-        args.with_arg(index, &mut |arg| {
-            // SAFETY: `ScriptValue` resolves nothing
-            let value = unsafe { ScriptValue::from_arg(arg, (), frame) }?;
-            values.push(to_rune(value)?);
-            Ok(())
-        })?;
+        let mut sink = RuneSink::new();
+        args.with_arg(index, &mut |arg| arg.write(&mut sink))?;
+        values.push(sink.into_value()?);
     }
     Ok(values)
 }
 
 /// Writes a Rune value into `sink`, kept as it is (collections copied).
-fn write_value(value: &Value, frame: &Frame<'_>, sink: &mut dyn Sink) -> Result<(), InteropError> {
-    kept_value(value, frame)?.write(sink)
-}
-
-/// A Rune value kept as it is: an empty vector stays a list, which an empty table read as a map wouldn't.
-fn kept_value(value: &Value, frame: &Frame<'_>) -> Result<ScriptValue, InteropError> {
-    if value.type_hash() == <rune::runtime::Vec as TypeHash>::HASH
-        && value
-            .borrow_ref::<rune::runtime::Vec>()
-            .map_err(IntoInteropError::to_bms_error)?
-            .is_empty()
-    {
-        return Ok(ScriptValue::List(Vec::new()));
-    }
-    let mut script_value = ScriptValue::Unit;
-    with_value(value, &mut |arg| {
-        // SAFETY: `ScriptValue` resolves nothing
-        script_value = unsafe { ScriptValue::from_arg(arg, (), frame) }?;
-        Ok(())
-    })?;
-    Ok(script_value)
+pub(crate) fn write_value(value: &Value, sink: &mut dyn Sink) -> Result<(), InteropError> {
+    with_value(value, &mut |arg| arg.write(sink))
 }
 
 /// A kept value as a Rune value.
@@ -365,7 +347,9 @@ pub fn to_rune(value: ScriptValue) -> Result<Value, InteropError> {
 
 /// A Rune value read as a kept value.
 pub fn from_rune(value: &Value) -> Result<ScriptValue, InteropError> {
-    kept_value(value, &Frame::default())
+    let mut script_value = ScriptValue::Unit;
+    write_value(value, &mut script_value)?;
+    Ok(script_value)
 }
 
 /// The entries of a map, i.e. the one `import_namespace` returns, as a namespace whose functions are called with the

@@ -3,19 +3,21 @@ use std::{marker::PhantomData, sync::Arc};
 
 use bevy_app::Plugin;
 use bevy_ecs::{resource::Resource, world::WorldId};
-use bevy_mod_scripting_bindings::{InteropError, ScriptValue};
+use bevy_mod_scripting_bindings::{Args, InteropError, Sink};
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_platform::collections::HashMap;
 use parking_lot::RwLock;
 
 use crate::IntoScriptPluginParams;
 
-/// A callback function encapsulating the callback context
+/// A callback function encapsulating the callback context, called with the arguments, the script's context, the world and the
+/// sink its result is written into, as [`HandlerFn`](crate::handler::HandlerFn)
 pub type CallbackFn<P> = dyn Fn(
-        Vec<ScriptValue>,
+        &dyn Args,
         &mut <P as IntoScriptPluginParams>::C,
         WorldId,
-    ) -> Result<ScriptValue, InteropError>
+        &mut dyn Sink,
+    ) -> Result<(), InteropError>
     + Send
     + Sync
     + 'static;

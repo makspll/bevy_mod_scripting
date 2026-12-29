@@ -1,7 +1,7 @@
 //! Arguments, borrowed from the language's own values for the duration of a call.
 
 use crate::{Callable, Frame, InteropError, Sink};
-use bevy_mod_scripting_reference::ReflectBase;
+use bevy_mod_scripting_reference::{ReflectBase, ReflectReference};
 use bevy_mod_scripting_schema::{Place, TypeIndex};
 use std::{fmt, sync::Arc};
 
@@ -46,6 +46,44 @@ impl Arg<'_> {
             Arg::Function(_) => ArgKind::Function,
         }
     }
+
+    /// Writes this argument into `sink`, i.e. to pass a value of one language on to another: strings are copied, references
+    /// cloned and functions retained. A sequence ([`ArgTable::is_sequence`]) is a list (its other keys dropped), any other
+    /// table a map.
+    pub fn write(self, sink: &mut dyn Sink) -> Result<(), InteropError> {
+        match self {
+            Arg::Unit => sink.unit(),
+            Arg::Bool(value) => sink.bool(value),
+            Arg::Integer(value) => sink.integer(value),
+            Arg::Float(value) => sink.float(value),
+            Arg::Str(value) => sink.str(value),
+            Arg::Reference(reference) => sink.reference(reference.to_reference()),
+            Arg::Type(type_index) => sink.type_index(type_index),
+            Arg::Variant(type_index, variant_index) => sink.variant(type_index, variant_index),
+            Arg::Function(function) => sink.function(function.retain()),
+            Arg::Table(table) if table.is_sequence() => {
+                return sink.list(table.len(), &mut |list| {
+                    for index in 0..table.len() {
+                        list.push(&mut |sink| {
+                            if !table.with_index(index, &mut |arg| arg.write(sink))? {
+                                sink.unit();
+                            }
+                            Ok(())
+                        })?;
+                    }
+                    Ok(())
+                });
+            }
+            Arg::Table(table) => {
+                return sink.map(0, &mut |map| {
+                    table.for_each(&mut |key, value| {
+                        map.insert(&mut |sink| key.write(sink), &mut |sink| value.write(sink))
+                    })
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 impl fmt::Debug for Arg<'_> {
@@ -89,6 +127,12 @@ impl<'a> ReferenceArg<'a> {
     /// The path from the root to the value.
     pub fn place(&self) -> &'a Place {
         self.place
+    }
+
+    /// The reference, its root and place cloned.
+    pub fn to_reference(self) -> ReflectReference {
+        // SAFETY: the place starts at the root's type, promised in `new`
+        unsafe { ReflectReference::new(self.root.clone(), self.place.clone()) }
     }
 }
 
@@ -181,6 +225,11 @@ pub trait ArgTable {
     /// Whether the sequence part is empty.
     fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+    /// Whether the table is a list rather than a map, for targets keeping it as it is. Languages which tell the two apart
+    /// say so here, so that empty lists stay lists.
+    fn is_sequence(&self) -> bool {
+        !self.is_empty()
     }
     /// Calls `visit` with the sequence element at `index`; `false` if there is none.
     fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError>;

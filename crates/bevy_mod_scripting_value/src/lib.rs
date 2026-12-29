@@ -119,6 +119,10 @@ impl ArgTable for ScriptValue {
         }
     }
 
+    fn is_sequence(&self) -> bool {
+        matches!(self, ScriptValue::List(_) | ScriptValue::Tuple(_))
+    }
+
     fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {
         let (ScriptValue::List(values) | ScriptValue::Tuple(values)) = self else {
             return Ok(false);
@@ -188,56 +192,14 @@ impl Args for ScriptValueArgs<'_> {
     }
 }
 
-/// Any argument, kept as it is: strings copied, references and functions retained. A table with a sequence part is a
-/// list (its other keys dropped), any other table a map.
+/// Any argument, kept as it is, see [`Arg::write`].
 impl FromArg for ScriptValue {
     bevy_mod_scripting_call::nothing_to_resolve!();
 
-    unsafe fn from_arg(arg: Arg<'_>, _: (), frame: &Frame<'_>) -> Result<Self, InteropError> {
-        Ok(match arg {
-            Arg::Unit => ScriptValue::Unit,
-            Arg::Bool(value) => ScriptValue::Bool(value),
-            Arg::Integer(value) => ScriptValue::Integer(value),
-            Arg::Float(value) => ScriptValue::Float(value),
-            Arg::Str(value) => ScriptValue::String(Cow::Owned(value.to_owned())),
-            // SAFETY: `ReflectReference` resolves nothing
-            Arg::Reference(_) => {
-                ScriptValue::Reference(unsafe { ReflectReference::from_arg(arg, (), frame) }?)
-            }
-            Arg::Type(type_index) => ScriptValue::Type(type_index),
-            Arg::Variant(type_index, variant_index) => {
-                ScriptValue::Variant(type_index, variant_index)
-            }
-            Arg::Function(function) => ScriptValue::Function(function.retain()),
-            Arg::Table(table) if !table.is_empty() => {
-                let mut values = Vec::with_capacity(table.len());
-                for index in 0..table.len() {
-                    let found = table.with_index(index, &mut |arg| {
-                        // SAFETY: `ScriptValue` resolves nothing
-                        values.push(unsafe { Self::from_arg(arg, (), frame) }?);
-                        Ok(())
-                    })?;
-                    if !found {
-                        values.push(ScriptValue::Unit);
-                    }
-                }
-                ScriptValue::List(values)
-            }
-            Arg::Table(table) => {
-                let mut entries = Vec::new();
-                table.for_each(&mut |key, value| {
-                    // SAFETY: `ScriptValue` resolves nothing
-                    entries.push(unsafe {
-                        (
-                            Self::from_arg(key, (), frame)?,
-                            Self::from_arg(value, (), frame)?,
-                        )
-                    });
-                    Ok(())
-                })?;
-                ScriptValue::Map(entries)
-            }
-        })
+    unsafe fn from_arg(arg: Arg<'_>, _: (), _: &Frame<'_>) -> Result<Self, InteropError> {
+        let mut value = ScriptValue::Unit;
+        arg.write(&mut value)?;
+        Ok(value)
     }
 
     fn missing() -> Option<Self> {
@@ -464,6 +426,9 @@ mod test {
         let nested = ScriptValue::List(vec![
             ScriptValue::String("a".into()),
             ScriptValue::Map(vec![(ScriptValue::Bool(true), ScriptValue::Unit)]),
+            // empty ones stay what they are
+            ScriptValue::List(vec![]),
+            ScriptValue::Map(vec![]),
         ]);
         let function = ScriptValue::Function(sum.into_callable());
         let args = [nested, ScriptValue::Type(TypeIndex(7)), function];

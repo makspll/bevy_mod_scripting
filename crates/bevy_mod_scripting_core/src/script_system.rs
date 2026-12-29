@@ -40,7 +40,8 @@ use bevy_log::{debug, warn, warn_once};
 use bevy_mod_scripting_bindings::{
     AppScheduleRegistry, AppScriptCallbackRunners, AppScriptComponentRegistry, ComponentType,
     CurrentScriptAttachment, FunctionCallContext, InteropError, QueryAccess, ReflectReference,
-    ResourceType, ScriptQueryBuilder, ScriptSchema, ScriptValue, V, WorldExtensions,
+    ResourceType, ScriptQueryBuilder, ScriptSchema, ScriptValue, ScriptValueArgs, V,
+    WorldExtensions,
 };
 use bevy_mod_scripting_display::DisplayProxy;
 use bevy_mod_scripting_script::ScriptAttachment;
@@ -1260,7 +1261,7 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
         }
 
         let result = P::handle(
-            payload,
+            &ScriptValueArgs(&payload),
             &self.target_attachment,
             &state.callback_label,
             &script_context,

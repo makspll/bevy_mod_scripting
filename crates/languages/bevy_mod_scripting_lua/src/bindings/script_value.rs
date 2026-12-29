@@ -1,13 +1,12 @@
 //! Lua values crossing into Rust and back, over the call protocol: Lua values are lent to calls as [`Arg`]s
 //! (`with_value`), tables and functions as views, and results are written into Lua values by a [`Sink`] (`LuaSink`).
-//! Only values kept past a call (callback arguments, functions retained by Rust) go through a [`ScriptValue`].
 
 use std::{any::Any, cell::Cell, sync::Arc};
 
 use bevy_mod_scripting_bindings::{
-    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, Callable, EnumVariantRef, Frame, FromArg,
-    FunctionId, Functions, InteropError, ListSink, MapSink, ReflectReference, ScriptValue, Sink,
-    SinkFill, TypeIndex,
+    Arg, ArgFunction, ArgTable, ArgVisitor, Args, Bound, Callable, EnumVariantRef, Frame,
+    FunctionId, Functions, InteropError, ListSink, MapSink, ReflectReference, Sink, SinkFill,
+    TypeIndex,
 };
 use bevy_platform::collections::HashMap;
 use mlua::{AnyUserData, Function, Lua, MultiValue, Table, Value};
@@ -144,11 +143,11 @@ struct LuaFunction<'a>(&'a Function);
 impl ArgFunction for LuaFunction<'_> {
     fn call(
         &self,
-        frame: &Frame<'_>,
+        _: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
     ) -> Result<(), InteropError> {
-        call_function(self.0, frame, args, sink)
+        call_function(self.0, args, sink)
     }
 
     fn retain(&self) -> Arc<dyn Callable> {
@@ -162,11 +161,11 @@ pub(crate) struct LuaCallable(pub(crate) Function);
 impl Callable for LuaCallable {
     fn call(
         &self,
-        frame: &Frame<'_>,
+        _: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
     ) -> Result<(), InteropError> {
-        call_function(&self.0, frame, args, sink)
+        call_function(&self.0, args, sink)
     }
 
     fn as_any(&self) -> Option<&dyn Any> {
@@ -178,36 +177,26 @@ impl Callable for LuaCallable {
 /// [`Sink::multiple`]).
 fn call_function(
     function: &Function,
-    frame: &Frame<'_>,
     args: &dyn Args,
     sink: &mut dyn Sink,
 ) -> Result<(), InteropError> {
     let lua = function.weak_lua().try_upgrade().ok_or(InteropError::str(
         "the Lua state of this function was closed",
     ))?;
-    let mut values = MultiValue::with_capacity(args.len());
-    for index in 0..args.len() {
-        args.with_arg(index, &mut |arg| {
-            // SAFETY: `ScriptValue` resolves nothing
-            let value = unsafe { ScriptValue::from_arg(arg, (), frame) }?;
-            values.push_back(into_lua(&lua, value)?);
-            Ok(())
-        })?;
-    }
     let results: MultiValue = function
-        .call(values)
+        .call(lua_args(&lua, args)?)
         .map_err(IntoInteropError::to_bms_error)?;
     match results.len() {
         0 => {
             sink.unit();
             Ok(())
         }
-        1 => write_value(&results[0], frame, sink),
+        1 => write_value(&results[0], sink),
         len => {
             let mut results = results.iter();
             sink.multiple(len, &mut |list| {
                 for value in results.by_ref() {
-                    list.push(&mut |sink| write_value(value, frame, sink))?;
+                    list.push(&mut |sink| write_value(value, sink))?;
                 }
                 Ok(())
             })
@@ -215,30 +204,20 @@ fn call_function(
     }
 }
 
+/// The arguments of a call from Rust as Lua values.
+pub(crate) fn lua_args(lua: &Lua, args: &dyn Args) -> Result<MultiValue, InteropError> {
+    let mut values = MultiValue::with_capacity(args.len());
+    for index in 0..args.len() {
+        let mut sink = LuaSink::new(lua);
+        args.with_arg(index, &mut |arg| arg.write(&mut sink))?;
+        values.push_back(sink.into_value()?);
+    }
+    Ok(values)
+}
+
 /// Writes a Lua value into `sink`, kept as it is (tables copied).
-fn write_value(value: &Value, frame: &Frame<'_>, sink: &mut dyn Sink) -> Result<(), InteropError> {
-    with_value(value, &mut |arg| {
-        // SAFETY: `ScriptValue` resolves nothing
-        unsafe { ScriptValue::from_arg(arg, (), frame) }?.write(sink)
-    })
-}
-
-/// A kept value as a Lua value.
-pub(crate) fn into_lua(lua: &Lua, value: ScriptValue) -> Result<Value, InteropError> {
-    let mut sink = LuaSink::new(lua);
-    value.write(&mut sink)?;
-    sink.into_value()
-}
-
-/// A Lua value read as a kept value.
-pub(crate) fn from_lua(value: &Value) -> Result<ScriptValue, InteropError> {
-    let mut script_value = ScriptValue::Unit;
-    with_value(value, &mut |arg| {
-        // SAFETY: `ScriptValue` resolves nothing
-        script_value = unsafe { ScriptValue::from_arg(arg, (), &Frame::default()) }?;
-        Ok(())
-    })?;
-    Ok(script_value)
+pub(crate) fn write_value(value: &Value, sink: &mut dyn Sink) -> Result<(), InteropError> {
+    with_value(value, &mut |arg| arg.write(sink))
 }
 
 /// Writes values as Lua values: one, or several for [`Sink::multiple`] at the top of a function's results.
@@ -532,6 +511,8 @@ pub(crate) fn member_function(
 
 #[cfg(test)]
 mod test {
+    use bevy_mod_scripting_bindings::{FromArg, ScriptValue, ScriptValueArgs};
+
     use super::*;
 
     #[test]
@@ -553,7 +534,10 @@ mod test {
         }
         let lua = Lua::new();
         let function = lua
-            .create_function(|_, value: Value| Ok(from_lua(&value).err().map(|e| e.to_string())))
+            .create_function(|_, value: Value| {
+                let captured = write_value(&value, &mut ScriptValue::Unit);
+                Ok(captured.err().map(|e| e.to_string()))
+            })
             .unwrap();
         lua.globals().set("capture", function).unwrap();
         let echo = super::super::native::native_function(&lua, Arc::new(Echo), None).unwrap();
@@ -595,7 +579,10 @@ mod test {
             .eval()
             .unwrap();
         for value in values {
-            let back = into_lua(&lua, from_lua(&value).unwrap()).unwrap();
+            let mut kept = ScriptValue::Unit;
+            write_value(&value, &mut kept).unwrap();
+            let mut back = lua_args(&lua, &ScriptValueArgs(&[kept])).unwrap();
+            let back = back.pop_front().unwrap();
             match (&value, &back) {
                 (Value::Table(table), Value::Table(back)) => {
                     assert_eq!(table.raw_len(), back.raw_len())

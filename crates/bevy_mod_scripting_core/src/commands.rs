@@ -17,7 +17,9 @@ use bevy_ecs::{
     world::World,
 };
 use bevy_log::trace;
-use bevy_mod_scripting_bindings::{CurrentScriptAttachment, ScriptValue, WorldExtensions};
+use bevy_mod_scripting_bindings::{
+    CurrentScriptAttachment, ScriptValue, ScriptValueArgs, WorldExtensions,
+};
 use bevy_mod_scripting_display::DisplayProxy;
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_world::{WorldAccessGuard, WorldGuard};
@@ -114,8 +116,6 @@ impl<P: IntoScriptPluginParams> RunScriptCallback<P> {
     ///
     /// Assumes this context matches the attachment for the command.
     /// Does not send the error as a message, this needs to be done explicitly by the caller.
-    ///
-    /// calls [`std::mem::take`] on the arguments, to avoid cloning
     fn run_with_context(
         &mut self,
         guard: WorldGuard,
@@ -123,7 +123,7 @@ impl<P: IntoScriptPluginParams> RunScriptCallback<P> {
         script_callbacks: ScriptCallbacks<P>,
     ) -> Result<ScriptValue, ScriptError> {
         let result = P::handle(
-            std::mem::take(&mut self.args),
+            &ScriptValueArgs(&self.args),
             &self.attachment,
             &self.callback,
             &ctxt,

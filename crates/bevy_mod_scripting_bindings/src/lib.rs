@@ -30,7 +30,7 @@ pub use bevy_mod_scripting_reference::{
     ReferenceError, ReflectAllocationId, ReflectBase, ReflectReference,
 };
 pub use bevy_mod_scripting_schema::{ElementKey, FunctionId, MemberKey, Schema, Symbol, TypeIndex};
-pub use bevy_mod_scripting_value::ScriptValue;
+pub use bevy_mod_scripting_value::{ScriptValue, ScriptValueArgs};
 pub use bevy_mod_scripting_world::*;
 pub use callback_runners::*;
 pub use conversions::by_name::ByName;

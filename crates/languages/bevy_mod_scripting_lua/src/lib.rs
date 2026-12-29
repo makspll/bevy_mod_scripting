@@ -10,7 +10,7 @@ use bevy_asset::AssetPath;
 use bevy_ecs::world::{Mut, WorldId};
 use bevy_log::trace;
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::{FunctionScope, InteropError, ScriptValue, WorldExtensions};
+use bevy_mod_scripting_bindings::{Args, FunctionScope, InteropError, Sink, WorldExtensions};
 use bevy_mod_scripting_core::{
     IntoScriptPluginParams, ScriptingPlugin,
     callbacks::ScriptCallbacks,
@@ -23,10 +23,10 @@ use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use bindings::{
     reference::{in_callback, schema_of, with_frame},
-    script_value::{LuaFunctionCache, from_lua, into_lua, member_function},
+    script_value::{LuaFunctionCache, lua_args, member_function, write_value},
 };
 pub use mlua;
-use mlua::{Function, Lua, MultiValue, Value};
+use mlua::{Function, Lua, Value};
 
 /// Bindings for lua.
 pub mod bindings;
@@ -103,9 +103,10 @@ fn register_plugin_globals(lua: &mut Lua) -> Result<(), mlua::Error> {
                     callbacks.insert(
                         (attachment.clone(), callback),
                         Arc::new(
-                            move |args: Vec<ScriptValue>,
+                            move |args: &dyn Args,
                                   lua: &mut LuaContext,
-                                  world_id: WorldId| {
+                                  world_id: WorldId,
+                                  result: &mut dyn Sink| {
                                 let pre_handling_callbacks =
                                     LuaScriptingPlugin::readonly_configuration(world_id)
                                         .pre_handling_callbacks;
@@ -114,16 +115,10 @@ fn register_plugin_globals(lua: &mut Lua) -> Result<(), mlua::Error> {
                                     .iter()
                                     .try_for_each(|init| init(&attachment, lua))?;
 
-                                let args = args
-                                    .into_iter()
-                                    .map(|arg| into_lua(lua, arg))
-                                    .collect::<Result<MultiValue, _>>()?;
-
-                                from_lua(
-                                    &func
-                                        .call::<Value>(args)
-                                        .map_err(IntoInteropError::to_bms_error)?,
-                                )
+                                let out = func
+                                    .call::<Value>(lua_args(lua, args)?)
+                                    .map_err(IntoInteropError::to_bms_error)?;
+                                write_value(&out, result)
                             },
                         ),
                     )
@@ -256,12 +251,13 @@ pub fn lua_context_reload(
 #[profiling::function]
 /// The lua handler for events
 pub fn lua_handler(
-    args: Vec<ScriptValue>,
+    args: &dyn Args,
     context_key: &ScriptAttachment,
     callback_label: &CallbackLabel,
     context: &mut LuaContext,
     world_id: WorldId,
-) -> Result<ScriptValue, InteropError> {
+    result: &mut dyn Sink,
+) -> Result<(), InteropError> {
     let config = LuaScriptingPlugin::readonly_configuration(world_id);
 
     config
@@ -278,14 +274,11 @@ pub fn lua_handler(
                 context_key,
                 callback_label.as_ref()
             );
-            return Ok(ScriptValue::Unit);
+            return Ok(());
         }
     };
 
-    let input = args
-        .into_iter()
-        .map(|arg| into_lua(context, arg))
-        .collect::<Result<MultiValue, _>>()?;
+    let input = lua_args(context, args)?;
 
     let out = in_callback(|| {
         handler
@@ -293,7 +286,7 @@ pub fn lua_handler(
             .map_err(IntoInteropError::to_bms_error)
     })?;
 
-    from_lua(&out)
+    write_value(&out, result)
 }
 
 /// A trait to convert between mlua::Error and InteropError
@@ -415,7 +408,7 @@ mod test {
     #[test]
     fn allocated_values_holding_lua_values_can_be_freed_by_lua_gc() {
         use bevy_ecs::{reflect::AppTypeRegistry, world::World};
-        use bevy_mod_scripting_bindings::{ReflectReference, ScriptSchema};
+        use bevy_mod_scripting_bindings::{ReflectReference, ScriptSchema, ScriptValue};
         use bindings::reference::LuaReflectReference;
         use mlua::IntoLua;
 
@@ -436,7 +429,8 @@ mod test {
             let function = lua
                 .create_function(move |_, ()| Ok(std::sync::Arc::strong_count(&captured)))
                 .unwrap();
-            let value = from_lua(&Value::Function(function)).unwrap();
+            let mut value = ScriptValue::Unit;
+            write_value(&Value::Function(function), &mut value).unwrap();
             let reference = ReflectReference::allocated(value, &schema).unwrap();
             let userdata = LuaReflectReference(reference).into_lua(&lua).unwrap();
             lua.globals().set("held", userdata).unwrap();
