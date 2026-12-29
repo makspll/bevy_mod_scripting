@@ -1,13 +1,13 @@
 //! Calls from Lua into Rust, over the call protocol ([`Callable`]).
 //!
-//! Registered functions are raw C closures ([`native_function`]) lending their arguments straight off the stack
-//! ([`LuaArgs`]): numbers, booleans and strings without mlua, anything else through it. Arguments stay on the stack for
-//! the whole call, so the values borrowed from them can't be collected. Results are written by [`LuaReturn`].
+//! Registered functions are raw C closures (`native_function`) lending their arguments straight off the stack
+//! (`LuaArgs`): numbers, booleans and strings without mlua, anything else through it. Arguments stay on the stack for
+//! the whole call, so the values borrowed from them can't be collected. Results are written by `LuaReturn`.
 //!
 //! Lua errors are `longjmp`s (C++ exceptions on Luau), which must not skip Rust destructors. So every Lua API call which can
 //! raise runs while no Rust value with a destructor is alive in the frames it would skip: in protected mode (making
 //! function holders, through mlua's `exec_raw`, which only borrow what they push), or after every Rust value of the call is
-//! gone: results are kept as plain values ([`Ready`]) and pushed last, errors are raised last.
+//! gone: results are kept as plain values (`Ready`) and pushed last, errors are raised last.
 //!
 //! Finalizers leave tombstones: a collected function holder is marked dead, so a script finalizer running afterwards gets an
 //! error instead of a freed function.

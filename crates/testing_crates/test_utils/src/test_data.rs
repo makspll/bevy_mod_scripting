@@ -177,6 +177,7 @@ pub struct TestResourceWithVariousFields {
     pub bool: bool,
     pub vec_usize: Vec<usize>,
     pub string_map: HashMap<String, String>,
+    pub usize_map: HashMap<usize, String>,
     pub string_set: HashSet<String>,
     pub simple_type_map: HashMap<SimpleType, String>,
     /// No `ReflectFromPtr`: reached by reflection
@@ -198,6 +199,7 @@ impl TestResourceWithVariousFields {
                 (String::from("foo"), String::from("bar")),
                 (String::from("zoo"), String::from("zed")),
             ]),
+            usize_map: HashMap::default(),
             string_set: HashSet::from_iter(vec![
                 String::from("foo"),
                 String::from("bar"),

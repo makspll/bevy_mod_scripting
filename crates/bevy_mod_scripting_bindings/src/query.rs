@@ -12,14 +12,19 @@ use ::{
         entity::Entity,
         query::{QueryData, QueryState},
         reflect::{ReflectBundle, ReflectComponent, ReflectFromWorld},
-        world::{World, unsafe_world_cell::UnsafeEntityCell},
+        world::{
+            World,
+            unsafe_world_cell::{UnsafeEntityCell, UnsafeWorldCell},
+        },
     },
     bevy_reflect::{
         PartialReflect, Reflect, ReflectFromReflect, TypeRegistration, TypeRegistry,
         std_traits::ReflectDefault,
     },
 };
-use bevy_mod_scripting_call::{Arg, Frame, FromArg, IntoSink, ScriptTypeDescriptor, Sink, V};
+use bevy_mod_scripting_call::{
+    Arg, Frame, FromArg, IntoSink, ListSink, ScriptTypeDescriptor, Sink, V,
+};
 use bevy_mod_scripting_reference::ReflectReference;
 use bevy_mod_scripting_schema::{ComponentKind, Schema, TypeIndex};
 use std::{any::TypeId, sync::Arc};
@@ -697,16 +702,7 @@ impl ScriptQueryBuilder {
         this_run: Tick,
     ) -> Result<Option<ScriptQueryResult>, InteropError> {
         // Safety: the caller can read the ticks
-        let ticks = |c: &ComponentType| unsafe { entity.get_change_ticks_by_id(c.component_id()) };
-        let passes = self
-            .added
-            .iter()
-            .all(|c| ticks(c).is_some_and(|t| t.is_added(last_run, this_run)))
-            && self
-                .changed
-                .iter()
-                .all(|c| ticks(c).is_some_and(|t| t.is_changed(last_run, this_run)));
-        if !passes {
+        if !unsafe { self.passes_change_filters(entity, last_run, this_run) } {
             return Ok(None);
         }
 
@@ -732,6 +728,77 @@ impl ScriptQueryBuilder {
             entity: entity.id(),
             components,
         }))
+    }
+
+    /// Whether an entity passes the [`Self::added`] and [`Self::changed`] filters.
+    ///
+    /// # Safety
+    /// As for [`Self::result_for`]
+    unsafe fn passes_change_filters(
+        &self,
+        entity: UnsafeEntityCell,
+        last_run: Tick,
+        this_run: Tick,
+    ) -> bool {
+        // Safety: the caller can read the ticks
+        let ticks = |c: &ComponentType| unsafe { entity.get_change_ticks_by_id(c.component_id()) };
+        self.added
+            .iter()
+            .all(|c| ticks(c).is_some_and(|t| t.is_added(last_run, this_run)))
+            && self
+                .changed
+                .iter()
+                .all(|c| ticks(c).is_some_and(|t| t.is_changed(last_run, this_run)))
+    }
+
+    /// The results for `entities`, matched by the query state from [`Self::as_query_state`], as in [`Self::result_for`] but
+    /// made once scripts reach them.
+    ///
+    /// # Safety
+    /// As for [`Self::result_for`]
+    pub unsafe fn results_for(
+        &self,
+        schema: &Schema,
+        world: UnsafeWorldCell,
+        entities: impl Iterator<Item = Entity>,
+        last_run: Tick,
+        this_run: Tick,
+    ) -> Result<SystemQuery, InteropError> {
+        let components = self
+            .components
+            .iter()
+            .enumerate()
+            .map(|(index, c)| {
+                // Safety: the type and component id come from the same `ComponentType`
+                let reference = unsafe {
+                    ReflectReference::component_by_id(
+                        Entity::PLACEHOLDER,
+                        c.component_id(),
+                        c.type_id(),
+                        schema,
+                    )
+                }?;
+                Ok((
+                    reference,
+                    self.is_optional(index).then_some(c.component_id()),
+                ))
+            })
+            .collect::<Result<_, InteropError>>()?;
+        let entities = match self.added.is_empty() && self.changed.is_empty() {
+            true => entities.collect(),
+            false => entities
+                .filter(|entity| {
+                    world.get_entity(*entity).is_ok_and(|entity| {
+                        // Safety: the caller can read the ticks
+                        unsafe { self.passes_change_filters(entity, last_run, this_run) }
+                    })
+                })
+                .collect(),
+        };
+        Ok(SystemQuery(Arc::new(QueryMatches {
+            entities,
+            components,
+        })))
     }
 
     /// Adds components to the query that must be present.
@@ -824,6 +891,95 @@ pub struct ScriptQueryResult {
     pub components: Vec<Option<ReflectReference>>,
 }
 
+/// The entities matched by a query, i.e. what script systems receive for theirs. The references to their components are only
+/// made for the results scripts reach.
+#[derive(Clone, Reflect)]
+#[reflect(opaque, NoConstructor)]
+pub struct SystemQuery(Arc<QueryMatches>);
+
+struct QueryMatches {
+    entities: Vec<Entity>,
+    /// A reference to each queried component, of no entity, and the id of optional ones
+    components: Vec<(ReflectReference, Option<ComponentId>)>,
+}
+
+impl SystemQuery {
+    /// The result at `index`, `as_list` or as several values, `None` past the last one.
+    pub fn row(&self, index: usize, as_list: bool) -> Option<ScriptQueryRow> {
+        Some(ScriptQueryRow {
+            entity: *self.0.entities.get(index)?,
+            matches: self.0.clone(),
+            as_list,
+        })
+    }
+
+    /// Every result, `as_list` or as several values each.
+    pub fn rows(&self, as_list: bool) -> impl ExactSizeIterator<Item = ScriptQueryRow> + '_ {
+        self.0.entities.iter().map(move |entity| ScriptQueryRow {
+            entity: *entity,
+            matches: self.0.clone(),
+            as_list,
+        })
+    }
+}
+
+/// One result of a [`SystemQuery`]: the entity followed by the components, nil for absent optional ones. A list, or several
+/// values: `local entity, a, b = next()` in Lua, a tuple in Rune.
+pub struct ScriptQueryRow {
+    entity: Entity,
+    matches: Arc<QueryMatches>,
+    as_list: bool,
+}
+
+impl IntoSink for ScriptQueryRow {
+    type Resolved = <ScriptQueryResult as IntoSink>::Resolved;
+
+    unsafe fn resolve(schema: &Schema) -> Result<Self::Resolved, InteropError> {
+        // SAFETY: the caller's guarantee
+        unsafe { ScriptQueryResult::resolve(schema) }
+    }
+
+    unsafe fn into_sink(
+        self,
+        resolved: Self::Resolved,
+        sink: &mut dyn Sink,
+        frame: &Frame<'_>,
+    ) -> Result<(), InteropError> {
+        let entity = self.entity;
+        let components = &self.matches.components;
+        let mut fill = |list: &mut dyn ListSink| {
+            // SAFETY: the caller's guarantee
+            list.push(&mut |sink| unsafe { V(entity).into_sink(resolved, sink, frame) })?;
+            for (component, optional) in components {
+                let present = match optional {
+                    Some(id) => frame
+                        .world()?
+                        .as_unsafe_world_cell()?
+                        .get_entity(entity)
+                        .is_ok_and(|entity| entity.contains_id(*id)),
+                    None => true,
+                };
+                list.push(&mut |sink| {
+                    match component.component_of(entity).filter(|_| present) {
+                        Some(component) => sink.reference(component),
+                        None => sink.unit(),
+                    }
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        };
+        match self.as_list {
+            true => sink.list(components.len() + 1, &mut fill),
+            false => sink.multiple(components.len() + 1, &mut fill),
+        }
+    }
+
+    fn script_type() -> ScriptTypeDescriptor {
+        ScriptQueryResult::script_type()
+    }
+}
+
 impl IntoSink for ScriptQueryResult {
     type Resolved = <V<Entity> as IntoSink>::Resolved;
 
@@ -843,9 +999,9 @@ impl IntoSink for ScriptQueryResult {
         sink.list(components.len() + 1, &mut |list| {
             // SAFETY: the caller's guarantee
             list.push(&mut |sink| unsafe { V(entity).into_sink(resolved, sink, frame) })?;
-            for component in components.by_ref() {
+            for mut component in components.by_ref() {
                 list.push(&mut |sink| {
-                    match component.clone() {
+                    match component.take() {
                         Some(component) => sink.reference(component),
                         None => sink.unit(),
                     }

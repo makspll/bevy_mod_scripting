@@ -144,8 +144,9 @@ impl GetRecipients for Recipients {
             Recipients::AllContexts => script_context.first_resident_from_each_context().collect(),
             Recipients::ScriptEntity(script, entity) => {
                 let attachment = ScriptAttachment::EntityScript(*entity, script.clone());
+                // a shared context of this language also exists for scripts of the other languages
                 script_context
-                    .get_context(&attachment)
+                    .get_if_resident(&attachment)
                     .into_iter()
                     .map(|entry| (attachment.clone(), entry))
                     .collect()
@@ -153,7 +154,7 @@ impl GetRecipients for Recipients {
             Recipients::StaticScript(script) => {
                 let attachment = ScriptAttachment::StaticScript(script.clone());
                 script_context
-                    .get_context(&attachment)
+                    .get_if_resident(&attachment)
                     .into_iter()
                     .map(|entry| (attachment.clone(), entry))
                     .collect()

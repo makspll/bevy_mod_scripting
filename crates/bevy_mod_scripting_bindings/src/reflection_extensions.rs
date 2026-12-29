@@ -21,9 +21,6 @@ pub trait PartialReflectExt {
         key: Box<dyn PartialReflect>,
     ) -> Result<Option<Box<dyn PartialReflect>>, InteropError>;
 
-    /// Convert index keys to 0-indexed keys if this type is an index key.
-    fn convert_to_0_indexed_key(&mut self);
-
     /// Try to create a new instance of the concrete type from a possibly untyped reference.
     fn from_reflect_or_clone(
         reflect: &dyn PartialReflect,
@@ -123,15 +120,6 @@ impl<T: PartialReflect + ?Sized> PartialReflectExt for T {
                 Some(value),
                 "push".to_owned(),
             )),
-        }
-    }
-
-    fn convert_to_0_indexed_key(&mut self) {
-        if let Some(usize) = self
-            .try_as_reflect_mut()
-            .and_then(|r| r.downcast_mut::<usize>())
-        {
-            *usize = usize.saturating_sub(1);
         }
     }
 

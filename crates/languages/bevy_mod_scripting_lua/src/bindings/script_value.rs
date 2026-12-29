@@ -1,5 +1,5 @@
 //! Lua values crossing into Rust and back, over the call protocol: Lua values are lent to calls as [`Arg`]s
-//! ([`with_value`]), tables and functions as views, and results are written into Lua values by a [`Sink`] ([`LuaSink`]).
+//! (`with_value`), tables and functions as views, and results are written into Lua values by a [`Sink`] (`LuaSink`).
 //! Only values kept past a call (callback arguments, functions retained by Rust) go through a [`ScriptValue`].
 
 use std::{any::Any, cell::Cell, sync::Arc};
@@ -298,11 +298,25 @@ impl<'lua> LuaSink<'lua> {
     }
 
     /// The value written, nil if none was.
-    pub(crate) fn into_value(self) -> Result<Value, InteropError> {
-        match self.error {
+    pub(crate) fn into_value(mut self) -> Result<Value, InteropError> {
+        self.take_value()
+    }
+
+    /// [`Self::into_value`], leaving the sink empty for the next value.
+    fn take_value(&mut self) -> Result<Value, InteropError> {
+        let value = self.first.take();
+        match self.error.take() {
             Some(error) => Err(error),
-            None => Ok(self.first.unwrap_or(Value::Nil)),
+            None => Ok(value.unwrap_or(Value::Nil)),
         }
+    }
+
+    /// The value written by `fill`, for sinks reused for each element of a container.
+    fn fill_value(&mut self, fill: &mut SinkFill<'_>) -> Result<Value, InteropError> {
+        let filled = fill(self);
+        // taken even if `fill` failed, so nothing is left for the next element
+        let value = self.take_value();
+        filled.and(value)
     }
 
     /// The values written.
@@ -384,7 +398,7 @@ impl Sink for LuaSink<'_> {
             .create_table_with_capacity(size_hint, 0)
             .map_err(IntoInteropError::to_bms_error)?;
         fill(&mut TableFill {
-            lua: self.lua,
+            sink: LuaSink::new(self.lua),
             table: &table,
             next: 1,
         })?;
@@ -402,7 +416,7 @@ impl Sink for LuaSink<'_> {
             .create_table_with_capacity(0, size_hint)
             .map_err(IntoInteropError::to_bms_error)?;
         fill(&mut TableFill {
-            lua: self.lua,
+            sink: LuaSink::new(self.lua),
             table: &table,
             next: 1,
         })?;
@@ -419,31 +433,27 @@ impl Sink for LuaSink<'_> {
             return self.list(size_hint, fill);
         }
         self.rest.reserve(size_hint.saturating_sub(1));
-        fill(&mut Multiple(self))
+        fill(&mut Multiple {
+            sink: LuaSink::new(self.lua),
+            results: self,
+        })
     }
 }
 
 /// A table being filled by [`LuaSink::list`] or [`LuaSink::map`].
 struct TableFill<'a> {
-    lua: &'a Lua,
+    /// Reused for each key and value
+    sink: LuaSink<'a>,
     table: &'a Table,
     /// The key of the next element of a list
-    next: mlua::Integer,
-}
-
-impl TableFill<'_> {
-    fn value(&self, fill: &mut SinkFill<'_>) -> Result<Value, InteropError> {
-        let mut sink = LuaSink::new(self.lua);
-        fill(&mut sink)?;
-        sink.into_value()
-    }
+    next: usize,
 }
 
 impl ListSink for TableFill<'_> {
     fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), InteropError> {
-        let value = self.value(element)?;
+        let value = self.sink.fill_value(element)?;
         self.table
-            .raw_set(self.next, value)
+            .raw_seti(self.next, value)
             .map_err(IntoInteropError::to_bms_error)?;
         self.next += 1;
         Ok(())
@@ -456,7 +466,7 @@ impl MapSink for TableFill<'_> {
         key: &mut SinkFill<'_>,
         value: &mut SinkFill<'_>,
     ) -> Result<(), InteropError> {
-        let (key, value) = (self.value(key)?, self.value(value)?);
+        let (key, value) = (self.sink.fill_value(key)?, self.sink.fill_value(value)?);
         self.table
             .raw_set(key, value)
             .map_err(IntoInteropError::to_bms_error)
@@ -464,14 +474,16 @@ impl MapSink for TableFill<'_> {
 }
 
 /// The results of a function returning several values, each written as one more result.
-struct Multiple<'a, 'lua>(&'a mut LuaSink<'lua>);
+struct Multiple<'a, 'lua> {
+    /// Reused for each result
+    sink: LuaSink<'lua>,
+    results: &'a mut LuaSink<'lua>,
+}
 
 impl ListSink for Multiple<'_, '_> {
     fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), InteropError> {
-        let mut sink = LuaSink::new(self.0.lua);
-        element(&mut sink)?;
-        let value = sink.into_value()?;
-        self.0.push_value(value);
+        let value = self.sink.fill_value(element)?;
+        self.results.push_value(value);
         Ok(())
     }
 }

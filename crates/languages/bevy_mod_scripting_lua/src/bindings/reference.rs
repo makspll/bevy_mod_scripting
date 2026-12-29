@@ -1,6 +1,6 @@
 //! The userdata of values scripts hold: references to values in the world, types, and variants of enums. Indexing
 //! them goes through the schema, the same in every language (see [`bevy_mod_scripting_bindings::index`] and
-//! [`bevy_mod_scripting_bindings::lookup`]).
+//! [`mod@bevy_mod_scripting_bindings::lookup`]).
 
 use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_bindings::{

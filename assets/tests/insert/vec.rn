@@ -7,4 +7,9 @@ pub fn main() {
     res.vec_usize.insert(1, 42);
 
     assert!(res.vec_usize[1] == 42, "insert did not work");
+
+    let length = res.vec_usize.len();
+    assert!(catch(|| res.vec_usize.insert(-1, 42)).is_err());
+    assert!(catch(|| res.vec_usize.insert(-1.0, 42)).is_err());
+    assert!(res.vec_usize.len() == length, "an element was inserted before the first position");
 }

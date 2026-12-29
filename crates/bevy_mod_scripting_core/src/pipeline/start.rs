@@ -176,7 +176,9 @@ impl ScriptPipelineEvent {
         debug!("received detachment event: {attachment_event:?}");
         let attachment = &attachment_event;
         let mut contexts = contexts.write();
-        if let Some(Context::LoadFailed) = contexts.get_context(attachment) {
+        // detachments reach every language's pipeline, only the one the script lives in has it as a resident
+        let existing_context = contexts.get_if_resident(attachment);
+        if let Some(Context::LoadFailed) = existing_context {
             // nothing to unload
             contexts.remove_resident(attachment);
             if contexts.residents_len(attachment) == 0 {
@@ -184,8 +186,7 @@ impl ScriptPipelineEvent {
             }
             return VecDeque::default();
         }
-        contexts
-            .get_context(attachment)
+        existing_context
             .into_iter()
             .filter_map(|existing_context| {
                 // for the borrow checker

@@ -40,7 +40,7 @@ use bevy_log::{debug, warn, warn_once};
 use bevy_mod_scripting_bindings::{
     AppScheduleRegistry, AppScriptCallbackRunners, AppScriptComponentRegistry, ComponentType,
     CurrentScriptAttachment, FunctionCallContext, InteropError, QueryAccess, ReflectReference,
-    ResourceType, ScriptQueryBuilder, ScriptSchema, ScriptValue, WorldExtensions,
+    ResourceType, ScriptQueryBuilder, ScriptSchema, ScriptValue, V, WorldExtensions,
 };
 use bevy_mod_scripting_display::DisplayProxy;
 use bevy_mod_scripting_script::ScriptAttachment;
@@ -1235,23 +1235,18 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
                     }
                     ScriptSystemParam::EntityQuery { query, builder } => {
                         // Safety: the query's access is declared in `initialize`
-                        unsafe { query.iter_unchecked(world) }
-                            .filter_map(|entity| {
-                                let entity = world.get_entity(entity).ok()?;
-                                // Safety: the components with change filters are declared as read
-                                unsafe {
-                                    builder.result_for(
-                                        &script_schema.schema,
-                                        entity,
-                                        last_run,
-                                        this_run,
-                                    )
-                                }
-                                .transpose()
-                            })
-                            .map(|result| ctxt.to_script_value(result?))
-                            .collect::<Result<Vec<_>, _>>()
-                            .map(ScriptValue::List)
+                        let entities = unsafe { query.iter_unchecked(world) };
+                        // Safety: the components with change filters are declared as read
+                        unsafe {
+                            builder.results_for(
+                                &script_schema.schema,
+                                world,
+                                entities,
+                                last_run,
+                                this_run,
+                            )
+                        }
+                        .and_then(|results| ctxt.to_script_value(V(results)))
                     }
                 };
                 match value {

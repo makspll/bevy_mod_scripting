@@ -103,6 +103,19 @@ impl ReflectReference {
         })
     }
 
+    /// The whole component this reference is in, on `entity` instead: [`ReflectReference::component_by_id`] without looking
+    /// its type up again. `None` if this isn't in a component.
+    #[inline]
+    pub fn component_of(&self, entity: Entity) -> Option<Self> {
+        let ReflectBase::Component(_, component_id) = self.base else {
+            return None;
+        };
+        Some(Self {
+            base: ReflectBase::Component(entity, component_id),
+            place: self.place.to_root(),
+        })
+    }
+
     /// The resource `component_id`, whose value is of the Rust type `type_id`.
     ///
     /// # Safety

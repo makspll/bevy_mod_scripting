@@ -6,7 +6,7 @@
 //! the index protocol, which gets the name as a value.
 //!
 //! Members are looked up in the schema, the same in every language (see [`bevy_mod_scripting_bindings::index`] and
-//! [`bevy_mod_scripting_bindings::lookup`]).
+//! [`mod@bevy_mod_scripting_bindings::lookup`]).
 use std::{cmp::Ordering, collections::BTreeSet, sync::Arc};
 
 use bevy_mod_scripting_bindings::{

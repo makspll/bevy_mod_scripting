@@ -17,7 +17,7 @@ use bevy_mod_scripting_bindings::{
     EnumVariantRef, FunctionCallContext, FunctionOf, InteropError, IntoCallable, LookupOn,
     NamespaceValue, PartialReflectExt, QueuedScriptCallback, R, ReflectNoConstructor,
     ReflectReference, RegisteredFunction, ResourceType, Rest, ScriptEventType, ScriptMember,
-    ScriptQueryBuilder, ScriptQueryResult, ScriptTypeDescriptor, ScriptValue, TypeByName,
+    ScriptQueryBuilder, ScriptQueryRow, ScriptTypeDescriptor, ScriptValue, SystemQuery, TypeByName,
     TypeIndex, UnionV, V, WorldExtensions,
     construct::construct_reference,
     function::generics::{A, TypeOf, ValueOf},
@@ -34,7 +34,10 @@ use bevy_reflect::{ReflectRef, TypeInfo, TypeRegistration, Typed};
 use bevy_system_reflection::{ReflectSchedule, ReflectSystem, ReflectSystemSet};
 use std::{
     any::TypeId,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 #[allow(unused_variables, reason = "feature flags")]
@@ -1152,10 +1155,7 @@ impl ContainerFunctions {
         value: ScriptValue,
     ) -> Result<(), InteropError> {
         profiling::function_scope!("insert");
-        let mut key = container_key(ctxt, &reference, &key)?;
-        if ctxt.convert_to_0_indexed() {
-            key.convert_to_0_indexed_key();
-        }
+        let key = container_key(ctxt, &reference, &key)?;
         let element_type_id = container_type_ids(ctxt, &reference)?.1.ok_or_else(|| {
             InteropError::str("Could not get element type id. Are you trying to insert elements into a type that's not a map?")
         })?;
@@ -1205,10 +1205,7 @@ impl ContainerFunctions {
         key: ScriptValue,
     ) -> Result<Option<ReflectReference>, InteropError> {
         profiling::function_scope!("remove");
-        let mut key = container_key(ctxt, &reference, &key)?;
-        if ctxt.convert_to_0_indexed() {
-            key.convert_to_0_indexed_key();
-        }
+        let key = container_key(ctxt, &reference, &key)?;
         let removed = with_reflect_mut(ctxt.frame(), &reference, |target| {
             target.try_remove_boxed(key)
         })?;
@@ -1626,11 +1623,10 @@ impl ScriptQueryBuilder {
     fn build(
         ctxt: FunctionCallContext,
         query: V<ScriptQueryBuilder>,
-    ) -> Result<Vec<ScriptQueryResult>, InteropError> {
+    ) -> Result<Vec<ScriptQueryRow>, InteropError> {
         profiling::function_scope!("build");
         let world = ctxt.world()?;
-        let builder = query.into_inner();
-        Ok(world.query(builder)?.into())
+        Ok(world.query_lazily(&query)?.rows(true).collect())
     }
 
     /// Builds the query and iterates its results without making a list or a table for them: each call of the returned
@@ -1647,33 +1643,48 @@ impl ScriptQueryBuilder {
     fn iter(
         ctxt: FunctionCallContext,
         query: V<ScriptQueryBuilder>,
-    ) -> Result<FunctionOf<(), Option<ScriptQueryResult>>, InteropError> {
+    ) -> Result<FunctionOf<(), Option<ScriptQueryRow>>, InteropError> {
         profiling::function_scope!("iter");
-        let world = ctxt.world()?;
-        let results = Mutex::new(world.query(query.into_inner())?.into_iter());
-        // returns a tuple rather than the result's list: several values in Lua
-        let next = (move |ctxt: FunctionCallContext| -> Result<ScriptValue, InteropError> {
-            let next = results
-                .lock()
-                .map_err(|_| InteropError::str("the query iterator was poisoned"))?
-                .next();
-            let Some(result) = next else {
-                return Ok(ScriptValue::Unit);
-            };
-            let mut values = Vec::with_capacity(result.components.len() + 1);
-            values.push(ctxt.to_script_value(V(result.entity))?);
-            values.extend(
-                result
-                    .components
-                    .into_iter()
-                    .map(|c| c.map_or(ScriptValue::Unit, ScriptValue::Reference)),
-            );
-            Ok(ScriptValue::Tuple(values))
-        })
-        .into_callable();
-        next.resolve(ctxt.schema()?)?;
-        Ok(FunctionOf::new(next))
+        next_row(ctxt, ctxt.world()?.query_lazily(&query)?)
     }
+}
+
+#[script_bindings(
+    remote,
+    bms_bindings_path = "bevy_mod_scripting_bindings",
+    name = "system_query_functions",
+    core
+)]
+impl SystemQuery {
+    /// Iterates the results, from the first one each time this is called: each call of the returned function returns the
+    /// entity and the components of the next result, in the order they were added to the query (absent optional components
+    /// are nil), and nothing once there are none.
+    ///
+    /// In Lua: `for entity, a, b in query:iter() do ... end`.
+    ///
+    /// Arguments:
+    /// * `ctxt`: The function call context.
+    /// * `query`: The query a script system received.
+    /// Returns:
+    /// * `next`: The function returning the next result.
+    fn iter(
+        ctxt: FunctionCallContext,
+        query: V<SystemQuery>,
+    ) -> Result<FunctionOf<(), Option<ScriptQueryRow>>, InteropError> {
+        profiling::function_scope!("iter");
+        next_row(ctxt, query.into_inner())
+    }
+}
+
+/// The function returning the next result of `query` with each call.
+fn next_row(
+    ctxt: FunctionCallContext,
+    query: SystemQuery,
+) -> Result<FunctionOf<(), Option<ScriptQueryRow>>, InteropError> {
+    let index = AtomicUsize::new(0);
+    let next = (move || query.row(index.fetch_add(1, Ordering::Relaxed), false)).into_callable();
+    next.resolve(ctxt.schema()?)?;
+    Ok(FunctionOf::new(next))
 }
 
 #[script_bindings(
@@ -2496,8 +2507,7 @@ pub fn register_core_functions(app: &mut App) {
     // since these are much smaller and still useful if not included initially
     // perhaps people might want to include some but not all of these
 
-    #[cfg(feature = "core_functions")]
-    {
+    if cfg!(feature = "core_functions") {
         register_world_functions(world);
 
         register_value_functions(world);
@@ -2512,6 +2522,8 @@ pub fn register_core_functions(app: &mut App) {
         register_script_event_type_functions(world);
 
         register_script_query_builder_functions(world);
+
+        register_system_query_functions(world);
 
         register_reflect_schedule_functions(world);
         register_reflect_system_functions(world);
@@ -2591,12 +2603,21 @@ fn container_type_ids(
     })
 }
 
-/// `key` as a key of the container behind `reference`.
+/// `key` as a key of the container behind `reference`: a 0-based position in a list or array, or a map's key.
 fn container_key(
     ctxt: FunctionCallContext,
     reference: &ReflectReference,
     key: &ScriptValue,
 ) -> Result<Box<dyn PartialReflect>, InteropError> {
+    let is_list = with_reflect(ctxt.frame(), reference, |value| {
+        Ok(matches!(
+            value.reflect_ref(),
+            ReflectRef::List(_) | ReflectRef::Array(_)
+        ))
+    })?;
+    if is_list {
+        return Ok(Box::new(ctxt.position(key)?));
+    }
     let key_type_id = container_type_ids(ctxt, reference)?.0.ok_or_else(|| {
         InteropError::str(
             "Could not get key type id. Are you trying to index into a type that's not a map?",

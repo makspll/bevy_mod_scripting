@@ -310,6 +310,7 @@ serde_json = { workspace = true, features = ["std"] }
 members = [
     "crates/bevy_mod_scripting_core",
     "crates/languages/bevy_mod_scripting_lua",
+    "crates/languages/bevy_mod_scripting_lua2",
     "crates/languages/bevy_mod_scripting_rune",
     "crates/bevy_mod_scripting_functions",
     "crates/testing_crates/test_utils",

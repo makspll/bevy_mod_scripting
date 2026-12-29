@@ -1,4 +1,4 @@
-//! Script bindings for bevy windows: the [`Window`] component and its [`WindowResolution`].
+//! Script bindings for bevy windows: the `Window` component and its `WindowResolution`.
 
 use bevy_app::{App, Plugin};
 use bevy_ecs::component::Component;

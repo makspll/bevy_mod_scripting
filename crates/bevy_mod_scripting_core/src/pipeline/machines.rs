@@ -281,7 +281,7 @@ pub trait MachineState<P: IntoScriptPluginParams>: Send + Sync + 'static + Any {
 /// unexpectedly, it reaches this state.
 pub struct ProcessInterrupted(pub ScriptAttachment);
 
-/// A script loading state machine state, describes a script which has completed loading or reloading and has its context present within [`ScriptContext`]
+/// A script loading state machine state, describes a script which has completed loading or reloading and has its context present within [`ScriptContexts`]
 #[derive(Clone, Event)]
 pub struct LoadingCompleted(pub ScriptAttachment);
 

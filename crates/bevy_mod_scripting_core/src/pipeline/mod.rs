@@ -160,7 +160,7 @@ impl ScriptLifecycleQueue<'_, '_> {
     /// Events are released strictly in the order they arrived, an event whose asset is still loading holds back all the events behind it.
     /// This way the order in which scripts enter the pipeline does not depend on asset IO timing.
     ///
-    /// This uses a [`EventReader<T>`] underneath, meaning if you don't call this method once every frame (or every other frame).
+    /// This uses a [`MessageReader`] underneath, meaning if you don't call this method once every frame (or every other frame).
     /// You may miss events.
     pub fn get_ready(
         &mut self,

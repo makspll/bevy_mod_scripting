@@ -86,6 +86,16 @@ impl<'s> FunctionCallContext<'s> {
         boxed.ok_or(InteropError::str("value not lent"))
     }
 
+    /// `key` as a 0-based position in a list or array, the same as for `v[key]`.
+    pub fn position(&self, key: &ScriptValue) -> Result<usize, InteropError> {
+        let mut position = None;
+        key.with_arg(&mut |arg| {
+            position = Some(super::lookup::position(self.frame, arg)?);
+            Ok(())
+        })?;
+        position.ok_or(InteropError::str("value not lent"))
+    }
+
     /// Allocates `value` for scripts, made concrete first if it's a dynamic stand-in (a `DynamicStruct`).
     pub fn allocate(
         &self,

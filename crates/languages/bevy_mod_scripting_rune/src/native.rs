@@ -1,5 +1,5 @@
 //! Calls between Rune and BMS over the call protocol: the frame calls run in, and Rune values lent to calls as their
-//! arguments, see [`RuneArgs`].
+//! arguments, see `RuneArgs`.
 #![allow(unsafe_code)]
 
 use bevy_mod_scripting_asset::Language;

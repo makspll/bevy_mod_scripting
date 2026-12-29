@@ -1,6 +1,6 @@
 //! Rune values crossing into Rust and back, over the call protocol: Rune values are lent to calls as [`Arg`]s
-//! ([`with_value`]), vectors, tuples and objects as tables, and results are written into Rune values by a [`Sink`]
-//! ([`RuneSink`]). Only values kept past a call (callback arguments, the state store) go through a [`ScriptValue`].
+//! (`with_value`), vectors, tuples and objects as tables, and results are written into Rune values by a [`Sink`]
+//! (`RuneSink`). Only values kept past a call (callback arguments, the state store) go through a [`ScriptValue`].
 use std::{any::Any as StdAny, sync::Arc};
 
 use bevy_platform::collections::HashMap;

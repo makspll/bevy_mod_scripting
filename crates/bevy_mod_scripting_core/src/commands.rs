@@ -73,7 +73,7 @@ impl<P: IntoScriptPluginParams> RunScriptCallback<P> {
 
     /// Sets the handler to be called after the callback is finished running.
     /// It will be triggered at the very end of the handling process, including after triggering the error event.
-    /// Only applies when used as a command, or via the [`Self::run`] method.
+    /// Only applies when used as a command.
     pub fn with_post_callback_handler(
         mut self,
         handler: fn(

@@ -27,7 +27,9 @@ pub struct Place {
     schema: SchemaId,
     root_type: TypeIndex,
     end_type: TypeIndex,
-    segments: SmallVec<[Segment; 3]>,
+    /// One is kept inline: most places are a root or a field reached by offset, and more make references larger than the
+    /// 128 bytes moved without calling `memcpy`
+    segments: SmallVec<[Segment; 1]>,
     readable: bool,
     writable: bool,
 }
@@ -138,6 +140,19 @@ impl Place {
             schema: schema.id(),
             root_type,
             end_type: root_type,
+            segments: SmallVec::new(),
+            readable: true,
+            writable: true,
+        }
+    }
+
+    /// The place of the whole root value this place goes on from.
+    #[inline]
+    pub fn to_root(&self) -> Self {
+        Self {
+            schema: self.schema,
+            root_type: self.root_type,
+            end_type: self.root_type,
             segments: SmallVec::new(),
             readable: true,
             writable: true,

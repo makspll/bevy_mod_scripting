@@ -161,22 +161,24 @@ fn element_key(
         return Err(InteropError::string(format!("no member {key:?}")));
     };
     let Some(key_type) = access.key_type else {
-        let position = match key {
-            Arg::Integer(position) => position,
-            Arg::Float(position) if position.fract() == 0.0 => position as i64,
-            _ => return Err(InteropError::mismatch::<usize>(key.kind())),
-        };
-        let first = frame.one_indexed() as i64;
-        return position
-            .checked_sub(first)
-            .and_then(|position| usize::try_from(position).ok())
-            .map(ElementKey::Position)
-            .ok_or_else(|| {
-                InteropError::invalid_index(position, format!("positions start at {first}"))
-            });
+        return position(frame, key).map(ElementKey::Position);
     };
     let key = frame.reprs()?.boxed(frame, key_type, key)?;
     Ok(ElementKey::Key(Arc::from(key)))
+}
+
+/// `key` as a 0-based position in a list or array, counted from 1 if the frame's language does.
+pub(crate) fn position(frame: &Frame<'_>, key: Arg<'_>) -> Result<usize, InteropError> {
+    let position = match key {
+        Arg::Integer(position) => position,
+        Arg::Float(position) if position.fract() == 0.0 => position as i64,
+        _ => return Err(InteropError::mismatch::<usize>(key.kind())),
+    };
+    let first = frame.one_indexed() as i64;
+    position
+        .checked_sub(first)
+        .and_then(|position| usize::try_from(position).ok())
+        .ok_or_else(|| InteropError::invalid_index(position, format!("positions start at {first}")))
 }
 
 impl ScriptSchema {

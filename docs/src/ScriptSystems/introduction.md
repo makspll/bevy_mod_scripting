@@ -111,13 +111,13 @@ bms.system_builder("my_system")
 ```
 
 will create a system which calls the specified callback `my_system` with 2 arguments:
-- The results of the query, each a list of the entity followed by the components in the order they were added: `{entity, a, b}`
+- The query, whose `iter` goes over its results: the entity, then the components in the order they were added. References to components are only made for the results you reach, so stopping early is cheap
 - A reference to `ResourceA`
 
 ```lua
-function my_system(results, resource_a)
-    for _, result in ipairs(results) do
-        local entity, a, b = result[1], result[2], result[3]
+---@param query bms.SystemQuery
+function my_system(query, resource_a)
+    for entity, a, b in query:iter() do
     end
 end
 ```

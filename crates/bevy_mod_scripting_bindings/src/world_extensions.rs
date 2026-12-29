@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     DynamicComponent, DynamicComponentInfo, SCRIPT_NAMESPACE_PREFIX, ScriptEvent, ScriptEventType,
-    ScriptNamedSet, ScriptQueryBuilder, ScriptQueryResult, ScriptSystemSetRegistry,
+    ScriptNamedSet, ScriptQueryBuilder, ScriptQueryResult, ScriptSystemSetRegistry, SystemQuery,
     error::InteropError, reflection_extensions::PartialReflectExt, script_path,
     validate_script_namespace_and_name,
 };
@@ -67,6 +67,9 @@ pub trait WorldExtensions {
     /// Runs a query and returns matching entities and component references.
     fn query(&self, query: ScriptQueryBuilder)
     -> Result<VecDeque<ScriptQueryResult>, InteropError>;
+
+    /// [`WorldExtensions::query`], only making the component references of the results scripts reach.
+    fn query_lazily(&self, query: &ScriptQueryBuilder) -> Result<SystemQuery, InteropError>;
 
     /// Inserts a component value (possibly dynamic) into an entity.
     fn insert_component(
@@ -409,6 +412,21 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
                     unsafe { query.result_for(schema, entity, last_run, this_run) }.transpose()
                 })
                 .collect()
+        })?
+    }
+
+    fn query_lazily(&self, query: &ScriptQueryBuilder) -> Result<SystemQuery, InteropError> {
+        let script_schema = self.script_schema()?;
+        self.with_world_mut(|world| {
+            let mut built_query =
+                query.as_query_state::<Entity>(world, crate::QueryAccess::MatchOnly);
+            let (last_run, this_run) = (world.last_change_tick(), world.read_change_tick());
+            let world = world.as_unsafe_world_cell_readonly();
+            // Safety: we have exclusive access to the world, and only read it
+            unsafe {
+                let entities = built_query.iter_unchecked(world);
+                query.results_for(&script_schema.schema, world, entities, last_run, this_run)
+            }
         })?
     }
 
