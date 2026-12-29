@@ -51,6 +51,49 @@ pub(crate) unsafe fn lua_with_value(
     }
 }
 
+/// `[-1, +0, -]` Pops a value, and writes it into `sink`.
+///
+/// ```text
+/// Stack: .. value  ->  ..
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). There is a value on top, and `sink` doesn't use this stack.
+pub(crate) unsafe fn lua_pop_value(
+    state: *mut lua_State,
+    sink: &mut dyn Sink,
+) -> Result<(), InteropError> {
+    // SAFETY: promised by the caller
+    unsafe {
+        let written = lua_with_value(state, -1, &mut |arg| arg.write(sink));
+        lua_pop(state, 1);
+        written
+    }
+}
+
+/// `[-0, +1, -]` Pushes `value`. If it can't be passed to Lua, there may be nothing or part of it on the stack.
+///
+/// ```text
+/// Stack: ..  ->  .. value
+/// ```
+///
+/// # Safety
+/// See [`stack`](super), but there may be no free slots. No script is running (see `VmData::in_script`).
+pub(crate) unsafe fn lua_push_value(
+    state: *mut lua_State,
+    value: Arg<'_>,
+) -> Result<(), InteropError> {
+    // SAFETY: promised by the caller, `lua_checkstack` returns 0 instead of raising an error
+    let mut sink = unsafe {
+        if lua_checkstack(state, 1) == 0 {
+            return Err(InteropError::str("too many values on the Lua stack"));
+        }
+        StackSink::new(state)
+    };
+    value.write(&mut sink)?;
+    sink.finish().map(|_| ())
+}
+
 /// The arguments of the running function: the first `len` values of its stack.
 pub(crate) struct StackArgs {
     state: *mut lua_State,
@@ -101,7 +144,7 @@ impl StackSink {
     /// `[-0, +0, -]` Pushes results on top of what is on the stack now.
     ///
     /// # Safety
-    /// See [`stack`](super). No script is running (see `Memory::in_script`), so that pushing can't raise an error. What is on
+    /// See [`stack`](super). No script is running (see `VmData::in_script`), so that pushing can't raise an error. What is on
     /// the stack now stays there while the sink is used.
     pub(crate) unsafe fn new(state: *mut lua_State) -> Self {
         Self {
@@ -128,7 +171,7 @@ impl StackSink {
 }
 
 fn unsupported(kind: &str) -> InteropError {
-    InteropError::string(format!("{kind} can't be returned to Lua yet"))
+    InteropError::string(format!("{kind} can't be passed to Lua yet"))
 }
 
 impl Sink for StackSink {

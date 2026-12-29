@@ -31,7 +31,7 @@
 //!
 //! - An error jumps straight to the closest protected call, without dropping anything: no caller in between may have
 //!   something to drop.
-//! - `m` errors only happen while a script runs, see `Memory::in_script` in the `vm` module. Rust code running outside of
+//! - `m` errors only happen while a script runs, see `VmData::in_script` in the `vm` module. Rust code running outside of
 //!   scripts can treat `m` as `-`.
 //! - Only absolute indices (from 1, the bottom) stay the same when something is pushed. Relative ones (from -1, the top) are
 //!   resolved before a function pushes anything.

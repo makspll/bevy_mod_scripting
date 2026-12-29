@@ -6,9 +6,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::{InteropError, RegisteredFunction, WorldExtensions};
-use bevy_mod_scripting_world::ThreadWorldContainer;
+use bevy_mod_scripting_bindings::{Frame, InteropError, RegisteredFunction};
 use mlua_sys::*;
 
 use super::{
@@ -47,7 +45,7 @@ unsafe extern "C-unwind" fn lua_call_function(state: *mut lua_State) -> c_int {
     // SAFETY: promised by the caller. Everything which needs dropping is dropped when `lua_try_call_function` returns,
     // before the error is raised
     unsafe {
-        match outside_script(state, || lua_try_call_function(state)) {
+        match outside_script(state, |frame| lua_try_call_function(state, frame)) {
             Some(results) => results,
             None => lua_error(state),
         }
@@ -62,15 +60,17 @@ unsafe extern "C-unwind" fn lua_call_function(state: *mut lua_State) -> c_int {
 /// ```
 ///
 /// # Safety
-/// As [`lua_call_function`], but no script is running (see `Memory::in_script`).
-unsafe fn lua_try_call_function(state: *mut lua_State) -> Option<c_int> {
+/// As [`lua_call_function`], but no script is running (see `VmData::in_script`).
+unsafe fn lua_try_call_function(state: *mut lua_State, frame: Option<&Frame<'_>>) -> Option<c_int> {
     // SAFETY: promised by the caller, the upvalue is the pointer from `lua_push_function`
     unsafe {
         let function = lua_touserdata(state, lua_upvalueindex(1)).cast::<RegisteredFunction>();
         let function = &*function;
         // panics can't unwind through Lua. Making the message is inside, as it can run code of the error's type
         let called = catch_unwind(AssertUnwindSafe(|| {
-            lua_call_registered(state, function)
+            frame
+                .ok_or(InteropError::str("no script is running"))
+                .and_then(|frame| lua_call_registered(state, function, frame))
                 .map_err(|error| format!("{}: {error}", function.name))
         }));
         let message = match called {
@@ -101,17 +101,15 @@ unsafe fn lua_try_call_function(state: *mut lua_State) -> Option<c_int> {
 /// ```
 ///
 /// # Safety
-/// See [`stack`](super). No script is running (see `Memory::in_script`).
+/// See [`stack`](super). No script is running (see `VmData::in_script`).
 unsafe fn lua_call_registered(
     state: *mut lua_State,
     function: &RegisteredFunction,
+    frame: &Frame<'_>,
 ) -> Result<c_int, InteropError> {
-    let world = ThreadWorldContainer::try_get_context()?.world;
-    let schema = world.script_schema()?;
-    let frame = schema.frame(world.clone(), Language::Lua)?;
     // SAFETY: promised by the caller, results are pushed above the arguments
     let (args, mut sink) = unsafe { (StackArgs::new(state), StackSink::new(state)) };
-    function.callable.call(&frame, &args, &mut sink)?;
+    function.callable.call(frame, &args, &mut sink)?;
     sink.finish()
 }
 

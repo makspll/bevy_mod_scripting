@@ -5,7 +5,10 @@ use std::{
     slice,
 };
 
+use bevy_mod_scripting_bindings::{Args, InteropError};
 use mlua_sys::*;
+
+use super::{table::lua_raw_get_field, value::lua_push_value};
 
 /// `[-0, +(0|1), -]` Runs Lua source code. Returns `LUA_OK`, or the kind of error after pushing the error. Bytecode is an
 /// error: Lua doesn't verify it, so it can break memory safety.
@@ -25,6 +28,42 @@ pub(crate) unsafe fn lua_run_source(state: *mut lua_State, name: &CStr, source: 
             LUA_OK => lua_pcall(state, 0, 0, 0), // chunk  ->  (nothing) or error
             status => status,                    // error
         }
+    }
+}
+
+/// `[-0, +(0|1+n), -]` Pushes the global function `name` and its `n` arguments, ready for `lua_pcall`, and returns `n`. Pushes
+/// nothing if there is no such function (`None`), or an argument can't be passed to Lua.
+///
+/// ```text
+/// Stack: ..  ->  .. function args..  (Some)
+///            ->  ..                  (None or an error)
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). No script is running (see `VmData::in_script`).
+pub(crate) unsafe fn lua_push_call(
+    state: *mut lua_State,
+    name: &str,
+    args: &dyn Args,
+) -> Result<Option<c_int>, InteropError> {
+    // SAFETY: promised by the caller
+    unsafe {
+        let top = lua_gettop(state);
+        lua_rawgeti(state, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS); // script
+        let kind = lua_raw_get_field(state, -1, name); // script function
+        lua_remove(state, -2); // function
+        if kind != LUA_TFUNCTION {
+            lua_settop(state, top); //
+            return Ok(None);
+        }
+        for index in 0..args.len() {
+            if let Err(error) = args.with_arg(index, &mut |arg| lua_push_value(state, arg)) {
+                lua_settop(state, top); //
+                return Err(error);
+            }
+            // function args..
+        }
+        Ok(Some(lua_gettop(state) - top - 1))
     }
 }
 

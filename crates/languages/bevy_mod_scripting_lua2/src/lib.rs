@@ -1,5 +1,5 @@
-//! Lua integration for bevy_mod_scripting, on `mlua-sys`. A draft: scripts load and can call the builtin functions
-//! with nil, booleans, numbers and strings. Anything else, and calling scripts, is an error for now.
+//! Lua integration for bevy_mod_scripting, on `mlua-sys`. A draft: scripts and the builtin functions can call each
+//! other with nil, booleans, numbers and strings. Anything else is an error for now.
 #![cfg(feature = "lua54")]
 
 mod globals;
@@ -12,7 +12,7 @@ pub use vm::LuaVM;
 use bevy_app::{App, Plugin};
 use bevy_ecs::world::WorldId;
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::{InteropError, ScriptValue, WorldExtensions};
+use bevy_mod_scripting_bindings::{Args, InteropError, Sink, WorldExtensions};
 use bevy_mod_scripting_core::{
     IntoScriptPluginParams, ScriptingPlugin,
     config::{GetPluginThreadConfig, ScriptingPluginConfiguration},
@@ -120,16 +120,20 @@ fn reload(
     vm.exec(&name, content)
 }
 
+/// Calls the script's global function named like the callback, if it has one.
 fn handle(
-    _args: Vec<ScriptValue>,
-    _attachment: &ScriptAttachment,
-    _callback: &CallbackLabel,
-    _vm: &mut LuaVM,
-    _world_id: WorldId,
-) -> Result<ScriptValue, InteropError> {
-    Err(InteropError::str(
-        "bevy_mod_scripting_lua2: calling a script is not implemented yet",
-    ))
+    args: &dyn Args,
+    attachment: &ScriptAttachment,
+    callback: &CallbackLabel,
+    vm: &mut LuaVM,
+    world_id: WorldId,
+    result: &mut dyn Sink,
+) -> Result<(), InteropError> {
+    let config = LuaScriptingPlugin::readonly_configuration(world_id);
+    for initialize in config.pre_handling_callbacks {
+        initialize(attachment, vm)?;
+    }
+    vm.call(callback.as_ref(), args, result)
 }
 
 #[cfg(test)]
@@ -137,7 +141,8 @@ mod test {
     use bevy_app::TaskPoolPlugin;
     use bevy_asset::{AssetPlugin, Handle};
     use bevy_mod_scripting_bindings::{
-        CurrentScriptAttachment, FunctionScope, RegisteredFunction, ScriptSchema,
+        CurrentScriptAttachment, FunctionScope, RegisteredFunction, ScriptSchema, ScriptValue,
+        ScriptValueArgs,
     };
     use bevy_mod_scripting_core::context::ScriptingLoader;
     use bevy_mod_scripting_world::WorldGuard;
@@ -185,7 +190,7 @@ mod test {
 
         let calls = r#"
             assert(add(1, 2) == 3 and coroutine.wrap(add)(1, 2) == 3)
-            for _, value in ipairs({ false, 1, 1.5, "text", "" }) do
+            for _, value in ipairs({ false, 1, 1.5, "a\0b", "" }) do
                 assert(echo(value) == value and math.type(echo(value)) == math.type(value))
             end
             assert(echo(nil) == nil)
@@ -206,6 +211,51 @@ mod test {
             end)
         "#;
         reload(calls, &mut vm).unwrap();
+
+        let call = |name: &str, args: Vec<ScriptValue>, vm: &mut LuaVM| {
+            let callback = CallbackLabel::from(name);
+            WorldGuard::with_existing_static_guard(guard.clone(), |world| {
+                let (args, mut result) = (ScriptValueArgs(&args), ScriptValue::Unit);
+                handle(&args, &attachment, &callback, vm, world.id(), &mut result)?;
+                Ok::<_, InteropError>(result)
+            })
+        };
+        let callbacks = r#"
+            function on_sum(...)
+                local sum = 0
+                for _, value in ipairs({ ... }) do sum = add(sum, value) end
+                return sum, "ignored"
+            end
+            function on_error() error("oops") end
+            function on_table() return {} end
+            on_number = 1
+        "#;
+        reload(callbacks, &mut vm).unwrap();
+        // more arguments than Lua has room for by default
+        let result = call("on_sum", vec![ScriptValue::Integer(2); 100], &mut vm);
+        assert!(matches!(result, Ok(ScriptValue::Integer(200))));
+        for not_a_function in ["on_missing", "on_number"] {
+            let result = call(not_a_function, vec![], &mut vm);
+            assert!(matches!(result, Ok(ScriptValue::Unit)));
+        }
+        let list = ScriptValue::List(vec![]);
+        for (name, args, expected) in [
+            ("on_error", vec![], "oops"),
+            (
+                "on_table",
+                vec![],
+                "a Lua table can't be passed to Rust yet",
+            ),
+            (
+                "on_sum",
+                vec![ScriptValue::Unit, list],
+                "a list can't be passed to Lua yet",
+            ),
+        ] {
+            let error = call(name, args, &mut vm).unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+            assert_eq!(vm.stack_len(), 0);
+        }
 
         // functions can go over the limit, the script fails at its next allocation
         vm.set_memory_limit(Some(MB));
