@@ -4,6 +4,7 @@
 //! - [`call`]: running code, and its errors
 //! - [`globals`]: building the global table of scripts
 //! - [`functions`]: functions called by Lua, and Lua's called by Rust
+//! - [`types`]: types and enum variants
 //! - [`value`]: values crossing between Rust and the stack
 //!
 //! They all start with `lua_`, like Lua's own. Lua's don't have underscores after that: `lua_rawget` is Lua's,
@@ -40,4 +41,5 @@ pub(crate) mod call;
 pub(crate) mod functions;
 pub(crate) mod globals;
 pub(crate) mod table;
+pub(crate) mod types;
 pub(crate) mod value;

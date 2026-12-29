@@ -4,8 +4,8 @@ use std::{any::Any, ffi::c_int, sync::Arc};
 
 use bevy_ecs::world::WorldId;
 use bevy_mod_scripting_bindings::{
-    Args, Callable, CurrentScriptAttachment, Frame, FunctionCallContext, InteropError, Sink,
-    WorldExtensions,
+    Args, Bound, Callable, CurrentScriptAttachment, Frame, FunctionCallContext, InteropError, Sink,
+    WorldExtensions, call_bound,
 };
 use bevy_mod_scripting_core::{
     callbacks::ScriptCallbacks,
@@ -154,6 +154,29 @@ impl Callable for LuaFunction {
 impl Drop for LuaFunction {
     fn drop(&mut self) {
         self.vm.release(self.key);
+    }
+}
+
+/// A function of the schema which gets the type it was found on first: `Vec3.new{..}` calls `new(Vec3, {..})`.
+pub(crate) struct BoundFunction {
+    function: Arc<dyn Callable>,
+    bound: Bound,
+}
+
+impl BoundFunction {
+    pub(crate) fn new(function: Arc<dyn Callable>, bound: Bound) -> Self {
+        Self { function, bound }
+    }
+}
+
+impl Callable for BoundFunction {
+    fn call(
+        &self,
+        frame: &Frame<'_>,
+        args: &dyn Args,
+        sink: &mut dyn Sink,
+    ) -> Result<(), InteropError> {
+        call_bound(&*self.function, frame, self.bound, args, sink)
     }
 }
 

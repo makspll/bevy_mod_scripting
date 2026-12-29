@@ -22,6 +22,7 @@ use crate::{
         call::{lua_pop_error, lua_push_call, lua_run_source},
         functions::lua_add_callable_metatable,
         globals::{lua_install_globals, lua_set_script_global},
+        types::lua_add_types,
         value::{LuaValue, lua_pop_value, lua_push},
     },
 };
@@ -59,7 +60,10 @@ impl LuaVM {
             return Err(InteropError::string(format!("Lua has no global `{name}`")));
         }
         // SAFETY: the state is open
-        unsafe { lua_add_callable_metatable(state) };
+        unsafe {
+            lua_add_callable_metatable(state);
+            lua_add_types(state);
+        }
         Ok(vm)
     }
 

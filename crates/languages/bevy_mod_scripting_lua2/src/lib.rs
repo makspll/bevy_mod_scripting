@@ -160,13 +160,14 @@ fn pre_handle(
 
 #[cfg(test)]
 mod test {
-    use std::sync::Arc;
+    use std::{any::TypeId, sync::Arc};
 
     use bevy_app::TaskPoolPlugin;
     use bevy_asset::{AssetPlugin, Handle};
     use bevy_mod_scripting_bindings::{
-        Arg, Callable, CurrentScriptAttachment, Frame, FunctionCallContext, RegisteredFunction,
-        Rest, ScriptSchema, ScriptValue, ScriptValueArgs, builtins::builtins,
+        Arg, Callable, CurrentScriptAttachment, EnumVariantRef, Frame, FunctionCallContext,
+        FunctionGroup, Receiver, RegisteredFunction, Rest, ScriptSchema, ScriptValue,
+        ScriptValueArgs, TypeIndex, builtins::builtins,
     };
     use bevy_mod_scripting_core::{
         callbacks::ScriptCallbacks, context::ScriptingLoader, handler::ScriptingHandler,
@@ -179,6 +180,9 @@ mod test {
 
     const MB: usize = 1024 * 1024;
 
+    enum OnTypes {}
+    enum OnVariants {}
+
     fn app(functions: impl IntoIterator<Item = RegisteredFunction>) -> App {
         let mut app = App::new();
         app.add_plugins((
@@ -189,7 +193,20 @@ mod test {
                 ..Default::default()
             },
         ));
+        app.register_type::<Option<i64>>();
         app.finish();
+        for (marker, receiver) in [
+            (TypeId::of::<OnTypes>(), Receiver::Type),
+            (TypeId::of::<OnVariants>(), Receiver::Variant),
+        ] {
+            let group = FunctionGroup {
+                name: "test".into(),
+                receiver,
+                applies_to: None,
+                docs: None,
+            };
+            ScriptSchema::register_group(app.world_mut(), marker, group).unwrap();
+        }
         for function in builtins().into_iter().chain(functions) {
             ScriptSchema::register_function(app.world_mut(), function).unwrap();
         }
@@ -221,6 +238,21 @@ mod test {
                 ScriptValue::Map(entries.collect())
             }),
             RegisteredFunction::new(builtin, "adder", adder),
+            RegisteredFunction::new(
+                FunctionScope::OnType(TypeId::of::<Option<i64>>()),
+                "double",
+                |a: i64| a * 2,
+            ),
+            RegisteredFunction::new(
+                FunctionScope::Group(TypeId::of::<OnTypes>()),
+                "itself",
+                |itself: TypeIndex, value: i64| (itself, value),
+            ),
+            RegisteredFunction::new(
+                FunctionScope::Group(TypeId::of::<OnVariants>()),
+                "itself",
+                |itself: EnumVariantRef, value: i64| (itself, value),
+            ),
         ]);
 
         let attachment = ScriptAttachment::StaticScript(Handle::default());
@@ -287,6 +319,19 @@ mod test {
             assert(echo(adder(1))(2) == 3)
             check_error("i64", adder(1), "x")
             for i = 1, 10000 do adder(i) end
+
+            local Option = import_namespace("core")["Option<i64>"]
+            assert(Option == import_namespace("core")["Option<i64>"] and echo(Option) == Option)
+            assert(echo({ Option.None })[1] == Option.None and Option.None ~= Option.Some)
+            assert(Option.double(2) == 4)
+            for _, value in ipairs({ Option, Option.Some }) do
+                local itself, two = value.itself(2)
+                assert(itself == value and two == 2)
+            end
+            check_error('no member "doubel" on ', function() Option.doubel(2) end)
+            check_error('no member "double" on ', function() Option.None.double(2) end)
+            check_error("itself: expected 2 arguments", function() Option.itself() end)
+            assert(getmetatable(Option) == false and tostring(Option):find("Option<", 1, true))
         "#;
         reload(calls, &mut vm).unwrap();
 

@@ -1,4 +1,4 @@
-//! Values crossing between Rust and the stack, over the call protocol. References, types and enum variants are errors for now.
+//! Values crossing between Rust and the stack, over the call protocol. References are errors for now.
 //!
 //! Rust can write to a stack while it reads from it: `Arg::write` copies a table by visiting each element, and pushing what it
 //! becomes. So what a read keeps on the stack while visiting is removed from where it is, not popped: there can be results above.
@@ -10,14 +10,15 @@ use std::{
 };
 
 use bevy_mod_scripting_bindings::{
-    Arg, ArgVisitor, Args, Callable, InteropError, ListSink, MapSink, ReflectReference, Sink,
-    SinkFill, TypeIndex,
+    Arg, ArgVisitor, Args, Bound, Callable, EnumVariantRef, InteropError, ListSink, MapSink,
+    ReflectReference, Sink, SinkFill, TypeIndex,
 };
 use mlua_sys::*;
 
 use super::{
     functions::{StackFunction, lua_push_callable},
     table::{StackTable, TableFill, lua_reserve},
+    types::{lua_push_type, lua_to_type},
 };
 
 /// `[-0, +0, -]` Lends the value at `index` to `visit`. Strings are borrowed from Lua, which keeps them as long as they are on
@@ -66,6 +67,9 @@ pub(super) unsafe fn lua_with_nested_value(
             LUA_TTABLE => visit(Arg::Table(&StackTable::new(state, index, depth)?)),
             LUA_TFUNCTION => visit(Arg::Function(&StackFunction::new(state, index))),
             other => {
+                if let Some(value) = lua_to_type(state, index)? {
+                    return visit(value.arg());
+                }
                 let kind = CStr::from_ptr(lua_typename(state, other)).to_string_lossy();
                 Err(InteropError::string(format!(
                     "a Lua {kind} can't be passed to Rust yet"
@@ -104,8 +108,10 @@ pub(crate) enum LuaValue<'a> {
     Number(f64),
     /// Copied by Lua
     String(&'a str),
-    /// Owned by Lua from then on, see [`lua_push_callable`]
+    /// Rust functions are owned by Lua from then on, Lua's are pushed as themselves, see [`lua_push_callable`]
     Function(Arc<dyn Callable>),
+    /// A type or a variant, see [`lua_push_type`]
+    Type(Bound),
 }
 
 /// `[-0, +1, -]` Pushes `value`, or nothing if that fails.
@@ -132,6 +138,7 @@ pub(crate) unsafe fn lua_push(
                 lua_pushlstring(state, value.as_ptr().cast(), value.len());
             }
             LuaValue::Function(function) => lua_push_callable(state, function)?,
+            LuaValue::Type(value) => lua_push_type(state, value)?,
         }
     }
     Ok(())
@@ -316,12 +323,15 @@ impl Sink for StackSink {
         self.unsupported("a reference");
     }
 
-    fn type_index(&mut self, _: TypeIndex) {
-        self.unsupported("a type");
+    fn type_index(&mut self, type_index: TypeIndex) {
+        self.push_value(LuaValue::Type(Bound::Type(type_index)));
     }
 
-    fn variant(&mut self, _: TypeIndex, _: u32) {
-        self.unsupported("an enum variant");
+    fn variant(&mut self, type_index: TypeIndex, variant_index: u32) {
+        self.push_value(LuaValue::Type(Bound::Variant(EnumVariantRef {
+            type_index,
+            variant_index,
+        })));
     }
 
     fn function(&mut self, function: Arc<dyn Callable>) {
