@@ -2,10 +2,11 @@
 
 use std::ffi::c_int;
 
+use bevy_mod_scripting_bindings::{FunctionScope, Functions};
 use mlua_sys::*;
 
 use super::{
-    functions::{lua_load_source, lua_set_metatable_without_gc},
+    functions::{lua_load_source, lua_push_function, lua_set_metatable_without_gc},
     table::{lua_copy_table, lua_raw_get_field, lua_raw_set_field},
 };
 use crate::globals::{Access, Rule};
@@ -43,6 +44,24 @@ pub(crate) unsafe fn lua_install_globals(
         lua_rawseti(state, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS); // lua
         lua_pop(state, 1); //
         Ok(())
+    }
+}
+
+/// `[-0, +0, m]` Gives scripts the functions every script has as a global, like `import_namespace`.
+///
+/// # Safety
+/// See [`stack`](super). `functions` isn't moved, changed or dropped before the state is closed.
+pub(crate) unsafe fn lua_add_builtins(state: *mut lua_State, functions: &Functions) {
+    // SAFETY: promised by the caller
+    unsafe {
+        lua_rawgeti(state, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS); // script
+        for (name, id) in functions.in_scope(&FunctionScope::Builtin) {
+            if let Some(function) = functions.get(id) {
+                lua_push_function(state, function); // script function
+                lua_raw_set_field(state, -2, name); // script
+            }
+        }
+        lua_pop(state, 1); //
     }
 }
 

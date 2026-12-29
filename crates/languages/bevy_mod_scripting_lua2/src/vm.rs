@@ -5,12 +5,19 @@ use std::{
     cell::Cell,
     ffi::{CString, c_int, c_void},
     ptr::{NonNull, null_mut},
+    sync::Arc,
 };
 
-use bevy_mod_scripting_bindings::InteropError;
+use bevy_mod_scripting_bindings::{Functions, InteropError};
 use mlua_sys::*;
 
-use crate::{LuaGlobals, stack};
+use crate::{
+    LuaGlobals,
+    stack::{
+        call::{lua_pop_error, lua_run_source},
+        globals::{lua_add_builtins, lua_install_globals},
+    },
+};
 
 /// A Lua VM, one per context. Core keeps it behind a mutex, so it only has to be `Send`.
 pub struct LuaVM {
@@ -18,6 +25,8 @@ pub struct LuaVM {
     state: NonNull<lua_State>,
     /// Owned, boxed because the allocator keeps a pointer to it
     memory: NonNull<Memory>,
+    /// Lua's functions point into it. Never changes, and dropped after the state is closed.
+    functions: Arc<Functions>,
 }
 
 // SAFETY: the VM owns its state and memory, and hands out no pointers to them. Every Rust value stored in the VM must be
@@ -25,8 +34,8 @@ pub struct LuaVM {
 unsafe impl Send for LuaVM {}
 
 impl LuaVM {
-    /// Opens a VM whose scripts can use `globals`.
-    pub fn new(globals: &LuaGlobals) -> Result<Self, InteropError> {
+    /// Opens a VM whose scripts can use `globals`, and the builtins of `functions`.
+    pub fn new(globals: &LuaGlobals, functions: Arc<Functions>) -> Result<Self, InteropError> {
         let memory = NonNull::from(Box::leak(Box::new(Memory {
             used: Cell::new(0),
             limit: Cell::new(usize::MAX),
@@ -38,14 +47,19 @@ impl LuaVM {
             // `allocate` never fails outside of scripts
             handle_alloc_error(Layout::new::<lua_State>())
         };
-        let vm = Self { state, memory };
+        let vm = Self {
+            state,
+            memory,
+            functions,
+        };
+        let state = vm.state.as_ptr();
         // SAFETY: a new state
-        let installed =
-            unsafe { stack::globals::lua_install_globals(vm.state.as_ptr(), globals.rules()) };
-        match installed {
-            Ok(()) => Ok(vm),
-            Err(name) => Err(InteropError::string(format!("Lua has no global `{name}`"))),
+        if let Err(name) = unsafe { lua_install_globals(state, globals.rules()) } {
+            return Err(InteropError::string(format!("Lua has no global `{name}`")));
         }
+        // SAFETY: the state is open, and `vm` keeps the functions until it is closed
+        unsafe { lua_add_builtins(state, &vm.functions) };
+        Ok(vm)
     }
 
     /// The bytes allocated by Lua, garbage included.
@@ -65,15 +79,12 @@ impl LuaVM {
         let name = CString::new(format!("@{name}")).map_err(InteropError::external)?;
         let state = self.state.as_ptr();
         // SAFETY: the state is open, and only this method uses its stack
-        let status =
-            self.in_script(|| unsafe { stack::call::lua_run_source(state, &name, source) });
+        let status = self.in_script(|| unsafe { lua_run_source(state, &name, source) });
         if status == LUA_OK {
             return Ok(());
         }
         // SAFETY: `lua_run_source` pushed an error
-        Err(InteropError::string(unsafe {
-            stack::call::lua_pop_error(state)
-        }))
+        Err(InteropError::string(unsafe { lua_pop_error(state) }))
     }
 
     fn memory(&self) -> &Memory {
@@ -107,6 +118,24 @@ struct Memory {
     /// Whether Lua errors are allowed: a failed allocation raises one, which must not jump over Rust code. So functions
     /// called by scripts have to unset this while they run.
     in_script: Cell<bool>,
+}
+
+/// Lifts the memory limit while `run` runs, for functions called by scripts. Lua can't raise memory errors in there, so `run`
+/// can have things to drop.
+///
+/// # Safety
+/// `state` is of a [`LuaVM`]. `run` doesn't unwind or raise Lua errors: both would skip the reset.
+pub(crate) unsafe fn outside_script<R>(state: *mut lua_State, run: impl FnOnce() -> R) -> R {
+    let mut memory = null_mut();
+    // SAFETY: promised by the caller, `LuaVM` opens states with a `Memory` it frees after closing them
+    let memory = unsafe {
+        lua_getallocf(state, &mut memory);
+        &*memory.cast::<Memory>()
+    };
+    let was_in_script = memory.in_script.replace(false);
+    let result = run();
+    memory.in_script.set(was_in_script);
+    result
 }
 
 /// The alignment `malloc` gives, which is what Lua expects.
@@ -163,7 +192,7 @@ mod test {
 
     #[test]
     fn code_runs_and_errors_leave_the_vm_usable() {
-        let mut vm = LuaVM::new(&LuaGlobals::default()).unwrap();
+        let mut vm = LuaVM::new(&LuaGlobals::default(), Default::default()).unwrap();
         vm.exec("a.lua", b"x = 1").unwrap();
         for (source, expected) in [
             ("\nerror('oops')", "a.lua:2: oops"),
@@ -182,7 +211,7 @@ mod test {
     #[test]
     fn memory_limit_only_applies_to_scripts() {
         const MB: usize = 1024 * 1024;
-        let mut vm = LuaVM::new(&LuaGlobals::default()).unwrap();
+        let mut vm = LuaVM::new(&LuaGlobals::default(), Default::default()).unwrap();
         vm.set_memory_limit(Some(MB));
         let fill = b"local t = {} while true do t[#t + 1] = ('x'):rep(1000) .. #t end";
         let error = vm.exec("a.lua", fill).unwrap_err();
@@ -210,7 +239,7 @@ mod test {
         // SAFETY: `memory` outlives the state
         unsafe {
             let state = lua_newstate(allocate, (&raw const memory).cast_mut().cast());
-            stack::globals::lua_install_globals(state, LuaGlobals::default().rules()).unwrap();
+            lua_install_globals(state, LuaGlobals::default().rules()).unwrap();
             assert_eq!(lua_gettop(state), 0);
             assert!(memory.used.get() > 0);
             lua_close(state);

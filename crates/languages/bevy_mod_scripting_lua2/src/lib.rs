@@ -1,5 +1,5 @@
-//! Lua integration for bevy_mod_scripting, on `mlua-sys`. A draft: scripts load, but have no bindings, and calling them
-//! is an error for now.
+//! Lua integration for bevy_mod_scripting, on `mlua-sys`. A draft: scripts load and can call the builtin functions
+//! with nil, booleans, numbers and strings. Anything else, and calling scripts, is an error for now.
 #![cfg(feature = "lua54")]
 
 mod globals;
@@ -95,7 +95,8 @@ fn load(
     world_id: WorldId,
 ) -> Result<LuaVM, InteropError> {
     let world = ThreadWorldContainer::try_get_context()?.world;
-    let mut vm = world.with_resource(LuaVM::new)??;
+    let functions = world.script_schema()?.functions.clone();
+    let mut vm = world.with_resource(|globals: &LuaGlobals| LuaVM::new(globals, functions))??;
     reload(attachment, content, &mut vm, world_id)?;
     Ok(vm)
 }
@@ -135,14 +136,18 @@ fn handle(
 mod test {
     use bevy_app::TaskPoolPlugin;
     use bevy_asset::{AssetPlugin, Handle};
-    use bevy_mod_scripting_bindings::CurrentScriptAttachment;
+    use bevy_mod_scripting_bindings::{
+        CurrentScriptAttachment, FunctionScope, RegisteredFunction, ScriptSchema,
+    };
     use bevy_mod_scripting_core::context::ScriptingLoader;
     use bevy_mod_scripting_world::WorldGuard;
 
     use super::*;
 
+    const MB: usize = 1024 * 1024;
+
     #[test]
-    fn scripts_load_with_the_globals_of_the_plugin() {
+    fn scripts_load_and_call_functions() {
         let mut app = App::new();
         app.add_plugins((
             TaskPoolPlugin::default(),
@@ -153,15 +158,59 @@ mod test {
             },
         ));
         app.finish();
+        let builtin = FunctionScope::Builtin;
+        for function in [
+            RegisteredFunction::new(builtin.clone(), "add", |a: i64, b: i64| a + b),
+            RegisteredFunction::new(builtin.clone(), "echo", |value: ScriptValue| value),
+            RegisteredFunction::new(builtin.clone(), "pair", || (1i64, "b".to_owned())),
+            RegisteredFunction::new(builtin.clone(), "big", || "x".repeat(2 * MB)),
+            RegisteredFunction::new(builtin, "panics", || -> i64 { panic!("oh no") }),
+        ] {
+            ScriptSchema::register_function(app.world_mut(), function).unwrap();
+        }
+        ScriptSchema::freeze(app.world_mut());
 
         let attachment = ScriptAttachment::StaticScript(Handle::default());
         let cache = WorldGuard::setup_cache(app.world(), CurrentScriptAttachment(None));
         let guard = WorldGuard::new_exclusive(app.world_mut(), cache);
         let load =
             |source: &str| LuaScriptingPlugin::load(&attachment, source.as_bytes(), guard.clone());
+        let reload = |source: &str, vm: &mut LuaVM| {
+            LuaScriptingPlugin::reload(&attachment, source.as_bytes(), vm, guard.clone())
+        };
         assert!(load("print('hi')").is_err());
 
         let mut vm = load("assert(print == nil) x = 1").unwrap();
-        LuaScriptingPlugin::reload(&attachment, b"assert(x == 1)", &mut vm, guard.clone()).unwrap();
+        reload("assert(x == 1)", &mut vm).unwrap();
+
+        let calls = r#"
+            assert(add(1, 2) == 3 and coroutine.wrap(add)(1, 2) == 3)
+            for _, value in ipairs({ false, 1, 1.5, "text", "" }) do
+                assert(echo(value) == value and math.type(echo(value)) == math.type(value))
+            end
+            assert(echo(nil) == nil)
+            local a, b, c = pair()
+            assert(a == 1 and b == "b" and c == nil)
+
+            local function check_error(expected, ...)
+                local ok, message = pcall(...)
+                assert(not ok and message:find(expected, 1, true), message)
+            end
+            check_error("add: ", add, 1, "x")
+            check_error("add: ", add, 1)
+            check_error("a Lua table can't be passed to Rust yet", echo, {})
+            check_error("isn't valid UTF-8", echo, "\xff")
+            check_error("panics: panicked: oh no", panics)
+            check_error(":20: add: ", function()
+                add()
+            end)
+        "#;
+        reload(calls, &mut vm).unwrap();
+
+        // functions can go over the limit, the script fails at its next allocation
+        vm.set_memory_limit(Some(MB));
+        reload("assert(#big() == 2 * 1024 * 1024)", &mut vm).unwrap();
+        let error = reload("local text = big() .. 'x'", &mut vm).unwrap_err();
+        assert!(error.to_string().contains("not enough memory"), "{error}");
     }
 }

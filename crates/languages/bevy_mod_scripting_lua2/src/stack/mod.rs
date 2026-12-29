@@ -3,7 +3,8 @@
 //! - [`table`]: fields and copies of tables
 //! - [`call`]: running code, and its errors
 //! - [`globals`]: building the global table of scripts
-//! - [`functions`]: functions called by Lua
+//! - [`functions`]: functions called by Lua, and how they call Rust
+//! - [`value`]: values crossing between Rust and the stack
 //!
 //! They all start with `lua_`, like Lua's own. Lua's don't have underscores after that: `lua_rawget` is Lua's,
 //! `lua_raw_get_field` is from here.
@@ -39,3 +40,4 @@ pub(crate) mod call;
 pub(crate) mod functions;
 pub(crate) mod globals;
 pub(crate) mod table;
+pub(crate) mod value;

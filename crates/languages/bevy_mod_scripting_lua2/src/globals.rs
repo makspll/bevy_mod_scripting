@@ -105,7 +105,7 @@ mod test {
 
     #[test]
     fn default_globals_are_sandboxed() {
-        let mut vm = LuaVM::new(&LuaGlobals::default()).unwrap();
+        let mut vm = LuaVM::new(&LuaGlobals::default(), Default::default()).unwrap();
         let source = r#"
             for _, name in ipairs { "io", "debug", "package", "require", "loadfile", "dofile", "collectgarbage" } do
                 assert(_G[name] == nil, name)
@@ -158,13 +158,15 @@ mod test {
             assert(load == nil and lua.load(string.dump(function() end)))
             assert(setmetatable ~= lua.setmetatable)
         "#;
-        LuaVM::new(&globals)
+        LuaVM::new(&globals, Default::default())
             .unwrap()
             .exec("a.lua", source.as_bytes())
             .unwrap();
 
         for name in ["pritn", "os.exec", "nope.time"] {
-            let error = LuaVM::new(&LuaGlobals::default().deny(name)).err().unwrap();
+            let error = LuaVM::new(&LuaGlobals::default().deny(name), Default::default())
+                .err()
+                .unwrap();
             assert!(error.to_string().contains(name), "{error}");
         }
     }
