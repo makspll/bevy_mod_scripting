@@ -1,4 +1,4 @@
-//! Values crossing between Rust and the stack, over the call protocol. References are errors for now.
+//! Values crossing between Rust and the stack, over the call protocol.
 //!
 //! Rust can write to a stack while it reads from it: `Arg::write` copies a table by visiting each element, and pushing what it
 //! becomes. So what a read keeps on the stack while visiting is removed from where it is, not popped: there can be results above.
@@ -17,6 +17,7 @@ use mlua_sys::*;
 
 use super::{
     functions::{StackFunction, lua_push_callable},
+    references::{lua_push_reference, lua_to_reference},
     table::{StackTable, TableFill, lua_reserve},
     types::{lua_push_type, lua_to_type},
 };
@@ -67,6 +68,9 @@ pub(super) unsafe fn lua_with_nested_value(
             LUA_TTABLE => visit(Arg::Table(&StackTable::new(state, index, depth)?)),
             LUA_TFUNCTION => visit(Arg::Function(&StackFunction::new(state, index))),
             other => {
+                if let Some(reference) = lua_to_reference(state, index)? {
+                    return visit(Arg::reference(&*reference));
+                }
                 if let Some(value) = lua_to_type(state, index)? {
                     return visit(value.arg());
                 }
@@ -112,6 +116,8 @@ pub(crate) enum LuaValue<'a> {
     Function(Arc<dyn Callable>),
     /// A type or a variant, see [`lua_push_type`]
     Type(Bound),
+    /// Owned by Lua from then on, see [`lua_push_reference`]
+    Reference(ReflectReference),
 }
 
 /// `[-0, +1, -]` Pushes `value`, or nothing if that fails.
@@ -139,6 +145,7 @@ pub(crate) unsafe fn lua_push(
             }
             LuaValue::Function(function) => lua_push_callable(state, function)?,
             LuaValue::Type(value) => lua_push_type(state, value)?,
+            LuaValue::Reference(reference) => lua_push_reference(state, reference)?,
         }
     }
     Ok(())
@@ -249,12 +256,6 @@ impl StackSink {
         }
     }
 
-    fn unsupported(&mut self, kind: &str) {
-        self.error.get_or_insert_with(|| {
-            InteropError::string(format!("{kind} can't be passed to Lua yet"))
-        });
-    }
-
     /// `[-0, +1, -]` Pushes the one value `fill` writes, nil if it writes none.
     ///
     /// ```text
@@ -319,8 +320,8 @@ impl Sink for StackSink {
         self.push_value(LuaValue::String(value));
     }
 
-    fn reference(&mut self, _: ReflectReference) {
-        self.unsupported("a reference");
+    fn reference(&mut self, reference: ReflectReference) {
+        self.push_value(LuaValue::Reference(reference));
     }
 
     fn type_index(&mut self, type_index: TypeIndex) {

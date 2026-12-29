@@ -22,6 +22,7 @@ use crate::{
         call::{lua_pop_error, lua_push_call, lua_run_source},
         functions::lua_add_callable_metatable,
         globals::{lua_install_globals, lua_set_script_global},
+        references::lua_add_references,
         types::lua_add_types,
         value::{LuaValue, lua_pop_value, lua_push},
     },
@@ -63,6 +64,7 @@ impl LuaVM {
         unsafe {
             lua_add_callable_metatable(state);
             lua_add_types(state);
+            lua_add_references(state);
         }
         Ok(vm)
     }

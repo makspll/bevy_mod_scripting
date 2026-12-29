@@ -17,6 +17,7 @@ use mlua_sys::*;
 use super::{
     call::{lua_call_wrapped, lua_pop_error},
     table::{lua_raw_get_field, lua_raw_set_field, lua_reserve},
+    userdata::lua_drop_userdata,
     value::{StackArgs, StackSink, lua_push_arg, lua_with_value},
 };
 use crate::{
@@ -44,6 +45,26 @@ pub(super) unsafe fn lua_push_callable(
             lua_rawgeti(state, LUA_REGISTRYINDEX, function.key().into()); // function
             return Ok(());
         }
+        lua_push_owned_callable(state, callable)?; // userdata
+        lua_pushcclosure(state, lua_call_callable, 1); // function
+        Ok(())
+    }
+}
+
+/// `[-0, +1, m]` Pushes a userdata owning `callable`, for functions having it as an upvalue. Scripts must not get it.
+///
+/// ```text
+/// Stack: ..  ->  .. userdata
+/// ```
+///
+/// # Safety
+/// See [`stack`](super), but there may be no free slots. No script is running (see `VmData::in_script`).
+pub(super) unsafe fn lua_push_owned_callable(
+    state: *mut lua_State,
+    callable: Arc<dyn Callable>,
+) -> Result<(), InteropError> {
+    // SAFETY: promised by the caller. Userdata is aligned for pointers, and its finaliser drops what is written to it
+    unsafe {
         lua_reserve(state, 2)?;
         let userdata = lua_newuserdatauv(state, size_of::<Arc<dyn Callable>>(), 0); // userdata
         ptr::write(userdata.cast(), callable);
@@ -53,7 +74,6 @@ pub(super) unsafe fn lua_push_callable(
             (&raw const CALLABLE_METATABLE).cast(),
         ); // userdata metatable
         lua_setmetatable(state, -2); // userdata
-        lua_pushcclosure(state, lua_call_callable, 1); // function
         Ok(())
     }
 }
@@ -61,7 +81,7 @@ pub(super) unsafe fn lua_push_callable(
 /// Its address is the key of the metatable of callables in the registry.
 static CALLABLE_METATABLE: u8 = 0;
 
-/// `[-0, +0, m]` Adds the metatable [`lua_push_callable`] needs to the registry.
+/// `[-0, +0, m]` Adds the metatable [`lua_push_owned_callable`] needs to the registry.
 ///
 /// # Safety
 /// See [`stack`](super).
@@ -69,7 +89,7 @@ pub(crate) unsafe fn lua_add_callable_metatable(state: *mut lua_State) {
     // SAFETY: promised by the caller
     unsafe {
         lua_createtable(state, 0, 1); // metatable
-        lua_pushcfunction(state, lua_drop_callable); // metatable function
+        lua_pushcfunction(state, lua_drop_userdata::<Arc<dyn Callable>>); // metatable function
         lua_raw_set_field(state, -2, "__gc"); // metatable
         lua_rawsetp(
             state,
@@ -79,8 +99,7 @@ pub(crate) unsafe fn lua_add_callable_metatable(state: *mut lua_State) {
     }
 }
 
-/// `[-?, +?, e]` Calls the [`Callable`] its first upvalue owns. If that fails or panics, raises a string saying where in the
-/// script and why.
+/// `[-?, +?, e]` Calls the [`Callable`] its first upvalue owns, see [`lua_call_owned`].
 ///
 /// ```text
 /// Stack: arguments..  ->  results..
@@ -89,54 +108,65 @@ pub(crate) unsafe fn lua_add_callable_metatable(state: *mut lua_State) {
 /// # Safety
 /// Only called by Lua, as a function made by [`lua_push_callable`].
 unsafe extern "C-unwind" fn lua_call_callable(state: *mut lua_State) -> c_int {
-    // SAFETY: promised by the caller. The upvalue isn't collected while the function runs. Everything which needs dropping is
-    // dropped when `lua_try_call` returns, before the error is raised
+    // SAFETY: promised by the caller
+    unsafe { lua_call_owned(state, 1) }
+}
+
+/// `[-0, +?, e]` Calls the [`Callable`] the running function's `upvalue` owns with everything on the stack, and returns the
+/// number of results. If that fails or panics, raises an error.
+///
+/// ```text
+/// Stack: arguments..  ->  arguments.. results..
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). The running function was called by Lua, and has a userdata of [`lua_push_owned_callable`] as that
+/// upvalue.
+pub(super) unsafe fn lua_call_owned(state: *mut lua_State, upvalue: c_int) -> c_int {
+    // SAFETY: promised by the caller. The upvalue isn't collected while the function runs
     unsafe {
-        let callable = lua_touserdata(state, lua_upvalueindex(1)).cast::<Arc<dyn Callable>>();
+        let callable = lua_touserdata(state, lua_upvalueindex(upvalue)).cast::<Arc<dyn Callable>>();
         let callable = &**callable;
-        match outside_script(state, |frame| lua_try_call(state, frame, callable)) {
+        lua_run(state, |frame| lua_call_with_stack(state, callable, frame))
+    }
+}
+
+/// `[-0, +?, e]` Runs the Rust code of a function called by Lua, which pushes its results and returns how many. If that fails or
+/// panics, raises a string saying where in the script and why.
+///
+/// ```text
+/// Stack: ..  ->  .. results..
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). The running function was called by Lua. `run` doesn't raise Lua errors, and has nothing to drop.
+pub(super) unsafe fn lua_run(
+    state: *mut lua_State,
+    run: impl FnOnce(&Frame<'_>) -> Result<c_int, InteropError>,
+) -> c_int {
+    // SAFETY: promised by the caller. Everything which needs dropping is dropped when `lua_try` returns, before the error is
+    // raised
+    unsafe {
+        match outside_script(state, |frame| lua_try(state, frame, run)) {
             Some(results) => results,
             None => lua_error(state),
         }
     }
 }
 
-/// `[-1, +0, -]` The finaliser of the userdata made by [`lua_push_callable`].
+/// `[-?, +?, -]` Runs `run`, and returns the number of results it pushed, or `None` after replacing the stack with the error.
 ///
 /// ```text
-/// Stack: userdata  ->
-/// ```
-///
-/// # Safety
-/// Only called by Lua, once per userdata.
-unsafe extern "C-unwind" fn lua_drop_callable(state: *mut lua_State) -> c_int {
-    // SAFETY: promised by the caller, nothing uses the userdata after this
-    unsafe {
-        let callable = lua_touserdata(state, 1).cast::<Arc<dyn Callable>>();
-        outside_script(state, |_| {
-            // panics can't unwind through Lua, and dropping what they carry can panic again
-            if let Err(panic) = catch_unwind(AssertUnwindSafe(|| ptr::drop_in_place(callable))) {
-                mem::forget(panic);
-            }
-        });
-    }
-    0
-}
-
-/// `[-?, +?, -]` Calls `callable` with everything on the stack, and returns the number of results, or `None` after replacing the
-/// stack with the error.
-///
-/// ```text
-/// Stack: arguments..  ->  arguments.. results..  (Some)
-///                     ->  error                  (None)
+/// Stack: ..  ->  .. results..  (Some)
+///            ->  error         (None)
 /// ```
 ///
 /// # Safety
 /// See [`stack`](super). The running function was called by Lua, and no script is running (see `VmData::in_script`).
-unsafe fn lua_try_call(
+unsafe fn lua_try(
     state: *mut lua_State,
     frame: Option<&Frame<'_>>,
-    callable: &dyn Callable,
+    run: impl FnOnce(&Frame<'_>) -> Result<c_int, InteropError>,
 ) -> Option<c_int> {
     // SAFETY: promised by the caller
     unsafe {
@@ -144,7 +174,7 @@ unsafe fn lua_try_call(
         let called = catch_unwind(AssertUnwindSafe(|| {
             frame
                 .ok_or(InteropError::str("no script is running"))
-                .and_then(|frame| lua_call_with_stack(state, callable, frame))
+                .and_then(run)
                 .map_err(|error| error.to_string())
         }));
         let message = match called {
@@ -203,6 +233,7 @@ unsafe fn lua_push_called_name(state: *mut lua_State) {
 ///
 /// # Safety
 /// See [`stack`](super). No script is running (see `VmData::in_script`).
+#[inline(always)] // 5% of the instructions of a call
 unsafe fn lua_call_with_stack(
     state: *mut lua_State,
     callable: &dyn Callable,

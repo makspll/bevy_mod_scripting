@@ -1,5 +1,5 @@
 //! Lua integration for bevy_mod_scripting, on `mlua-sys`. A draft: scripts and Rust can call each other with nil, booleans,
-//! numbers, strings, tables and functions. References, types and enum variants are errors for now.
+//! numbers, strings, tables, functions, types, enum variants and references.
 #![cfg(feature = "lua54")]
 
 mod function;
@@ -160,20 +160,27 @@ fn pre_handle(
 
 #[cfg(test)]
 mod test {
-    use std::{any::TypeId, sync::Arc};
+    use std::{
+        any::TypeId,
+        sync::{
+            Arc,
+            atomic::{AtomicI64, Ordering},
+        },
+    };
 
     use bevy_app::TaskPoolPlugin;
     use bevy_asset::{AssetPlugin, Handle};
     use bevy_mod_scripting_bindings::{
         Arg, Callable, CurrentScriptAttachment, EnumVariantRef, Frame, FunctionCallContext,
-        FunctionGroup, Receiver, RegisteredFunction, Rest, ScriptSchema, ScriptValue,
-        ScriptValueArgs, TypeIndex, builtins::builtins,
+        FunctionGroup, R, Receiver, RegisteredFunction, Rest, ScriptSchema, ScriptValue,
+        ScriptValueArgs, TypeIndex, V, builtins::builtins,
     };
     use bevy_mod_scripting_core::{
         callbacks::ScriptCallbacks, context::ScriptingLoader, handler::ScriptingHandler,
         script::Context,
     };
     use bevy_mod_scripting_world::WorldGuard;
+    use bevy_reflect::Reflect;
     use parking_lot::Mutex;
 
     use super::*;
@@ -193,7 +200,7 @@ mod test {
                 ..Default::default()
             },
         ));
-        app.register_type::<Option<i64>>();
+        app.register_type::<Option<i64>>().register_type::<Point>();
         app.finish();
         for (marker, receiver) in [
             (TypeId::of::<OnTypes>(), Receiver::Type),
@@ -384,6 +391,146 @@ mod test {
         reload("assert(#big() == 2 * 1024 * 1024)", &mut vm).unwrap();
         let error = reload("local text = big() .. 'x'", &mut vm).unwrap_err();
         assert!(error.to_string().contains("not enough memory"), "{error}");
+    }
+
+    #[derive(Reflect, Clone, PartialEq)]
+    struct Point {
+        x: f32,
+        tags: Vec<String>,
+    }
+
+    /// Counts to `x`, once
+    fn count_to(
+        ctxt: FunctionCallContext,
+        point: R<Point>,
+    ) -> Result<Arc<dyn Callable>, InteropError> {
+        let (last, count) = (point.x as i64, AtomicI64::new(0));
+        let next = move || Some(count.fetch_add(1, Ordering::Relaxed) + 1).filter(|n| *n <= last);
+        let next = next.into_callable();
+        next.resolve(ctxt.schema()?)?;
+        Ok(next)
+    }
+
+    #[test]
+    fn references_reach_values_in_the_world() {
+        let point = |x| {
+            V(Point {
+                x,
+                tags: vec!["a".into()],
+            })
+        };
+        let on_point = |name, function: Arc<dyn Callable>| RegisteredFunction {
+            callable: function,
+            ..RegisteredFunction::new(FunctionScope::OnType(TypeId::of::<Point>()), name, || {})
+        };
+        let mut app = app([
+            RegisteredFunction::new(FunctionScope::Builtin, "point", point),
+            RegisteredFunction::new(FunctionScope::Builtin, "echo", |value: ScriptValue| value),
+            RegisteredFunction::new(
+                FunctionScope::Group(TypeId::of::<OnVariants>()),
+                "eq",
+                |_: EnumVariantRef, other: ScriptValue| matches!(other, ScriptValue::Reference(_)),
+            ),
+            on_point("double", (|a: R<Point>| a.x * 2.0).into_callable()),
+            on_point(
+                "add",
+                (move |a: R<Point>, b: R<Point>| point(a.x + b.x)).into_callable(),
+            ),
+            on_point(
+                "mul",
+                (move |a: R<Point>, b: f32| point(a.x * b)).into_callable(),
+            ),
+            on_point(
+                "rsub",
+                (move |a: R<Point>, b: f32| point(b - a.x)).into_callable(),
+            ),
+            on_point("neg", (move |a: R<Point>| point(-a.x)).into_callable()),
+            on_point("len", (|_: R<Point>| 7i64).into_callable()),
+            on_point("eq", (|a: R<Point>, b: R<Point>| *a == *b).into_callable()),
+            on_point("lt", (|a: R<Point>, b: R<Point>| a.x < b.x).into_callable()),
+            on_point(
+                "display",
+                (|a: R<Point>| format!("at {}", a.x)).into_callable(),
+            ),
+            on_point("iter", count_to.into_callable()),
+        ]);
+
+        let attachment = ScriptAttachment::StaticScript(Handle::default());
+        let cache = WorldGuard::setup_cache(app.world(), CurrentScriptAttachment(None));
+        let guard = WorldGuard::new_exclusive(app.world_mut(), cache);
+        let source = r#"
+            local function check_error(expected, ...)
+                local ok, message = pcall(...)
+                assert(not ok and message:find(expected, 1, true), message)
+            end
+            local a, b = point(1), point(2)
+
+            -- fields are read and written in place, also through other references
+            a.x = a.x + 2
+            assert(a.x == 3 and echo(a).x == 3 and echo({ a })[1].x == 3)
+            a.x = 1
+            assert(a.tags[1] == "a")
+            a.tags[1] = "b"
+            assert(a.tags[1] == "b" and b.tags[1] == "a")
+            check_error("no member", function() return a.y end)
+            check_error("no member", function() a.y = 1 end)
+            check_error("invalid", function() return a.tags[5] end)
+            check_error("expected f32", function() a.x = "text" end)
+            check_error("a method can't be assigned to", function() a.double = 1 end)
+
+            assert(a:double() == 2 and a.double == b.double)
+            assert((a + b).x == 3 and (a * 5).x == 5 and (5 * a).x == 5 and (5 - a).x == 4 and (-a).x == -1)
+            check_error("isn't supported between", function() return a - b end)
+            check_error("attempt to perform arithmetic on a ", function() return a / 2 end)
+            check_error("isn't supported between", function() return import_namespace("core")["Option<i64>"] + a end)
+            check_error("argument 1", function() return a + 1 end)
+            assert(a ~= b and a == a and point(5) == point(5) and a ~= 1)
+            assert(a < b and a <= b and b > a and b >= a and not (b <= a) and a <= a)
+            assert(#a == 7 and tostring(a) == "at 1")
+            local count = 0
+            for n in pairs(point(3)) do count = count + n end
+            assert(count == 6)
+
+            local Option = import_namespace("core")["Option<i64>"]
+            assert(Option.None == a and Option.None ~= Option.Some and Option ~= Option.None)
+            assert(getmetatable(a) == false)
+            for i = 1, 10000 do assert(point(i).tags[1] == "a") end
+        "#;
+        let mut vm =
+            LuaScriptingPlugin::load(&attachment, source.as_bytes(), guard.clone()).unwrap();
+
+        // the first reference to a type can be an argument, before the VM is entered
+        let world = guard.clone();
+        WorldGuard::with_existing_static_guard(guard, |static_guard| {
+            let reference = {
+                let schema = world.script_schema().unwrap();
+                let frame = schema.frame(static_guard.clone(), Language::Lua).unwrap();
+                let mut result = ScriptValue::Unit;
+                let id = (schema.functions.in_scope(&FunctionScope::Builtin))
+                    .find_map(|(name, id)| (name == "point").then_some(id));
+                let point = &schema.functions.get(id.unwrap()).unwrap().callable;
+                let args = [ScriptValue::Float(4.0)];
+                point
+                    .call(&frame, &ScriptValueArgs(&args), &mut result)
+                    .unwrap();
+                result
+            };
+            let source =
+                b"function on_point(p) return p.tags, p.x end function on_x(p) return p.x end";
+            let mut other =
+                LuaScriptingPlugin::load(&attachment, source, static_guard.clone()).unwrap();
+            for vm in [&mut vm, &mut other] {
+                reload(&attachment, source, vm, static_guard.id()).unwrap();
+                let args = [reference.clone()];
+                for (name, expected) in [("on_point", "Reference"), ("on_x", "Float(4)")] {
+                    let mut result = ScriptValue::Unit;
+                    let args = ScriptValueArgs(&args);
+                    vm.call(&attachment, name, &args, &mut result).unwrap();
+                    assert!(format!("{result:?}").contains(expected), "{result:?}");
+                }
+                assert_eq!(vm.stack_len(), 0);
+            }
+        });
     }
 
     /// Calls its second argument for each element of the first

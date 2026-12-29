@@ -10,11 +10,7 @@
 //!                                     └─metatable─> { __index = lua_no_member }
 //! ```
 
-use std::{
-    ffi::{c_int, c_void},
-    ptr,
-    sync::Arc,
-};
+use std::{ffi::c_int, ptr, sync::Arc};
 
 use bevy_mod_scripting_bindings::{
     Bound, FunctionId, InteropError, LookupOn, ScriptMember, ScriptSchema, WorldExtensions,
@@ -24,18 +20,15 @@ use bevy_mod_scripting_world::ThreadWorldContainer;
 use mlua_sys::*;
 
 use super::{
+    operators::lua_set_operators,
     table::{lua_raw_set_field, lua_reserve},
+    userdata::{address_key, lua_push_marked_metatable, lua_to_userdata, type_name},
     value::{LuaValue, lua_push},
 };
 use crate::function::BoundFunction;
 
-/// Its address is a key scripts can't have: in the registry it has the table of all types made so far, in a metatable it marks
-/// the ones of types.
+/// Its address is the key of the table of all types made so far in the registry, and marks their metatables.
 static TYPES: u8 = 0;
-
-fn types_key() -> *const c_void {
-    (&raw const TYPES).cast()
-}
 
 /// `[-0, +0, m]` Adds the table [`lua_push_type`] needs to the registry.
 ///
@@ -45,7 +38,7 @@ pub(crate) unsafe fn lua_add_types(state: *mut lua_State) {
     // SAFETY: promised by the caller
     unsafe {
         lua_createtable(state, 0, 0); // types
-        lua_rawsetp(state, LUA_REGISTRYINDEX, types_key()); //
+        lua_rawsetp(state, LUA_REGISTRYINDEX, address_key(&TYPES)); //
     }
 }
 
@@ -71,7 +64,7 @@ pub(super) unsafe fn lua_push_type(
     // SAFETY: promised by the caller
     unsafe {
         lua_reserve(state, 3)?;
-        lua_rawgetp(state, LUA_REGISTRYINDEX, types_key()); // types
+        lua_rawgetp(state, LUA_REGISTRYINDEX, address_key(&TYPES)); // types
         let types = lua_gettop(state);
         if lua_rawgeti(state, types, index) == LUA_TNIL {
             // types nil
@@ -100,18 +93,15 @@ pub(super) unsafe fn lua_push_type(
 unsafe fn lua_push_new_type(state: *mut lua_State, value: Bound) -> Result<(), InteropError> {
     let world = ThreadWorldContainer::try_get_context()?.world;
     let schema = world.script_schema()?;
-    let (type_index, on) = match value {
-        Bound::Type(type_index) => (type_index, LookupOn::Type(type_index)),
-        Bound::Variant(variant) => (variant.type_index, LookupOn::Variant(variant)),
-    };
-    let type_name = schema
-        .schema
-        .type_table(type_index)
-        .and_then(|table| schema.schema.symbols().name_of(table.type_name))
-        .ok_or(InteropError::NoTypeTable("a type passed to Lua"))?;
-    let name = match value {
-        Bound::Type(_) => type_name.to_owned(),
-        Bound::Variant(_) => format!("{type_name} variant"),
+    let (on, name) = match value {
+        Bound::Type(type_index) => (
+            LookupOn::Type(type_index),
+            type_name(&schema, type_index)?.to_owned(),
+        ),
+        Bound::Variant(variant) => (
+            LookupOn::Variant(variant),
+            format!("{} variant", type_name(&schema, variant.type_index)?),
+        ),
     };
     // SAFETY: promised by the caller. Userdata is aligned for a `Bound`, which has nothing to drop
     unsafe {
@@ -119,15 +109,11 @@ unsafe fn lua_push_new_type(state: *mut lua_State, value: Bound) -> Result<(), I
         let userdata = lua_newuserdatauv(state, size_of::<Bound>(), 0); // type
         ptr::write(userdata.cast(), value);
 
-        lua_createtable(state, 0, 4); // type metatable
-        lua_pushboolean(state, 1); // type metatable true
-        lua_rawsetp(state, -2, types_key()); // type metatable
-        lua_push(state, LuaValue::String(&name))?; // type metatable name
-        lua_raw_set_field(state, -2, "__name"); // type metatable
-        // what `getmetatable` returns, scripts could change the type with the real one
-        lua_pushboolean(state, 0); // type metatable false
-        lua_raw_set_field(state, -2, "__metatable"); // type metatable
-
+        lua_push_marked_metatable(state, &TYPES, &name)?; // type metatable
+        if let Bound::Variant(_) = value {
+            // `Option.None == value`
+            lua_set_operators(state, &schema, on)?;
+        }
         lua_push_members(state, &schema, on)?; // type metatable members
         lua_createtable(state, 0, 1); // type metatable members fallback
         lua_push(state, LuaValue::String(&name))?; // type metatable members fallback name
@@ -140,8 +126,8 @@ unsafe fn lua_push_new_type(state: *mut lua_State, value: Bound) -> Result<(), I
     Ok(())
 }
 
-/// `[-0, +1, -]` Pushes a table of the functions and variants scripts find on a type or variant. If that fails, part of it may
-/// be left on the stack.
+/// `[-0, +1, -]` Pushes a table of the functions and variants scripts find on a type, a variant or the values of a type. If that
+/// fails, part of it may be left on the stack.
 ///
 /// ```text
 /// Stack: ..  ->  .. members
@@ -149,7 +135,7 @@ unsafe fn lua_push_new_type(state: *mut lua_State, value: Bound) -> Result<(), I
 ///
 /// # Safety
 /// As [`lua_push_type`].
-unsafe fn lua_push_members(
+pub(super) unsafe fn lua_push_members(
     state: *mut lua_State,
     schema: &ScriptSchema,
     on: LookupOn,
@@ -190,17 +176,10 @@ pub(super) unsafe fn lua_to_type(
     state: *mut lua_State,
     index: c_int,
 ) -> Result<Option<Bound>, InteropError> {
-    // SAFETY: promised by the caller. Scripts can't reach marked metatables, so only userdata of `lua_push_new_type` have one
+    // SAFETY: promised by the caller, `lua_push_new_type` marks userdata holding a `Bound`
     unsafe {
-        lua_reserve(state, 2)?;
-        let value = lua_touserdata(state, index).cast::<Bound>();
-        if lua_getmetatable(state, index) == 0 {
-            return Ok(None);
-        }
-        // metatable
-        let is_type = lua_rawgetp(state, -1, types_key()) != LUA_TNIL; // metatable mark
-        lua_pop(state, 2); //
-        Ok(is_type.then(|| *value))
+        let value = lua_to_userdata::<Bound>(state, index, &TYPES)?;
+        Ok(value.map(|value| *value))
     }
 }
 

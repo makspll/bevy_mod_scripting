@@ -18,6 +18,7 @@ bevy_app = { workspace = true }
 bevy_ecs = { workspace = true }
 bevy_mod_scripting_asset = { workspace = true }
 bevy_mod_scripting_bindings = { workspace = true }
+bevy_mod_scripting_bindings_domain = { workspace = true }
 bevy_mod_scripting_core = { workspace = true }
 bevy_mod_scripting_script = { workspace = true }
 bevy_mod_scripting_world = { workspace = true }
@@ -26,6 +27,7 @@ mlua-sys = { workspace = true, features = ["vendored"], optional = true }
 
 [dev-dependencies]
 bevy_asset = { workspace = true }
+bevy_reflect = { workspace = true }
 parking_lot = { workspace = true }
 
 [lints]
