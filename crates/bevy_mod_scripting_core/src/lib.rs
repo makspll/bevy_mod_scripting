@@ -547,6 +547,9 @@ mod test {
                 add_initial_states(&mut app);
             }
             app.init_resource::<Frozen>()
+                // added by the plugins of languages
+                .init_resource::<ScriptComponentsChangeCache>()
+                .add_message::<event::ScriptLifecycleMessage>()
                 .add_systems(
                     FreezeScriptSchema,
                     is_frozen.before(ScriptingSystemSet::FreezeSchema),
