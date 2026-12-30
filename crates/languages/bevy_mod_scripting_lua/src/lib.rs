@@ -453,6 +453,26 @@ mod test {
         "#;
         load(nested).unwrap();
         assert_eq!(GUARDS.load(Ordering::Relaxed), 0);
+        // nor on a stack which is almost full
+        #[cfg(any(feature = "lua52", feature = "lua53"))]
+        {
+            let full = r#"
+                local text = ("x"):rep(1000000)
+                local function at(times, ...) for i = 1, times do guarded() end end
+                local function try(times, len)
+                    return coroutine.resume(coroutine.create(function() at(times, text:byte(1, len)) end))
+                end
+                local most = 999990
+                while not try(1, most) do most = most - 1 end
+                for _ = 1, 10 do
+                    for i = 1, 2000 do guarded() end
+                    assert(try(8000, most))
+                end
+            "#;
+            let result = load(full);
+            assert_eq!(GUARDS.load(Ordering::Relaxed), 0);
+            result.unwrap();
+        }
 
         let call = |name: &str, args: Vec<ScriptValue>, vm: &mut LuaVM| {
             let callback = CallbackLabel::from(name);
@@ -472,6 +492,7 @@ mod test {
             function on_table(table) return table end
             function on_thread() return coroutine.create(on_error) end
             on_number = 1
+            echo(on_sum) -- Rust drops it, the next call removes it from the registry
         "#;
         reload(callbacks, &mut vm).unwrap();
         // more arguments than Lua has room for by default
@@ -743,6 +764,19 @@ mod test {
                     Ok(script.map(|script| script.to_string()).unwrap_or_default())
                 },
             ),
+            RegisteredFunction::new(
+                builtin.clone(),
+                "counts_from_one",
+                |ctxt: FunctionCallContext| ctxt.frame().one_indexed(),
+            ),
+            RegisteredFunction::new(
+                builtin.clone(),
+                "call_without_world",
+                |function: Function| {
+                    let frame = Frame::default().with_language(Language::Rune);
+                    function.call(&frame, &ScriptValueArgs(&[]), &mut ScriptValue::Unit)
+                },
+            ),
             RegisteredFunction::new(builtin.clone(), "reader", || {
                 Arc::new(CallsWhileReading) as Arc<dyn Callable>
             }),
@@ -809,6 +843,12 @@ mod test {
             ok, message = pcall(recurse)
             assert(not ok and message:find("stack overflow", 1, true), message:sub(-200))
             assert(call(function(...) return select('#', ...) end, 1, nil, 3) == 3)
+
+            -- with the world of the caller, but counting like Lua
+            local counted
+            ok, message = pcall(call_without_world, function() counted = counts_from_one() script() end)
+            assert(counted and not ok and message:find("world", 1, true), message)
+            assert(script() == me)
 
             local read, t = 0, { a = 1, b = 2, c = 3 }
             reader()(t, function() read = read + 1 end)
@@ -917,6 +957,48 @@ mod test {
             matches!(deepest, ScriptValue::Integer(50..=200)),
             "{deepest:?}"
         );
+
+        // Lua fails to handle an error while there is no memory left. That error doesn't jump over the Rust code of `call`, which would
+        // leave the state of the coroutine behind
+        #[cfg(any(feature = "lua51", feature = "lua52", feature = "lua53"))]
+        for free_strings in 0..100 {
+            let source = r#"
+                local kept, len, first, last = {}, 0, 0, 0
+                for i = 1, 8000 do kept[i] = false end
+                local function fill(size)
+                    while true do kept[len + 1] = ("x"):rep(size) .. len len = len + 1 end
+                end
+                local function fill_rest()
+                    while true do kept[len + 1] = len .. "" len = len + 1 end
+                end
+                local deep, inner
+                deep = setmetatable({}, { __index = function(_, n)
+                    if n > 0 then return deep[n - 1] end
+                    return call(inner)
+                end })
+                function inner()
+                    for i = first + 1, last - FREE_STRINGS do kept[i] = (i - 1) .. "" end
+                    return deep[50]
+                end
+                local endless
+                endless = setmetatable({}, { __index = function(_, n) return endless[n + 1] end })
+                local function handler()
+                    pcall(fill, 50000) pcall(fill, 5000)
+                    first = len
+                    pcall(fill_rest)
+                    last = len
+                    for i = first + 1, last do kept[i] = false end
+                    return deep[12]
+                end
+                coroutine.wrap(function() xpcall(function() return endless[1] end, handler) end)()
+            "#;
+            let source = source.replace("FREE_STRINGS", &free_strings.to_string());
+            let mut vm = LuaScriptingPlugin::load(&a, b"", guard.clone()).unwrap();
+            let main = vm.enter(None, |data, _| data.state()).unwrap();
+            vm.set_memory_limit(Some(vm.used_memory() + MB));
+            let _ = LuaScriptingPlugin::reload(&a, source.as_bytes(), &mut vm, guard.clone());
+            assert_eq!(vm.enter(None, |data, _| data.state()).unwrap(), main);
+        }
 
         // the script is loaded again, in a new VM
         load(&a, "").unwrap();

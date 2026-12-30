@@ -52,6 +52,26 @@ pub(crate) unsafe fn lua_add_message_handler(state: *mut lua_State) {
     }
 }
 
+/// Its address is the key of the text [`lua_add_error_text`] adds to the registry.
+#[cfg(any(feature = "lua51", feature = "lua52", feature = "lua53"))]
+static ERROR_TEXT: u8 = 0;
+
+/// `[-0, +0, m]` Keeps the text of `LUA_ERRERR` in the registry, so that `lua_pcall` doesn't have to allocate it.
+///
+/// Lua 5.1 to 5.3 make it after `lua_pcall` stopped catching errors. At the memory limit of a script that would raise another one,
+/// which jumps over the Rust code calling `lua_pcall`.
+///
+/// # Safety
+/// See [`stack`](super).
+#[cfg(any(feature = "lua51", feature = "lua52", feature = "lua53"))]
+pub(crate) unsafe fn lua_add_error_text(state: *mut lua_State) {
+    // SAFETY: promised by the caller
+    unsafe {
+        lua_pushstring(state, c"error in error handling".as_ptr()); // text
+        lua_rawsetp(state, LUA_REGISTRYINDEX, address_key(&ERROR_TEXT)); //
+    }
+}
+
 /// `[-(1+args), +(results|1), -]` Calls a function like `lua_pcall`. If it fails, keeps a traceback (see
 /// [`attach_traceback`](crate::vm::attach_traceback)).
 ///

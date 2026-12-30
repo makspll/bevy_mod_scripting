@@ -45,15 +45,22 @@ pub(crate) unsafe fn lua_raw_set_field(state: *mut lua_State, table: c_int, name
     }
 }
 
+/// What Lua 5.2 and 5.3 need above everything on the stack to call a finaliser: it, its userdata, and the slots each C function gets.
+/// If they don't fit, the allocation which collects garbage raises an error over the Rust code making it.
+#[cfg(any(feature = "lua52", feature = "lua53"))]
+pub(super) const FINALISER_SLOTS: c_int = 2 + LUA_MINSTACK;
+
 /// `[-0, +0, -]` Makes sure there is room to push `slots` values.
 ///
 /// # Safety
 /// `state` is valid. There may be no free slots.
-pub(super) unsafe fn lua_reserve(state: *mut lua_State, slots: c_int) -> Result<(), InteropError> {
+pub(crate) unsafe fn lua_reserve(state: *mut lua_State, slots: c_int) -> Result<(), InteropError> {
     // mlua-sys emulates `lua_rawsetp` there. It asks for one more slot with `luaL_checkstack`, which adds `LUA_MINSTACK` and raises
     // an error if they don't fit
     #[cfg(any(feature = "lua51", feature = "luajit"))]
     let slots = slots + LUA_MINSTACK + 1;
+    #[cfg(any(feature = "lua52", feature = "lua53"))]
+    let slots = slots + FINALISER_SLOTS;
     // SAFETY: promised by the caller, returns 0 instead of raising an error
     match unsafe { lua_checkstack(state, slots) } {
         0 => Err(InteropError::str("too many values on the Lua stack")),

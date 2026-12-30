@@ -83,7 +83,8 @@ impl LuaFunction {
         sink: &mut dyn Sink,
     ) -> Result<(), InteropError> {
         // SAFETY: the VM is entered, and waits for the Rust code which called this. The key is only removed after `self` is dropped
-        let mut call = || unsafe { lua_call_kept(vm.state(), self.key, args, results, sink) };
+        let mut call =
+            || unsafe { lua_call_kept(vm.state(), self.key, frame, args, results, sink) };
         match (frame.world(), &self.attachment) {
             // called by another script
             (Ok(world), Some(attachment)) if !is_current(world, attachment) => {

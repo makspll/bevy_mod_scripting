@@ -26,6 +26,7 @@ use crate::{
         globals::{lua_install_globals, lua_set_script_global},
         operators::lua_add_operators,
         references::lua_add_references,
+        table::lua_reserve,
         types::lua_add_types,
         value::{LuaValue, lua_pop_value, lua_push},
     },
@@ -69,6 +70,8 @@ impl LuaVM {
             lua_add_callable_metatable(state);
             #[cfg(feature = "lua51")]
             crate::stack::functions::lua_add_empty_function(state);
+            #[cfg(any(feature = "lua51", feature = "lua52", feature = "lua53"))]
+            crate::stack::call::lua_add_error_text(state);
             lua_add_operators(state);
             lua_add_types(state);
             lua_add_references(state);
@@ -176,22 +179,18 @@ impl LuaVM {
     }
 
     /// Runs `run` with the VM entered for `script` on this thread, which can use [`VmData::run_script`]. Builds one frame for all the
-    /// functions scripts call in there. Fails without running it if there is no frame for the current world.
+    /// functions the script calls in there. Fails without running it if there is no frame for the current world.
     pub(crate) fn enter<R>(
         &self,
         script: Option<&ScriptAttachment>,
         run: impl FnOnce(&VmData, &Frame<'_>) -> R,
     ) -> Result<R, InteropError> {
         /// Restored on drop, as `run` can panic
-        struct Entered<'a> {
-            data: &'a VmData,
-            outer_frame: *const c_void,
-        }
+        struct Entered;
 
-        impl Drop for Entered<'_> {
+        impl Drop for Entered {
             fn drop(&mut self) {
                 ENTERED.with_borrow_mut(Vec::pop);
-                self.data.frame.set(self.outer_frame);
             }
         }
 
@@ -204,11 +203,8 @@ impl LuaVM {
                 }
                 entered.push(self.data);
             });
-            let _entered = Entered {
-                data,
-                outer_frame: data.frame.replace((&raw const *frame).cast()),
-            };
-            data.run_as(script, || run(data, frame))
+            let _entered = Entered;
+            data.run_in_frame(frame, || data.run_as(script, || run(data, frame)))
         })
     }
 }
@@ -306,7 +302,7 @@ pub(crate) struct VmData {
     /// Whether Lua errors are allowed: a failed allocation raises one, which must not jump over Rust code. So functions
     /// called by scripts have to unset this while they run.
     in_script: Cell<bool>,
-    /// The [`Frame`] of the running script, on the stack of [`LuaVM::enter`]. Null if none is running.
+    /// The [`Frame`] of the running script, borrowed by [`VmData::run_in_frame`]. Null if none is running.
     frame: Cell<*const c_void>,
     /// The state of the Rust function which is running, else the main thread. Calls into a waiting VM have to use it.
     state: Cell<*mut lua_State>,
@@ -403,8 +399,23 @@ impl VmData {
 
     /// The frame of the running script.
     pub(crate) fn frame(&self) -> Option<&Frame<'_>> {
-        // SAFETY: null, or set by `enter`, which is still running then and keeps the frame until it resets this
+        // SAFETY: null, or set by `run_in_frame`, which is still running then and borrows it until it resets this
         unsafe { self.frame.get().cast::<Frame<'_>>().as_ref() }
+    }
+
+    /// Runs `run` with `frame` as the one the functions called by scripts get.
+    pub(crate) fn run_in_frame<R>(&self, frame: &Frame<'_>, run: impl FnOnce() -> R) -> R {
+        /// Restored on drop, as `run` can panic
+        struct Restore<'a>(&'a VmData, *const c_void);
+
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.0.frame.set(self.1);
+            }
+        }
+
+        let _restore = Restore(self, self.frame.replace((&raw const *frame).cast()));
+        run()
     }
 
     /// Runs `run`, which runs script code and returns its status, with the memory limit. It must catch Lua errors: one passing
@@ -454,10 +465,16 @@ impl VmData {
     fn remove_released(&self) {
         let released = &self.shared.released;
         let keys = mem::take(&mut *released.lock().unwrap_or_else(PoisonError::into_inner));
-        for key in keys {
-            // SAFETY: the state is open, no script is running, and each key is released once. The slot this needs is one Lua
-            // keeps spare on full stacks (`EXTRA_STACK`)
-            unsafe { luaL_unref(self.state(), LUA_REGISTRYINDEX, key) };
+        if keys.is_empty() {
+            return;
+        }
+        // SAFETY: the state is open, no script is running, and each key is released once. If there is no slot for this above the
+        // arguments of a call, it is one Lua keeps spare on full stacks (`EXTRA_STACK`)
+        unsafe {
+            let _ = lua_reserve(self.state(), 1);
+            for key in keys {
+                luaL_unref(self.state(), LUA_REGISTRYINDEX, key);
+            }
         }
     }
 }

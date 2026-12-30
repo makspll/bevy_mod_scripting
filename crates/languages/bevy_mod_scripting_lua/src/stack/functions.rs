@@ -3,6 +3,8 @@
 //! The stack of a function called by Lua only has its arguments, starting at 1, and it returns how many values on top are its
 //! results. Lua removes the rest.
 
+#[cfg(any(feature = "lua52", feature = "lua53"))]
+use std::ptr;
 use std::{
     ffi::{c_int, c_void},
     mem,
@@ -10,9 +12,12 @@ use std::{
     sync::Arc,
 };
 
+use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_bindings::{ArgFunction, Args, Callable, Frame, InteropError, Sink};
 use mlua_sys::*;
 
+#[cfg(any(feature = "lua52", feature = "lua53"))]
+use super::table::FINALISER_SLOTS;
 #[cfg(feature = "lua51")]
 use super::userdata::address_key;
 use super::{
@@ -154,11 +159,13 @@ pub(super) unsafe fn lua_run(
     }
 }
 
-/// `[-0, +0, e]` Raises "C stack overflow" if Lua couldn't call a finaliser from the running function.
+/// `[-0, +0, e]` Raises "C stack overflow" or "stack overflow" if Lua couldn't call a finaliser from the running function.
 ///
 /// Lua 5.1 to 5.3 allow 200 nested calls from C. Any allocation can collect garbage and call a finaliser, and if that is the
 /// 200th call, its error comes out of the allocation, over the Rust code which made it. Calling an empty function first is just as
 /// deep, but there is nothing to skip yet. The other versions don't raise errors of finalisers.
+///
+/// In 5.2 and 5.3 that also happens if the finaliser doesn't fit on the stack, see [`FINALISER_SLOTS`].
 ///
 /// # Safety
 /// See [`stack`](super). The running function was called by Lua, and the caller has nothing to drop.
@@ -167,6 +174,9 @@ pub(super) unsafe fn lua_check_finaliser_depth(_state: *mut lua_State) {
     // SAFETY: promised by the caller, functions called by Lua start with free slots
     #[cfg(any(feature = "lua51", feature = "lua52", feature = "lua53"))]
     unsafe {
+        // above the slots the function can use without reserving them
+        #[cfg(any(feature = "lua52", feature = "lua53"))]
+        luaL_checkstack(_state, LUA_MINSTACK + FINALISER_SLOTS, ptr::null());
         #[cfg(feature = "lua51")]
         lua_rawgetp(_state, LUA_REGISTRYINDEX, address_key(&EMPTY)); // function
         #[cfg(not(feature = "lua51"))]
@@ -322,7 +332,7 @@ impl StackFunction {
 impl ArgFunction for StackFunction {
     fn call(
         &self,
-        _: &Frame<'_>,
+        frame: &Frame<'_>,
         args: &dyn Args,
         sink: &mut dyn Sink,
     ) -> Result<(), InteropError> {
@@ -330,7 +340,7 @@ impl ArgFunction for StackFunction {
         unsafe {
             lua_reserve(self.state, 1)?;
             lua_pushvalue(self.state, self.index); // function
-            lua_call_value(self.state, args, LUA_MULTRET, sink) //
+            lua_call_value(self.state, frame, args, LUA_MULTRET, sink) //
         }
     }
 
@@ -357,6 +367,7 @@ impl ArgFunction for StackFunction {
 pub(crate) unsafe fn lua_call_kept(
     state: *mut lua_State,
     key: c_int,
+    frame: &Frame<'_>,
     args: &dyn Args,
     results: c_int,
     sink: &mut dyn Sink,
@@ -365,12 +376,12 @@ pub(crate) unsafe fn lua_call_kept(
     unsafe {
         lua_reserve(state, 1)?;
         lua_rawgeti(state, LUA_REGISTRYINDEX, key.into()); // function
-        lua_call_value(state, args, results, sink) //
+        lua_call_value(state, frame, args, results, sink) //
     }
 }
 
 /// `[-1, +0, -]` Pops a function, calls it with `args`, and writes its first `results` results into `sink` (all for
-/// `LUA_MULTRET`): several as a tuple.
+/// `LUA_MULTRET`): several as a tuple. The functions it calls get the world and schema of `frame`, the one of its caller.
 ///
 /// ```text
 /// Stack: .. function  ->  ..
@@ -380,10 +391,20 @@ pub(crate) unsafe fn lua_call_kept(
 /// See [`stack`](super). There is a function on top. The VM is entered, but no script is running (see `VmData::in_script`).
 unsafe fn lua_call_value(
     state: *mut lua_State,
+    frame: &Frame<'_>,
     args: &dyn Args,
     results: c_int,
     sink: &mut dyn Sink,
 ) -> Result<(), InteropError> {
+    let lua_frame;
+    let frame = match frame.language() {
+        Language::Lua => frame,
+        // called from another language, which can count differently
+        _ => {
+            lua_frame = frame.clone().with_language(Language::Lua);
+            &lua_frame
+        }
+    };
     // SAFETY: promised by the caller
     unsafe {
         let first = lua_gettop(state);
@@ -399,7 +420,7 @@ unsafe fn lua_call_value(
             }
         }
         let len = lua_gettop(state) - first;
-        let status = lua_call_script(state, len, results);
+        let status = VmData::of(state).run_in_frame(frame, || lua_call_script(state, len, results));
         if status != LUA_OK {
             // error
             return Err(InteropError::string(lua_pop_error(state))); //
