@@ -67,9 +67,15 @@ impl LuaVM {
         unsafe {
             lua_add_message_handler(state);
             lua_add_callable_metatable(state);
+            #[cfg(feature = "lua51")]
+            crate::stack::functions::lua_add_empty_function(state);
             lua_add_operators(state);
             lua_add_types(state);
             lua_add_references(state);
+            // The default mode counts references as in use for one more cycle after finalising them. If a script makes little other
+            // garbage, each cycle then starts later than the last, and memory grows without bound.
+            #[cfg(feature = "lua54")]
+            lua_gc(state, LUA_GCGEN, 0, 0);
         }
         Ok(vm)
     }
@@ -97,7 +103,8 @@ impl LuaVM {
     /// Scripts allocating past `limit` bytes get a "not enough memory" error, after a full garbage collection. The limit
     /// is soft: Rust code called by scripts can go over it. `None`, the default, is no limit.
     ///
-    /// Lua 5.1, LuaJIT and Luau only collect garbage after the error, so there garbage counts too.
+    /// Lua 5.1, LuaJIT and Luau only collect garbage after the error, so there garbage counts too. In 5.2 to 5.4 this collection
+    /// doesn't free references and functions from Rust, so that garbage counts everywhere.
     pub fn set_memory_limit(&mut self, limit: Option<usize>) {
         self.data().limit.set(limit.unwrap_or(usize::MAX));
     }
@@ -220,6 +227,10 @@ thread_local! {
     /// The VMs entered on this thread, innermost last. Pointers are valid while they are in here.
     static ENTERED: RefCell<Vec<NonNull<VmData>>> = const { RefCell::new(Vec::new()) };
 
+    /// How many [`VmData::run_script`] are running on this thread, inside of each other. Lua's own limits are per VM, but scripts
+    /// calling each other share the native stack.
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
+
     /// Of the last error a script didn't catch itself. Shared by the VMs, as errors go through several when scripts call each
     /// other.
     static TRACEBACK: Cell<Option<Box<Traceback>>> = const { Cell::new(None) };
@@ -304,8 +315,8 @@ pub(crate) struct VmData {
     script: Cell<*const ScriptAttachment>,
     /// How often scripts were run
     runs: Cell<usize>,
-    /// How many [`VmData::run_script`] are running, inside of each other
-    depth: Cell<usize>,
+    /// Whether Lua is dropping a value. It is in the middle of collecting garbage, so no script can run in this VM: Luau crashes.
+    is_dropping: Cell<bool>,
     shared: Arc<VmShared>,
 }
 
@@ -319,7 +330,7 @@ impl VmData {
             state: Cell::new(null_mut()),
             script: Cell::new(null()),
             runs: Cell::new(0),
-            depth: Cell::new(0),
+            is_dropping: Cell::new(false),
             shared: Arc::new(VmShared {
                 contexts: contexts.downgrade(),
                 released: Mutex::default(),
@@ -401,10 +412,10 @@ impl VmData {
     pub(crate) fn run_script(&self, run: impl FnOnce() -> c_int) -> c_int {
         self.runs.set(self.runs.get().wrapping_add(1));
         let was_in_script = self.in_script.replace(true);
-        let depth = self.depth.get();
-        self.depth.set(depth + 1);
+        let depth = DEPTH.get();
+        DEPTH.set(depth + 1);
         let status = run();
-        self.depth.set(depth);
+        DEPTH.set(depth);
         self.in_script.set(was_in_script);
         #[cfg(any(feature = "lua51", feature = "luajit", feature = "luau"))]
         if status == LUA_ERRMEM {
@@ -415,17 +426,28 @@ impl VmData {
         status
     }
 
-    /// Whether so many scripts are waiting for each other that another one could overflow the native stack. Most Lua versions
-    /// check this themselves, at 200. LuaJIT doesn't, and Luau couldn't call the message handler for its own error.
-    pub(crate) fn is_too_deep(&self) -> bool {
-        let limit = if cfg!(feature = "luajit") {
-            200
-        } else if cfg!(feature = "luau") {
-            190
-        } else {
-            usize::MAX
-        };
-        self.depth.get() >= limit
+    /// Fails if Rust can't call a script now: while Lua drops a value, or if so many are waiting for each other that another one
+    /// could overflow the native stack.
+    pub(crate) fn check_call(&self) -> Result<(), InteropError> {
+        // Luau couldn't call the message handler for the error of its own limit
+        const MAX_DEPTH: usize = if cfg!(feature = "luau") { 190 } else { 200 };
+
+        if self.is_dropping.get() {
+            return Err(InteropError::str(
+                "a script can't be called while Lua drops one of its values",
+            ));
+        }
+        if DEPTH.get() >= MAX_DEPTH {
+            return Err(InteropError::str("stack overflow"));
+        }
+        Ok(())
+    }
+
+    /// Runs `drop`, which drops a value for the garbage collector. It must not unwind.
+    pub(crate) fn run_drop(&self, drop: impl FnOnce()) {
+        let was_dropping = self.is_dropping.replace(true);
+        drop();
+        self.is_dropping.set(was_dropping);
     }
 
     /// Removes the functions Rust dropped from the registry, so that Lua can collect them.
@@ -541,6 +563,16 @@ mod test {
             let error = vm.exec("a.lua", source.as_bytes()).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
         }
+        // loading isn't part of the script, but running it is
+        vm.set_memory_limit(Some(0));
+        for (source, expected) in [
+            (bytecode, "binary chunk"),
+            ("x = ('x'):rep(100000)", "not enough memory"),
+        ] {
+            let error = vm.exec("a.lua", source.as_bytes()).unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+        vm.set_memory_limit(None);
         vm.exec("a.lua", b"assert(x == 1)").unwrap();
         assert_eq!(vm.stack_len(), 0);
     }

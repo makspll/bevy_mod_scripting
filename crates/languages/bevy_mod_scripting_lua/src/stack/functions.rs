@@ -13,6 +13,8 @@ use std::{
 use bevy_mod_scripting_bindings::{ArgFunction, Args, Callable, Frame, InteropError, Sink};
 use mlua_sys::*;
 
+#[cfg(feature = "lua51")]
+use super::userdata::address_key;
 use super::{
     call::{lua_call_script, lua_call_wrapped, lua_pop_error},
     operators::PAIRS_FIELD,
@@ -144,10 +146,58 @@ pub(super) unsafe fn lua_run(
     // SAFETY: promised by the caller. Everything which needs dropping is dropped when `lua_try` returns, before the error is
     // raised
     unsafe {
+        lua_check_finaliser_depth(state);
         match outside_script(state, |frame| lua_try(state, frame, run)) {
             Some(results) => results,
             None => lua_error(state),
         }
+    }
+}
+
+/// `[-0, +0, e]` Raises "C stack overflow" if Lua couldn't call a finaliser from the running function.
+///
+/// Lua 5.1 to 5.3 allow 200 nested calls from C. Any allocation can collect garbage and call a finaliser, and if that is the
+/// 200th call, its error comes out of the allocation, over the Rust code which made it. Calling an empty function first is just as
+/// deep, but there is nothing to skip yet. The other versions don't raise errors of finalisers.
+///
+/// # Safety
+/// See [`stack`](super). The running function was called by Lua, and the caller has nothing to drop.
+#[inline]
+pub(super) unsafe fn lua_check_finaliser_depth(_state: *mut lua_State) {
+    // SAFETY: promised by the caller, functions called by Lua start with free slots
+    #[cfg(any(feature = "lua51", feature = "lua52", feature = "lua53"))]
+    unsafe {
+        #[cfg(feature = "lua51")]
+        lua_rawgetp(_state, LUA_REGISTRYINDEX, address_key(&EMPTY)); // function
+        #[cfg(not(feature = "lua51"))]
+        lua_pushcfunction(_state, lua_do_nothing); // function
+        lua_call(_state, 0, 0); //
+    }
+}
+
+/// `[-0, +0, -]` For [`lua_check_finaliser_depth`].
+///
+/// # Safety
+/// Always safe.
+#[cfg(any(feature = "lua51", feature = "lua52", feature = "lua53"))]
+unsafe extern "C-unwind" fn lua_do_nothing(_: *mut lua_State) -> c_int {
+    0
+}
+
+/// Its address is the key of [`lua_do_nothing`] in the registry, as pushing it from Rust would allocate for each call in Lua 5.1.
+#[cfg(feature = "lua51")]
+static EMPTY: u8 = 0;
+
+/// `[-0, +0, m]` Adds the function [`lua_check_finaliser_depth`] needs to the registry.
+///
+/// # Safety
+/// See [`stack`](super).
+#[cfg(feature = "lua51")]
+pub(crate) unsafe fn lua_add_empty_function(state: *mut lua_State) {
+    // SAFETY: promised by the caller
+    unsafe {
+        lua_pushcfunction(state, lua_do_nothing); // function
+        lua_rawsetp(state, LUA_REGISTRYINDEX, address_key(&EMPTY)); //
     }
 }
 
@@ -183,7 +233,10 @@ unsafe fn lua_try(
                     .map(String::as_str)
                     .or_else(|| panic.downcast_ref::<&str>().copied())
                     .unwrap_or("unknown reason");
-                format!("panicked: {reason}")
+                let message = format!("panicked: {reason}");
+                // dropping what it carries can panic again
+                mem::forget(panic);
+                message
             }
         };
         lua_settop(state, 0); //
@@ -282,11 +335,15 @@ impl ArgFunction for StackFunction {
     }
 
     fn retain(&self) -> Arc<dyn Callable> {
-        // SAFETY: promised in `new`. Even a full stack, for which `lua_checkstack` fails, has some spare slots (Lua's `EXTRA_STACK`)
+        // SAFETY: promised in `new`
         let (data, key) = unsafe {
-            lua_checkstack(self.state, 2);
-            lua_pushvalue(self.state, self.index); // function
-            let key = luaL_ref(self.state, LUA_REGISTRYINDEX); //
+            // the first `luaL_ref` of a VM pushes two more values
+            let key = if lua_checkstack(self.state, 3) != 0 {
+                lua_pushvalue(self.state, self.index); // function
+                luaL_ref(self.state, LUA_REGISTRYINDEX) //
+            } else {
+                LUA_REFNIL // calling it fails, as it does for nil
+            };
             (VmData::of(self.state), key)
         };
         Arc::new(LuaFunction::new(data, key))
@@ -330,9 +387,9 @@ unsafe fn lua_call_value(
     // SAFETY: promised by the caller
     unsafe {
         let first = lua_gettop(state);
-        if VmData::of(state).is_too_deep() {
+        if let Err(error) = VmData::of(state).check_call() {
             lua_settop(state, first - 1); //
-            return Err(InteropError::str("stack overflow"));
+            return Err(error);
         }
         for index in 0..args.len() {
             // function args..

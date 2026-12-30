@@ -104,6 +104,13 @@ impl LuaFunction {
         let gone = || InteropError::str("the script of this function isn't loaded");
         let world = frame.world()?;
         let attachment = self.attachment.as_ref().ok_or_else(gone)?;
+        if !world.is_exclusive() {
+            return Err(InteropError::string(format!(
+                "cannot call a function of the script {attachment} from a script system running in parallel with other \
+                systems, as another system might be running that script at the same time. \
+                Use `queue_script_callback` instead, or make the system exclusive."
+            )));
+        }
         let context = self
             .vm
             .contexts()

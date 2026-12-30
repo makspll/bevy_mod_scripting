@@ -50,6 +50,10 @@ pub(crate) unsafe fn lua_raw_set_field(state: *mut lua_State, table: c_int, name
 /// # Safety
 /// `state` is valid. There may be no free slots.
 pub(super) unsafe fn lua_reserve(state: *mut lua_State, slots: c_int) -> Result<(), InteropError> {
+    // mlua-sys emulates `lua_rawsetp` there. It asks for one more slot with `luaL_checkstack`, which adds `LUA_MINSTACK` and raises
+    // an error if they don't fit
+    #[cfg(any(feature = "lua51", feature = "luajit"))]
+    let slots = slots + LUA_MINSTACK + 1;
     // SAFETY: promised by the caller, returns 0 instead of raising an error
     match unsafe { lua_checkstack(state, slots) } {
         0 => Err(InteropError::str("too many values on the Lua stack")),
@@ -120,6 +124,10 @@ impl ArgTable for StackTable {
     fn len(&self) -> usize {
         // SAFETY: promised in `new`
         unsafe { lua_rawlen(self.state, self.index) }
+    }
+
+    fn list_start(&self) -> Option<i64> {
+        Some(1)
     }
 
     fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError> {

@@ -738,6 +738,14 @@ impl<'w> WorldExtensions for WorldAccessGuard<'w> {
                     "the exported function `{path}` does not exist (anymore): the script that exported it may have been unloaded"
                 ))
             })?;
+        if !self.is_exclusive() {
+            return Err(InteropError::string(format!(
+                "cannot call the exported function `{path}` from a script system running in parallel with other systems, \
+                as another system might be running the script {} that exports it at the same time. \
+                Use `queue_script_callback` instead, or make the system exclusive.",
+                export.owner
+            )));
+        }
         let runners = self.script_callback_runners().clone();
         let recipients = Recipients::from(export.owner.clone());
         let results = runners.run(self.clone(), &recipients, &export.label, args)?;

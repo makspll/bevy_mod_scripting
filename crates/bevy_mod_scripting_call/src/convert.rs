@@ -2,7 +2,9 @@
 //! ([`ScriptTypeDescriptor`]), so documentation can't drift from what the conversion does, and what it needs from
 //! the schema ([`FromArg::Resolved`]), resolved once when the registry is frozen.
 
-use crate::{Arg, ArgTable, Callable, Frame, InteropError, ScriptTypeDescriptor, Sink};
+use crate::{
+    Arg, ArgTable, Callable, Frame, InteropError, ScriptTypeDescriptor, Sink, list_capacity,
+};
 use bevy_mod_scripting_schema::Schema;
 use bevy_reflect::Typed;
 use nonmax::NonMaxU32;
@@ -488,7 +490,7 @@ impl<T: FromArg> FromArg for Vec<T> {
             return Err(InteropError::mismatch::<Self>(arg.kind()));
         };
         let length = table.len();
-        let mut elements = Vec::with_capacity(length);
+        let mut elements = Vec::with_capacity(list_capacity(length));
         for index in 0..length {
             // SAFETY: the caller's guarantee, for each element
             elements.push(unsafe { read_element(table, index, resolved, frame) }?);

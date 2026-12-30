@@ -506,6 +506,12 @@ impl Sink for RuneSink {
         Ok(())
     }
 
+    fn table(&mut self, table: &dyn ArgTable, first: i64) -> Result<(), InteropError> {
+        let mut value = ScriptValue::Unit;
+        value.table(table, first)?;
+        value.write(self)
+    }
+
     fn multiple(
         &mut self,
         size_hint: usize,

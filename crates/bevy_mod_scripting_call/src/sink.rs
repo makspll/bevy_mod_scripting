@@ -1,6 +1,6 @@
 //! Where results go, written straight into the language's own values.
 
-use crate::{Callable, InteropError};
+use crate::{ArgTable, Callable, InteropError};
 use bevy_mod_scripting_reference::ReflectReference;
 use bevy_mod_scripting_schema::TypeIndex;
 use std::sync::Arc;
@@ -43,6 +43,12 @@ pub trait Sink {
         size_hint: usize,
         fill: &mut dyn FnMut(&mut dyn MapSink) -> Result<(), InteropError>,
     ) -> Result<(), InteropError>;
+    /// A table of a language which doesn't tell lists from maps (Lua). Languages which do decide once they have read every entry:
+    /// it is a list if its keys are `first`, `first + 1`, .. without gaps, in any order.
+    fn table(&mut self, table: &dyn ArgTable, first: i64) -> Result<(), InteropError> {
+        let _ = first;
+        self.map(0, &mut |map| table.write_entries(map))
+    }
     /// Several values, a Rust tuple (`return a, b` in Lua), filled by `fill`. A list in languages without multiple
     /// returns.
     fn multiple(

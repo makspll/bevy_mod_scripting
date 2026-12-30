@@ -10,7 +10,7 @@
 
 use bevy_mod_scripting_call::{
     Arg, ArgTable, ArgVisitor, Args, Callable, Frame, FromArg, InteropError, IntoSink, ListSink,
-    MapSink, ScriptTypeDescriptor, Sink, SinkFill,
+    MapSink, ScriptTypeDescriptor, Sink, SinkFill, list_capacity,
 };
 use bevy_mod_scripting_reference::ReflectReference;
 use bevy_mod_scripting_schema::TypeIndex;
@@ -344,6 +344,46 @@ impl Sink for ScriptValue {
         let mut entries = Entries(Vec::with_capacity(size_hint));
         fill(&mut entries)?;
         *self = ScriptValue::Map(entries.0);
+        Ok(())
+    }
+
+    fn table(&mut self, table: &dyn ArgTable, first: i64) -> Result<(), InteropError> {
+        // the values of `first`, `first + 1`, .. as far as they come in this order, which they usually do, and all other entries
+        let mut list = Vec::with_capacity(list_capacity(table.len()));
+        let mut rest = Vec::new();
+        table.for_each(&mut |key, value| {
+            let mut captured = ScriptValue::Unit;
+            value.write(&mut captured)?;
+            if matches!(key, Arg::Integer(key) if key == first + list.len() as i64) {
+                list.push(captured);
+            } else {
+                let mut captured_key = ScriptValue::Unit;
+                key.write(&mut captured_key)?;
+                rest.push((captured_key, captured));
+            }
+            Ok(())
+        })?;
+
+        // keys are unique, so there are no gaps if the others all fit right behind
+        let next = first + list.len() as i64;
+        let end = next + rest.len() as i64;
+        let is_list = rest
+            .iter()
+            .all(|(key, _)| matches!(key, ScriptValue::Integer(key) if (next..end).contains(key)));
+        *self = if is_list {
+            list.resize(list.len() + rest.len(), ScriptValue::Unit);
+            for (key, value) in rest {
+                if let ScriptValue::Integer(key) = key
+                    && let Some(element) = list.get_mut((key - first) as usize)
+                {
+                    *element = value;
+                }
+            }
+            ScriptValue::List(list)
+        } else {
+            let keys = (first..).map(ScriptValue::Integer);
+            ScriptValue::Map(keys.zip(list).chain(rest).collect())
+        };
         Ok(())
     }
 

@@ -10,8 +10,8 @@ use std::{
 };
 
 use bevy_mod_scripting_bindings::{
-    Arg, ArgVisitor, Args, Bound, Callable, EnumVariantRef, InteropError, ListSink, MapSink,
-    ReflectReference, Sink, SinkFill, TypeIndex,
+    Arg, ArgTable, ArgVisitor, Args, Bound, Callable, EnumVariantRef, InteropError, ListSink,
+    MapSink, ReflectReference, Sink, SinkFill, TypeIndex,
 };
 use mlua_sys::*;
 
@@ -216,6 +216,8 @@ pub(crate) struct StackSink {
     state: *mut lua_State,
     /// How many values were on the stack before the results
     below: c_int,
+    /// Whether the slot reserved for the next value is still free
+    has_slot: bool,
     /// In a tuple or table, a tuple inside of it is a list
     in_tuple: bool,
     /// The first value which couldn't be pushed
@@ -233,6 +235,7 @@ impl StackSink {
             state,
             // SAFETY: promised by the caller
             below: unsafe { lua_gettop(state) },
+            has_slot: true,
             in_tuple: false,
             error: None,
         }
@@ -247,6 +250,17 @@ impl StackSink {
         }
     }
 
+    /// `[-0, +0, -]` Makes sure there is room for one more value: the reserved slot, or a new one if more values are written than
+    /// asked for.
+    #[inline]
+    fn take_slot(&mut self) -> Result<(), InteropError> {
+        if std::mem::take(&mut self.has_slot) {
+            return Ok(());
+        }
+        // SAFETY: promised in `new`
+        unsafe { lua_reserve(self.state, 1) }
+    }
+
     /// `[-0, +1, -]` Pushes `value`, or keeps the error.
     ///
     /// ```text
@@ -254,8 +268,11 @@ impl StackSink {
     /// ```
     #[inline]
     fn push_value(&mut self, value: LuaValue<'_>) {
-        // SAFETY: promised in `new`
-        if let Err(error) = unsafe { lua_push(self.state, value) } {
+        let pushed = self
+            .take_slot()
+            // SAFETY: promised in `new`
+            .and_then(|()| unsafe { lua_push(self.state, value) });
+        if let Err(error) = pushed {
             self.error.get_or_insert(error);
         }
     }
@@ -269,8 +286,10 @@ impl StackSink {
         // SAFETY: promised in `new`
         unsafe {
             lua_reserve(self.state, 1)?;
+            self.has_slot = true;
             let top = lua_gettop(self.state);
             fill(self)?;
+            self.has_slot = false;
             if let Some(error) = self.error.take() {
                 return Err(error);
             }
@@ -290,8 +309,10 @@ impl StackSink {
         map_len: usize,
         fill: impl FnOnce(&mut TableFill<'_>) -> Result<(), InteropError>,
     ) -> Result<(), InteropError> {
-        // only hints, so too many are none
-        let hint = |len: usize| c_int::try_from(len).unwrap_or(0);
+        // only hints: Lua raises an error for sizes it can't have, and a script can make up the length of a table
+        const MAX_HINT: usize = 1 << 16;
+        let hint = |len: usize| len.min(MAX_HINT) as c_int;
+        self.take_slot()?;
         let was_in_tuple = std::mem::replace(&mut self.in_tuple, true);
         // SAFETY: promised in `new`. The table stays below the values pushed for it
         let filled = unsafe {
@@ -359,6 +380,10 @@ impl Sink for StackSink {
         self.push_table(0, size_hint, |table| fill(table))
     }
 
+    fn table(&mut self, table: &dyn ArgTable, _: i64) -> Result<(), InteropError> {
+        self.push_table(table.len(), 0, |copy| table.write_entries(copy))
+    }
+
     fn multiple(
         &mut self,
         size_hint: usize,
@@ -379,6 +404,7 @@ impl ListSink for StackSink {
     fn push(&mut self, element: &mut SinkFill<'_>) -> Result<(), InteropError> {
         // SAFETY: promised in `new`
         unsafe { lua_reserve(self.state, 1)? };
+        self.has_slot = true;
         element(self)
     }
 }

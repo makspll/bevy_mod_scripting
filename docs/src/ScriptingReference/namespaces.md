@@ -99,6 +99,7 @@ local enemy = import_namespace("script.game").spawn_enemy(5)
 * `callback` is a function registered with `register_callback`, or a top level function of that name. Only functions can be exported.
 * Calls run in the exporting script's context, like `bms.run_script_callback` (see [Calling Other Scripts](./calling-other-scripts.md)), and return the callback's result.
 * A script cannot call its own exports, or those of scripts sharing its context, from one of its callbacks: its context is busy. Call the function directly instead.
+* Script systems which aren't `exclusive` cannot call exports, see [Script systems](./calling-other-scripts.md#script-systems).
 * Exports are looked up on every call, so replaced exports are picked up and removed ones fail with an error.
 * A path can only be exported by one script. Exporting it again from the same script replaces it. Exports can't share a path with a component.
 * `export_namespace` only works inside a script callback.

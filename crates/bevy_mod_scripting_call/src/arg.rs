@@ -1,6 +1,6 @@
 //! Arguments, borrowed from the language's own values for the duration of a call.
 
-use crate::{Callable, Frame, InteropError, Sink};
+use crate::{Callable, Frame, InteropError, MapSink, Sink};
 use bevy_mod_scripting_reference::{ReflectBase, ReflectReference};
 use bevy_mod_scripting_schema::{Place, TypeIndex};
 use std::{fmt, sync::Arc};
@@ -48,8 +48,8 @@ impl Arg<'_> {
     }
 
     /// Writes this argument into `sink`, i.e. to pass a value of one language on to another: strings are copied, references
-    /// cloned and functions retained. A sequence ([`ArgTable::is_sequence`]) is a list (its other keys dropped), any other
-    /// table a map.
+    /// cloned and functions retained. Whether a table is a list or a map is up to `sink` if the language doesn't say
+    /// ([`ArgTable::list_start`]).
     pub fn write(self, sink: &mut dyn Sink) -> Result<(), InteropError> {
         match self {
             Arg::Unit => sink.unit(),
@@ -61,7 +61,7 @@ impl Arg<'_> {
             Arg::Type(type_index) => sink.type_index(type_index),
             Arg::Variant(type_index, variant_index) => sink.variant(type_index, variant_index),
             Arg::Function(function) => sink.function(function.retain()),
-            Arg::Table(table) if table.is_sequence() => {
+            Arg::Table(table) if table.list_start().is_none() && table.is_sequence() => {
                 return sink.list(table.len(), &mut |list| {
                     for index in 0..table.len() {
                         list.push(&mut |sink| {
@@ -75,11 +75,10 @@ impl Arg<'_> {
                 });
             }
             Arg::Table(table) => {
-                return sink.map(0, &mut |map| {
-                    table.for_each(&mut |key, value| {
-                        map.insert(&mut |sink| key.write(sink), &mut |sink| value.write(sink))
-                    })
-                });
+                return match table.list_start() {
+                    Some(first) => sink.table(table, first),
+                    None => sink.map(0, &mut |map| table.write_entries(map)),
+                };
             }
         }
         Ok(())
@@ -231,6 +230,11 @@ pub trait ArgTable {
     fn is_sequence(&self) -> bool {
         !self.is_empty()
     }
+    /// The key lists start at, for languages which don't tell lists from maps (Lua). [`ArgTable::is_sequence`] isn't used then,
+    /// see [`Sink::table`].
+    fn list_start(&self) -> Option<i64> {
+        None
+    }
     /// Calls `visit` with the sequence element at `index`; `false` if there is none.
     fn with_index(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<bool, InteropError>;
     /// Calls `visit` with the value under `key`; `false` if there is none.
@@ -240,6 +244,21 @@ pub trait ArgTable {
         &self,
         visit: &mut dyn FnMut(Arg<'_>, Arg<'_>) -> Result<(), InteropError>,
     ) -> Result<(), InteropError>;
+}
+
+impl dyn ArgTable + '_ {
+    /// Writes every key and value into `map`.
+    pub fn write_entries(&self, map: &mut dyn MapSink) -> Result<(), InteropError> {
+        self.for_each(&mut |key, value| {
+            map.insert(&mut |sink| key.write(sink), &mut |sink| value.write(sink))
+        })
+    }
+}
+
+/// The capacity to reserve for `len` elements. Scripts can make up the length of a table: in Lua, `#t` can be any `n` where
+/// `t[n]` is set and `t[n + 1]` isn't, whatever is missing before it.
+pub fn list_capacity(len: usize) -> usize {
+    len.min(4096)
 }
 
 /// A function argument: callable during the call, retained to keep it past the call.

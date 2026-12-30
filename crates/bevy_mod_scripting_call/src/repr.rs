@@ -653,7 +653,7 @@ impl Reprs {
         element: TypeIndex,
         table: &dyn ArgTable,
     ) -> Result<Vec<Box<dyn PartialReflect>>, InteropError> {
-        let mut elements = Vec::with_capacity(table.len());
+        let mut elements = Vec::with_capacity(crate::list_capacity(table.len()));
         for index in 0..table.len() {
             let found = table.with_index(index, &mut |arg| {
                 elements.push(self.boxed(frame, element, arg)?);

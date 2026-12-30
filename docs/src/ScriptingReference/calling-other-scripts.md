@@ -74,7 +74,7 @@ Which scripts share a context depends on the [context policy](../Summary/context
 
 ## Script systems
 
-Script systems running in parallel with other systems (i.e. not marked `exclusive`) cannot use `bms.run_script_callback`, as another system might be running the target script at the same time.
+Script systems running in parallel with other systems (i.e. not marked `exclusive`) cannot use `bms.run_script_callback`, nor call exported or stored functions of other scripts, as another system might be running the target script at the same time.
 Callbacks they queue run at the end of the frame instead, in the `ScriptingSystemSet::RunQueuedCallbacks` system set in the `Last` schedule.
 
 ## Limits

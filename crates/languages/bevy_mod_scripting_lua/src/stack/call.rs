@@ -8,7 +8,10 @@ use std::{
 use bevy_mod_scripting_bindings::{Args, InteropError};
 use mlua_sys::*;
 
-use super::{table::lua_raw_get_field, userdata::address_key, value::lua_push_arg};
+use super::{
+    functions::lua_check_finaliser_depth, table::lua_raw_get_field, userdata::address_key,
+    value::lua_push_arg,
+};
 use crate::vm::{VmData, keep_traceback, outside_script};
 
 /// `[-0, +(0|1), -]` Runs Lua source code. Returns `LUA_OK`, or the kind of error after pushing the error. Bytecode is an
@@ -25,8 +28,8 @@ pub(crate) unsafe fn lua_run_source(state: *mut lua_State, name: &CStr, source: 
     // SAFETY: promised by the caller, and `source` is only read while loading
     unsafe {
         let (source, len) = (source.as_ptr().cast(), source.len());
-        let load = || luaL_loadbufferx(state, source, len, name.as_ptr(), c"t".as_ptr());
-        match VmData::of(state).run_script(load) {
+        // outside of the memory limit, as nothing would catch the error
+        match luaL_loadbufferx(state, source, len, name.as_ptr(), c"t".as_ptr()) {
             LUA_OK => lua_call_script(state, 0, 0), // chunk  ->  (nothing) or error
             status => status,                       // error
         }
@@ -91,6 +94,7 @@ pub(crate) unsafe fn lua_call_script(state: *mut lua_State, args: c_int, results
 unsafe extern "C-unwind" fn lua_keep_traceback(state: *mut lua_State) -> c_int {
     // SAFETY: promised by the caller, nothing can raise an error outside of the script
     unsafe {
+        lua_check_finaliser_depth(state);
         outside_script(state, |_| {
             let is_text = lua_type(state, -1) == LUA_TSTRING;
             let message = lua_error_text(state);

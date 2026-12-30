@@ -15,7 +15,7 @@ use super::{
     table::{lua_raw_set_field, lua_reserve},
     value::{LuaValue, lua_push},
 };
-use crate::vm::outside_script;
+use crate::vm::{VmData, outside_script};
 
 /// The field of metatables Lua gets the name of a type from, for errors.
 pub(super) const NAME_FIELD: &str = if cfg!(feature = "luau") {
@@ -135,7 +135,13 @@ pub(super) unsafe fn lua_set_finaliser<T>(state: *mut lua_State) {
 #[cfg(not(feature = "luau"))]
 unsafe extern "C-unwind" fn lua_drop_userdata<T>(state: *mut lua_State) -> c_int {
     // SAFETY: promised by the caller
-    unsafe { lua_drop_value::<T>(state, lua_touserdata(state, 1).cast()) };
+    unsafe {
+        let value = lua_touserdata(state, 1).cast();
+        // weak tables still have it as a key after this. Without its metatable it isn't one of our userdata anymore
+        lua_pushnil(state); // userdata nil
+        lua_setmetatable(state, 1); // userdata
+        lua_drop_value::<T>(state, value);
+    }
     0
 }
 
@@ -156,12 +162,13 @@ unsafe extern "C" fn lua_destroy_userdata<T>(state: *mut lua_State, userdata: *m
 unsafe fn lua_drop_value<T>(state: *mut lua_State, value: *mut T) {
     // SAFETY: promised by the caller
     unsafe {
-        outside_script(state, |_| {
+        let drop = || {
             // panics can't unwind through Lua, and dropping what they carry can panic again
             if let Err(panic) = catch_unwind(AssertUnwindSafe(|| ptr::drop_in_place(value))) {
                 mem::forget(panic);
             }
-        });
+        };
+        outside_script(state, |_| VmData::of(state).run_drop(drop));
     }
 }
 

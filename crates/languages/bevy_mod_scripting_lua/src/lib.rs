@@ -176,6 +176,7 @@ mod test {
 
     use bevy_app::TaskPoolPlugin;
     use bevy_asset::{AssetPlugin, Handle};
+    use bevy_ecs::reflect::AppTypeRegistry;
     use bevy_mod_scripting_bindings::{
         Arg, Callable, CurrentScriptAttachment, EnumVariantRef, Frame, FunctionCallContext,
         FunctionGroup, R, Receiver, RegisteredFunction, Rest, ScriptSchema, ScriptValue,
@@ -185,7 +186,7 @@ mod test {
         callbacks::ScriptCallbacks, context::ScriptingLoader, handler::ScriptingHandler,
         script::Context,
     };
-    use bevy_mod_scripting_world::WorldGuard;
+    use bevy_mod_scripting_world::{AccessByteSet, WorldGuard};
     use bevy_reflect::Reflect;
     use parking_lot::Mutex;
 
@@ -233,6 +234,66 @@ mod test {
         Ok(add)
     }
 
+    /// A function writing what it wants, the wrappers of others only write what they should.
+    struct Raw(fn(&mut dyn Sink));
+
+    impl Callable for Raw {
+        fn call(
+            &self,
+            _: &Frame<'_>,
+            _: &dyn Args,
+            sink: &mut dyn Sink,
+        ) -> Result<(), InteropError> {
+            (self.0)(sink);
+            Ok(())
+        }
+    }
+
+    fn raw(name: &'static str, function: fn(&mut dyn Sink)) -> RegisteredFunction {
+        RegisteredFunction {
+            callable: Arc::new(Raw(function)),
+            ..RegisteredFunction::new(FunctionScope::Builtin, name, || {})
+        }
+    }
+
+    /// A panic which panics again when it is dropped.
+    struct Bomb;
+
+    impl Drop for Bomb {
+        fn drop(&mut self) {
+            panic!("dropped");
+        }
+    }
+
+    /// How many [`Guard`]s there are.
+    static GUARDS: AtomicI64 = AtomicI64::new(0);
+
+    /// Something Rust code has to drop.
+    struct Guard;
+
+    impl Guard {
+        fn new() -> Self {
+            GUARDS.fetch_add(1, Ordering::Relaxed);
+            Self
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            GUARDS.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Calls a function of a script when it is dropped, which can be by Lua.
+    struct CallsOnDrop(Arc<dyn Callable>);
+
+    impl Drop for CallsOnDrop {
+        fn drop(&mut self) {
+            let (args, mut result) = (ScriptValueArgs(&[]), ScriptValue::Unit);
+            let _ = self.0.call(&Frame::default(), &args, &mut result);
+        }
+    }
+
     fn assert_same(value: ScriptValue, expected: ScriptValue) {
         assert_eq!(format!("{value:?}"), format!("{expected:?}"));
     }
@@ -243,6 +304,9 @@ mod test {
         let mut app = app([
             RegisteredFunction::new(builtin.clone(), "add", |a: i64, b: i64| a + b),
             RegisteredFunction::new(builtin.clone(), "echo", |value: ScriptValue| value),
+            RegisteredFunction::new(builtin.clone(), "is_list", |value: ScriptValue| {
+                matches!(value, ScriptValue::List(_))
+            }),
             RegisteredFunction::new(builtin.clone(), "pair", || (1i64, "b".to_owned())),
             RegisteredFunction::new(builtin.clone(), "big", || "x".repeat(2 * MB)),
             RegisteredFunction::new(builtin.clone(), "panics", || -> i64 { panic!("oh no") }),
@@ -251,6 +315,17 @@ mod test {
                 ScriptValue::Map(entries.collect())
             }),
             RegisteredFunction::new(builtin, "adder", adder),
+            raw("many", |sink| {
+                (0..100_000).for_each(|_| sink.integer(1));
+            }),
+            raw("huge", |sink| {
+                let _ = sink.map((1 << 30) + 1, &mut |_| Ok(()));
+            }),
+            raw("bomb", |_| std::panic::panic_any(Bomb)),
+            raw("guarded", |sink| {
+                let _guard = Guard::new();
+                sink.function(Arc::new(Raw(|_| {})));
+            }),
             RegisteredFunction::new(
                 FunctionScope::OnType(TypeId::of::<Option<i64>>()),
                 "double",
@@ -301,7 +376,12 @@ mod test {
             check_error("a Lua thread can't be passed to Rust yet", echo, coroutine.create(function() end))
             check_error("isn't valid UTF-8", echo, "\255")
             check_error("panicked: oh no", panics)
-            check_error(":22: " .. named("add", "expected 2 arguments"), function()
+            check_error("panicked: unknown reason", bomb)
+            assert(next(huge()) == nil)
+            -- Lua 5.1 and LuaJIT have no room for that many
+            local ok, message = pcall(function() return select('#', many()) end)
+            assert(ok and message == 100000 or message:find("too many values", 1, true), message)
+            check_error(":27: " .. named("add", "expected 2 arguments"), function()
                 add()
             end)
             local namespace = { sum = add }
@@ -317,9 +397,16 @@ mod test {
             for _, value in ipairs({ {}, { 1, "a", { 2.5, { true } } }, { a = { b = { 1 } }, c = "d" }, { [5] = 1, [-1] = 2 } }) do
                 assert(same(echo(value), value))
             end
-            local long = {}
+            local long, backwards, holes = {}, {}, {}
             for i = 1, 1000 do long[i] = { i } end
-            assert(same(echo(long), long))
+            for i = 1000, 1, -1 do backwards[i] = i end
+            for i = 0, 40 do holes[2 ^ i] = i end
+            for _, list in ipairs({ {}, { 1, 2 }, long, backwards, { [3] = "c", [1] = "a", [2] = "b" } }) do
+                assert(is_list(list) and same(echo(list), list))
+            end
+            for _, map in ipairs({ { 1, 2, name = "x" }, { 1, nil, 3 }, { [0] = 1, 2 }, { [2] = 1 }, holes }) do
+                assert(not is_list(map) and same(echo(map), map))
+            end
             local cyclic, deep = {}, {}
             cyclic[1] = cyclic
             check_error("is the table cyclic?", echo, cyclic)
@@ -352,6 +439,20 @@ mod test {
             assert(not utf8 or tostring(Option):find("Option<", 1, true))
         "#;
         reload(calls, &mut vm).unwrap();
+
+        // at the limit of nested calls, collecting garbage doesn't raise errors over Rust code
+        let nested = r#"
+            local function deep(n)
+                if n == 0 then for i = 1, 300 do guarded() end return end
+                local ok, message = pcall(deep, n - 1)
+                if not ok then error(message, 0) end
+            end
+            for depth = 185, 200 do
+                for i = 1, 30 do pcall(deep, depth) end
+            end
+        "#;
+        load(nested).unwrap();
+        assert_eq!(GUARDS.load(Ordering::Relaxed), 0);
 
         let call = |name: &str, args: Vec<ScriptValue>, vm: &mut LuaVM| {
             let callback = CallbackLabel::from(name);
@@ -398,6 +499,7 @@ mod test {
         }
 
         // functions can go over the limit, the script fails at its next allocation
+        let mut vm = load("").unwrap();
         vm.set_memory_limit(Some(MB));
         reload("assert(#big() == 2 * 1024 * 1024)", &mut vm).unwrap();
         let error = reload("local text = big() .. 'x'", &mut vm).unwrap_err();
@@ -436,6 +538,11 @@ mod test {
         };
         let mut app = app([
             RegisteredFunction::new(FunctionScope::Builtin, "point", point),
+            RegisteredFunction::new(
+                FunctionScope::Builtin,
+                "point_of",
+                move |_: Rest<ScriptValue>| point(0.0),
+            ),
             RegisteredFunction::new(FunctionScope::Builtin, "echo", |value: ScriptValue| value),
             RegisteredFunction::new(
                 FunctionScope::Group(TypeId::of::<OnVariants>()),
@@ -474,6 +581,15 @@ mod test {
                 local ok, message = pcall(...)
                 assert(not ok and message:find(expected, 1, true), message)
             end
+            -- the first reference makes the metatable of its type, which needs more room than many arguments leave
+            local many, first = {}, nil
+            for i = 1, 7999 do many[i] = i end
+            for count = 7999, 7900, -1 do
+                local ok, result = pcall(function() return point_of((unpack or table.unpack)(many, 1, count)) end)
+                if ok then first = result break end
+                assert(result:find("too many", 1, true), result)
+            end
+            assert(first.x == 0)
             local a, b = point(1), point(2)
 
             -- fields are read and written in place, also through other references
@@ -509,6 +625,18 @@ mod test {
             assert(Option.None == a and Option.None ~= Option.Some and Option ~= Option.None)
             assert(getmetatable(a) == false)
             for i = 1, 10000 do assert(point(i).tags[1] == "a") end
+
+            -- weak tables still have keys Lua dropped, those aren't references anymore
+            local weak, seen = setmetatable({}, { __mode = "k" }), 0
+            for i = 1, 5000 do
+                weak[point(i)] = i
+                for p, x in pairs(i % 20 == 0 and weak or {}) do
+                    seen = seen + 1
+                    local ok, got = pcall(function() return echo(p).x end)
+                    assert(not ok or got == x)
+                end
+            end
+            assert(seen > 5000)
         "#;
         let source = if cfg!(feature = "luau") {
             format!("{source} for n in point(1) do assert(n == 1) end")
@@ -517,6 +645,11 @@ mod test {
         };
         let mut vm =
             LuaScriptingPlugin::load(&attachment, source.as_bytes(), guard.clone()).unwrap();
+        // garbage of only references doesn't pile up. Lua 5.3 has no collector which can keep up
+        let garbage = b"for i = 1, 500000 do point_of() end";
+        let other = LuaScriptingPlugin::load(&attachment, garbage, guard.clone()).unwrap();
+        let used = other.used_memory();
+        assert!(used < MB || cfg!(feature = "lua53"), "{used}");
 
         // the first reference to a type can be an argument, before the VM is entered
         let world = guard.clone();
@@ -610,8 +743,15 @@ mod test {
                     Ok(script.map(|script| script.to_string()).unwrap_or_default())
                 },
             ),
-            RegisteredFunction::new(builtin, "reader", || {
+            RegisteredFunction::new(builtin.clone(), "reader", || {
                 Arc::new(CallsWhileReading) as Arc<dyn Callable>
+            }),
+            RegisteredFunction::new(builtin, "hold", |function: Function| {
+                let held = CallsOnDrop(function);
+                let function = move || {
+                    let _ = &held;
+                };
+                function.into_callable()
             }),
         ]);
 
@@ -685,7 +825,26 @@ mod test {
             export_namespace("script.a", "count", "on_count")
             function on_fail() call(function() error("inner") end) end
             export_namespace("script.a", "fail", "on_fail")
-            function on_keep_other() keep(function(f) return f() end) end
+            function on_keep_other() keep(function(f, ...) return f(...) end) end
+
+            -- not while Lua drops a value
+            local dropped = 0
+            for _ = 1, 10000 do hold(function() dropped = dropped + 1 end) end
+            assert(dropped == 0)
+
+            -- calls b, which calls this again
+            local deepest, hop = 0, nil
+            local function hop_back(n)
+                deepest = math.max(deepest, n)
+                return call(hop, n + 1)
+            end
+            function on_keep_hop() keep(hop_back) end
+            function on_hop()
+                hop = kept()
+                local ok, message = pcall(hop_back, 1)
+                assert(not ok and message:find("stack overflow", 1, true), message:sub(-200))
+                return deepest
+            end
         "#;
         let vm_a = load(&a, source_a).unwrap();
         let source_b = r#"
@@ -702,8 +861,16 @@ mod test {
                 assert(not ok and message:find("inner") and not message:find("traceback"), message)
                 fail()
             end
-            -- waits for a, which calls back into this script
-            function on_callback() return kept()(function() return script() == me end) end
+            -- waits for a, which calls back into this script, the table is copied into both
+            function on_callback()
+                return kept()(function(t)
+                    return script() == me and #t == 2 and t[2] == 2 and t.name == "x"
+                end, { 1, 2, name = "x" })
+            end
+            function on_keep_hop()
+                local hop = kept()
+                keep(function(n) return call(hop, n + 1) end)
+            end
         "#;
         let vm_b = load(&b, source_b).unwrap();
 
@@ -742,6 +909,15 @@ mod test {
         let result = run(&b, &vm_b, "on_callback").unwrap();
         assert_same(result, ScriptValue::Bool(true));
 
+        // both together can't nest deeper than one alone
+        run(&a, &vm_a, "on_keep_hop").unwrap();
+        run(&b, &vm_b, "on_keep_hop").unwrap();
+        let deepest = run(&a, &vm_a, "on_hop").unwrap();
+        assert!(
+            matches!(deepest, ScriptValue::Integer(50..=200)),
+            "{deepest:?}"
+        );
+
         // the script is loaded again, in a new VM
         load(&a, "").unwrap();
         for _ in 0..2 {
@@ -751,5 +927,21 @@ mod test {
         }
         std::thread::spawn(move || drop(count_up)).join().unwrap();
         run(&a, &vm_a, "on_keep_other").unwrap();
+
+        // in a system running in parallel with others, which could be running the script
+        let function = kept.lock().take().unwrap();
+        drop(guard);
+        let registry = app.world().resource::<AppTypeRegistry>().0.clone();
+        let cache = WorldGuard::setup_cache(app.world(), CurrentScriptAttachment(None));
+        let world = app.world().as_unsafe_world_cell_readonly();
+        let allowed = AccessByteSet::from_allowed_list(&[]);
+        // SAFETY: it can't access anything
+        let guard = unsafe { WorldGuard::new_non_exclusive(world, allowed, None, registry, cache) };
+        let schema = guard.script_schema().unwrap();
+        let frame = schema.frame(guard.clone(), Language::Lua).unwrap();
+        let error = function
+            .call(&frame, &ScriptValueArgs(&[]), &mut ScriptValue::Unit)
+            .unwrap_err();
+        assert!(error.to_string().contains("in parallel"), "{error}");
     }
 }
