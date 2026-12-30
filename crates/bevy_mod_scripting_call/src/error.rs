@@ -5,7 +5,7 @@ use bevy_ecs::{component::ComponentId, entity::Entity};
 use bevy_mod_scripting_reference::ReferenceError;
 use bevy_mod_scripting_world::DynWorldAccessError;
 use bevy_reflect::{ApplyError, PartialReflect};
-use std::{any::TypeId, borrow::Cow, error::Error, fmt};
+use std::{any::TypeId, borrow::Cow, error::Error, fmt, sync::Arc};
 
 /// Why a call failed. The crate owning the world wraps it in its own error.
 #[derive(Debug)]
@@ -76,8 +76,54 @@ pub enum InteropError {
         /// The error
         error: Box<InteropError>,
     },
+    /// An error of a function called by a script. Shared, as scripts can keep the errors they catch
+    Function(Arc<FunctionError>),
     /// Any other error, from the function or the crates above this one
     Custom(Box<dyn Error + Send + Sync>),
+}
+
+/// Where in a script something was called.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocationContext {
+    /// The name of the script, the path of its asset if it has one
+    pub script_name: Option<String>,
+    /// The line, from 1
+    pub line: u32,
+    /// The column, if the language knows it
+    pub col: Option<u32>,
+}
+
+impl fmt::Display for LocationContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.script_name {
+            Some(name) => write!(f, "{name}:{}", self.line)?,
+            None => write!(f, "line {}", self.line)?,
+        }
+        self.col.map_or(Ok(()), |col| write!(f, ":{col}"))
+    }
+}
+
+/// Why a function called by a script failed, see [`InteropError::Function`].
+#[derive(Debug)]
+pub struct FunctionError {
+    /// What the script calls the function, if it has a name there
+    pub function: Option<String>,
+    /// Where the script called it, if the language knows
+    pub location: Option<LocationContext>,
+    /// The error of the function
+    pub error: InteropError,
+}
+
+impl fmt::Display for FunctionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(location) = &self.location {
+            write!(f, "{location}: ")?;
+        }
+        if let Some(function) = &self.function {
+            write!(f, "{function}: ")?;
+        }
+        self.error.fmt(f)
+    }
 }
 
 impl From<bevy_mod_scripting_schema::PlaceError> for InteropError {
@@ -244,7 +290,19 @@ impl InteropError {
         match self {
             InteropError::ContextBusy(_) => true,
             InteropError::WithContext { error, .. } => error.is_context_busy(),
+            // not for `InteropError::Function`: there a callback did run, and called another one
             _ => false,
+        }
+    }
+
+    /// Where in a script the function which failed was called. If scripts call each other, the innermost call.
+    pub fn location(&self) -> Option<&LocationContext> {
+        match self {
+            InteropError::Function(error) => error.error.location().or(error.location.as_ref()),
+            InteropError::Argument { error, .. } | InteropError::WithContext { error, .. } => {
+                error.location()
+            }
+            _ => None,
         }
     }
 }
@@ -302,6 +360,7 @@ impl fmt::Display for InteropError {
             InteropError::ContextBusy(message) => write!(f, "script context busy: {message}"),
             InteropError::Message(message) => f.write_str(message),
             InteropError::WithContext { context, error } => write!(f, "{context}: {error}"),
+            InteropError::Function(error) => error.fmt(f),
             InteropError::Custom(error) => error.fmt(f),
         }
     }
@@ -328,6 +387,7 @@ impl Error for InteropError {
             InteropError::Argument { error, .. } => Some(&**error),
             InteropError::Reference(error) => Some(error),
             InteropError::WithContext { error, .. } => Some(&**error),
+            InteropError::Function(error) => Some(&error.error),
             InteropError::Custom(error) => Some(&**error),
             _ => None,
         }

@@ -18,13 +18,13 @@ use crate::{
     script::{ScriptComponentsChangeCache, script_component_changed_handler},
     script_system::{ScriptSystems, apply_script_system_changes},
 };
-use bevy_app::{App, First, Last, Plugin, PostUpdate, PreUpdate};
+use bevy_app::{App, First, Last, MainScheduleOrder, Plugin, PostUpdate, PreUpdate};
 use bevy_asset::{AssetApp, Handle};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::{
     reflect::{AppTypeRegistry, ReflectComponent},
     resource::Resource,
-    schedule::SystemSet,
+    schedule::{ScheduleLabel, SystemSet},
 };
 use bevy_log::error;
 use bevy_mod_scripting_asset::{Language, LanguageExtensions, ScriptAsset, ScriptAssetLoader};
@@ -62,7 +62,35 @@ pub enum ScriptingSystemSet {
     /// Systems in [`Last`] running script callbacks which were queued but could not run as soon as the callback queueing them finished,
     /// see [`handler::run_queued_callbacks_system`]
     RunQueuedCallbacks,
+
+    /// The system in [`FreezeScriptSchema`] freezing the [`ScriptSchema`]
+    FreezeSchema,
 }
+
+/// The startup schedule freezing the [`ScriptSchema`]. Runs once, before every other startup schedule, including the
+/// `OnEnter` of initial states, so all of them can use the schema.
+///
+/// Types and functions are normally registered while the app is built. Those which can't be, are registered before
+/// [`ScriptingSystemSet::FreezeSchema`]:
+///
+/// ```
+/// # use bevy_app::App;
+/// # use bevy_ecs::prelude::*;
+/// # use bevy_mod_scripting_core::{BMSScriptingInfrastructurePlugin, FreezeScriptSchema, ScriptingSystemSet};
+/// fn register_functions(world: &mut World) { /* NamespaceBuilder::<MyType>::new(world).. */ }
+///
+/// # let mut app = App::new();
+/// # app.add_plugins((bevy_asset::AssetPlugin::default(), BMSScriptingInfrastructurePlugin));
+/// app.add_systems(
+///     FreezeScriptSchema,
+///     register_functions.before(ScriptingSystemSet::FreezeSchema),
+/// );
+/// ```
+///
+/// Whole schedules are ordered against it with [`MainScheduleOrder::insert_startup_before`] and
+/// [`MainScheduleOrder::insert_startup_after`], once the scripting plugins are added.
+#[derive(ScheduleLabel, Hash, Debug, Eq, PartialEq, Clone, Default)]
+pub struct FreezeScriptSchema;
 
 /// Types which act like scripting plugins, by selecting a context and runtime
 /// Each individual combination of context and runtime has specific infrastructure built for it and does not interact with other scripting plugins
@@ -399,12 +427,21 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
         // changes to script systems in running schedules are applied in between schedules, twice so that
         // changes to `Last` itself are applied too
         app.init_resource::<ScriptSystems>()
-            .add_systems(bevy_app::PreStartup, freeze_script_schema)
+            .add_systems(
+                FreezeScriptSchema,
+                freeze_script_schema.in_set(ScriptingSystemSet::FreezeSchema),
+            )
             .add_systems(First, apply_script_system_changes)
             .add_systems(
                 Last,
                 apply_script_system_changes.after(ScriptingSystemSet::RunQueuedCallbacks),
             );
+
+        // first, so that it's also before the `OnEnter` of initial states, which run before `PreStartup`
+        app.world_mut()
+            .get_resource_or_init::<MainScheduleOrder>()
+            .startup_labels
+            .insert(0, FreezeScriptSchema.intern());
 
         app.add_systems(PostUpdate, script_error_logger);
 
@@ -478,6 +515,49 @@ mod test {
         BMSScriptingInfrastructurePlugin.finish(&mut app);
 
         assert!(app.world_mut().component_id::<Comp>().is_some());
+    }
+
+    #[test]
+    fn schema_is_frozen_before_other_startup_schedules() {
+        #[derive(ScheduleLabel, Hash, Debug, Eq, PartialEq, Clone)]
+        struct InitialStates;
+
+        #[derive(Resource, Default)]
+        struct Frozen(Vec<bool>);
+
+        fn is_frozen(schema: Option<Res<ScriptSchema>>, mut frozen: ResMut<Frozen>) {
+            frozen.0.push(schema.is_some());
+        }
+
+        // like `StatesPlugin`, which can be added before or after the scripting plugins
+        fn add_initial_states(app: &mut App) {
+            app.world_mut()
+                .resource_mut::<MainScheduleOrder>()
+                .insert_startup_before(bevy_app::PreStartup, InitialStates);
+        }
+
+        for states_first in [true, false] {
+            let mut app = App::new();
+            app.add_plugins((bevy_app::TaskPoolPlugin::default(), AssetPlugin::default()));
+            if states_first {
+                add_initial_states(&mut app);
+            }
+            app.add_plugins(BMSScriptingInfrastructurePlugin);
+            if !states_first {
+                add_initial_states(&mut app);
+            }
+            app.init_resource::<Frozen>()
+                .add_systems(
+                    FreezeScriptSchema,
+                    is_frozen.before(ScriptingSystemSet::FreezeSchema),
+                )
+                .add_systems(InitialStates, is_frozen)
+                .add_systems(bevy_app::PreStartup, is_frozen);
+
+            app.world_mut().run_schedule(bevy_app::Main);
+
+            assert_eq!(app.world().resource::<Frozen>().0, [false, true, true]);
+        }
     }
 
     /// Bevy finds the loader of assets with a `.meta` by its type name, which every language's loader shares

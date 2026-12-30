@@ -1,9 +1,9 @@
-//! The Lua VM: opening and closing it, its memory, and running code in it.
+//! The Lua VM: opening and closing it, its memory, and running code in it. What users can do with it is in [`user`](crate::user).
 
 use std::{
     alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc},
     cell::{Cell, RefCell},
-    ffi::{CString, c_int, c_void},
+    ffi::{c_int, c_void},
     mem,
     ptr::{NonNull, null, null_mut},
     sync::{Arc, Mutex, PoisonError},
@@ -16,12 +16,12 @@ use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_world::ThreadWorldContainer;
 use mlua_sys::*;
 
+use crate::interrupts::Interrupts;
 use crate::{
     LuaGlobals, LuaScriptingPlugin,
     stack::{
-        call::{
-            lua_add_message_handler, lua_call_script, lua_pop_error, lua_push_call, lua_run_source,
-        },
+        call::{lua_add_message_handler, lua_call_script, lua_pop_error, lua_push_call},
+        errors::{error_text, lua_add_errors},
         functions::lua_add_callable_metatable,
         globals::{lua_install_globals, lua_set_script_global},
         operators::lua_add_operators,
@@ -61,13 +61,14 @@ impl LuaVM {
         let state = vm.state.as_ptr();
         vm.data().state.set(state);
         // SAFETY: a new state
-        if let Err(name) = unsafe { lua_install_globals(state, globals.rules()) } {
+        if let Err(name) = unsafe { lua_install_globals(state, globals) } {
             return Err(InteropError::string(format!("Lua has no global `{name}`")));
         }
         // SAFETY: the state is open
         unsafe {
             lua_add_message_handler(state);
             lua_add_callable_metatable(state);
+            lua_add_errors(state)?;
             #[cfg(feature = "lua51")]
             crate::stack::functions::lua_add_empty_function(state);
             #[cfg(any(feature = "lua51", feature = "lua52", feature = "lua53"))]
@@ -93,42 +94,8 @@ impl LuaVM {
         // SAFETY: the state is open, and no script is running
         unsafe {
             lua_push(state, LuaValue::Function(function))?; // function
-            lua_set_script_global(state, name); //
+            lua_set_script_global(state, name) //
         }
-        Ok(())
-    }
-
-    /// The bytes allocated by Lua, garbage included.
-    pub fn used_memory(&self) -> usize {
-        self.data().used.get()
-    }
-
-    /// Scripts allocating past `limit` bytes get a "not enough memory" error, after a full garbage collection. The limit
-    /// is soft: Rust code called by scripts can go over it. `None`, the default, is no limit.
-    ///
-    /// Lua 5.1, LuaJIT and Luau only collect garbage after the error, so there garbage counts too. In 5.2 to 5.4 this collection
-    /// doesn't free references and functions from Rust, so that garbage counts everywhere.
-    pub fn set_memory_limit(&mut self, limit: Option<usize>) {
-        self.data().limit.set(limit.unwrap_or(usize::MAX));
-    }
-
-    /// Runs Lua source code, `name` is what errors call it. Bytecode is rejected, as it can break memory safety.
-    pub fn exec(&mut self, name: &str, source: &[u8]) -> Result<(), InteropError> {
-        // `@` marks a file name
-        let name = CString::new(format!("@{name}")).map_err(InteropError::external)?;
-        let state = self.state.as_ptr();
-        let world = ThreadWorldContainer::try_get_context().map(|context| context.world);
-        let script = world.ok().and_then(|world| world.current_attachment().0);
-        let status = self.enter(script.as_ref(), |_, _| {
-            // SAFETY: the state is open, and only this method uses its stack
-            unsafe { lua_run_source(state, &name, source) }
-        })?;
-        if status == LUA_OK {
-            return Ok(());
-        }
-        // SAFETY: `lua_run_source` pushed an error
-        let message = unsafe { lua_pop_error(state) };
-        Err(attach_traceback(InteropError::string(message)))
     }
 
     /// Calls the global function `name` as `script`, and writes its first result into `result`. Nothing happens if scripts
@@ -150,7 +117,7 @@ impl LuaVM {
                 // pops the call, and pushes a result or an error
                 match lua_call_script(state, args, 1) {
                     LUA_OK => lua_pop_value(state, result),
-                    _ => Err(InteropError::string(lua_pop_error(state))),
+                    _ => Err(lua_pop_error(state)),
                 }
             });
             called
@@ -169,7 +136,12 @@ impl LuaVM {
         unsafe { lua_gettop(self.state.as_ptr()) }
     }
 
-    fn data(&self) -> &VmData {
+    /// The main thread, open as long as this isn't dropped.
+    pub(crate) fn state(&self) -> *mut lua_State {
+        self.state.as_ptr()
+    }
+
+    pub(crate) fn data(&self) -> &VmData {
         // SAFETY: freed in `drop`, and only shared references to it exist
         unsafe { self.data.as_ref() }
     }
@@ -197,6 +169,10 @@ impl LuaVM {
         with_frame(|frame| {
             let data = self.data();
             data.remove_released();
+            if data.interrupts.start() {
+                // SAFETY: the state is open, and no script is running. `lua_interrupt` stopped it
+                unsafe { lua_gc(self.state(), LUA_GCRESTART, 0) };
+            }
             ENTERED.with_borrow_mut(|entered| {
                 if entered.is_empty() {
                     TRACEBACK.take();
@@ -240,7 +216,7 @@ struct Traceback {
 }
 
 /// Keeps the traceback of an error until it leaves the outermost script. An error which already went through an inner script has
-/// one, which goes deeper: `is_text` is whether it can be such an error, they are always strings.
+/// one, which goes deeper: `is_text` is whether it can be such an error, they are strings or from a Rust function.
 pub(crate) fn keep_traceback(
     message: String,
     is_text: bool,
@@ -264,7 +240,7 @@ pub(crate) fn attach_traceback(error: InteropError) -> InteropError {
         return error;
     }
     match TRACEBACK.take() {
-        Some(kept) if error.to_string().contains(&kept.message) => {
+        Some(kept) if error_text(&error).contains(&kept.message) => {
             error.with_context(kept.traceback)
         }
         _ => error,
@@ -296,9 +272,9 @@ impl VmShared {
 /// allocator's data.
 pub(crate) struct VmData {
     /// The bytes allocated by Lua
-    used: Cell<usize>,
+    pub(crate) used: Cell<usize>,
     /// The most bytes scripts can allocate
-    limit: Cell<usize>,
+    pub(crate) limit: Cell<usize>,
     /// Whether Lua errors are allowed: a failed allocation raises one, which must not jump over Rust code. So functions
     /// called by scripts have to unset this while they run.
     in_script: Cell<bool>,
@@ -313,6 +289,7 @@ pub(crate) struct VmData {
     runs: Cell<usize>,
     /// Whether Lua is dropping a value. It is in the middle of collecting garbage, so no script can run in this VM: Luau crashes.
     is_dropping: Cell<bool>,
+    pub(crate) interrupts: Interrupts,
     shared: Arc<VmShared>,
 }
 
@@ -327,6 +304,7 @@ impl VmData {
             script: Cell::new(null()),
             runs: Cell::new(0),
             is_dropping: Cell::new(false),
+            interrupts: Interrupts::new(),
             shared: Arc::new(VmShared {
                 contexts: contexts.downgrade(),
                 released: Mutex::default(),
@@ -462,7 +440,7 @@ impl VmData {
     }
 
     /// Removes the functions Rust dropped from the registry, so that Lua can collect them.
-    fn remove_released(&self) {
+    pub(crate) fn remove_released(&self) {
         let released = &self.shared.released;
         let keys = mem::take(&mut *released.lock().unwrap_or_else(PoisonError::into_inner));
         if keys.is_empty() {
@@ -530,6 +508,9 @@ unsafe extern "C" fn allocate(
     let in_script = memory.in_script.get();
 
     if in_script && new_size > old_size && used > memory.limit.get() {
+        return null_mut();
+    }
+    if in_script && new_size > old_size && memory.interrupts.fails(memory, new_size - old_size) {
         return null_mut();
     }
     // SAFETY: `ALIGN` is a power of two, and Lua keeps sizes below `isize::MAX`
@@ -625,7 +606,7 @@ mod test {
         // SAFETY: `memory` outlives the state
         unsafe {
             let state = lua_newstate(allocate, (&raw const memory).cast_mut().cast());
-            lua_install_globals(state, LuaGlobals::default().rules()).unwrap();
+            lua_install_globals(state, &LuaGlobals::default()).unwrap();
             assert_eq!(lua_gettop(state), 0);
             assert!(memory.used.get() > 0);
             lua_close(state);

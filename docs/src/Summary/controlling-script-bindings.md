@@ -8,6 +8,15 @@ Functions are registered on a type or a namespace, see [where functions can live
 
 Everything callable by scripts must first be registered in the dynamic function registry. Notably we do not make use of the normal bevy function registry to improve performance and usability. This means you cannot call just any function.
 
+Register functions and types while building the app. They're frozen into the `ScriptSchema` in the `FreezeScriptSchema` schedule, before every other startup schedule. For anything only known by then, add a system to that schedule:
+
+```rust,ignore
+app.add_systems(
+    FreezeScriptSchema,
+    register_functions.before(ScriptingSystemSet::FreezeSchema),
+);
+```
+
 In order for a function to be callable by a script, each argument must implement `FromArg` (or be a `CallParam`, i.e. `R<T>`, `M<T>`, `Union<..>`, `FunctionCallContext`), and each return type `IntoSink`.
 
 These traits are implemented for primitives, but if you want to interact with one of your `Reflect` implementing types, you will need to use one of `R<T>`, `M<T>` or `V<T>` wrappers in place of `&T`, `&mut T` and `T` respectively.
@@ -267,6 +276,8 @@ app.register_type::<M>()
 ## Fallible functions
 
 Functions return `Result<T, InteropError>` to raise an error in the script. `InteropError::str` and `InteropError::string` make one from a message, `InteropError::external` wraps any other error.
+
+If the script doesn't catch it, the error reaches Rust again as it was, and `location()` of the `InteropError` or `ScriptError` says where the script called the function (Lua only). Scripts which catch it get its text with `tostring(err)`.
 
 ## Reserved Functions
 

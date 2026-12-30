@@ -27,6 +27,9 @@ luajit = ["mlua-sys/luajit"]
 luajit52 = ["luajit", "mlua-sys/luajit52"]
 luau = ["mlua-sys/luau"]
 
+# restricts the functions of Lua which can get around `LuaVM::set_time_limit`
+strict_sandbox = []
+
 [dependencies]
 bevy_app = { workspace = true }
 bevy_ecs = { workspace = true }

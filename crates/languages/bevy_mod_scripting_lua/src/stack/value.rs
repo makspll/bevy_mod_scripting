@@ -10,12 +10,14 @@ use std::{
 };
 
 use bevy_mod_scripting_bindings::{
-    Arg, ArgTable, ArgVisitor, Args, Bound, Callable, EnumVariantRef, InteropError, ListSink,
-    MapSink, ReflectReference, Sink, SinkFill, TypeIndex,
+    Arg, ArgTable, ArgVisitor, Args, Bound, Callable, EnumVariantRef, Frame, FromArg, InteropError,
+    IntoSink, ListSink, MapSink, ReflectReference, ScriptTypeDescriptor, Sink, SinkFill, TypeIndex,
 };
 use mlua_sys::*;
 
 use super::{
+    call::lua_pop_error,
+    errors::{error_text, lua_to_error},
     functions::{StackFunction, lua_push_callable},
     references::{lua_push_reference, lua_to_reference},
     table::{StackTable, TableFill, lua_reserve},
@@ -74,6 +76,9 @@ pub(super) unsafe fn lua_with_nested_value(
                 }
                 if let Some(value) = lua_to_type(state, index)? {
                     return visit(value.arg());
+                }
+                if let Some(error) = lua_to_error(state, index) {
+                    return visit(Arg::Str(&error_text(&error)));
                 }
                 let kind = CStr::from_ptr(lua_typename(state, other)).to_string_lossy();
                 Err(InteropError::string(format!(
@@ -168,12 +173,107 @@ pub(crate) unsafe fn lua_push_arg(
     value: Arg<'_>,
 ) -> Result<(), InteropError> {
     // SAFETY: promised by the caller
+    unsafe { lua_push_results(state, |sink| value.write(sink)) }.map(|_| ())
+}
+
+/// `[-0, +?, -]` Pushes what `write` writes, and returns how many values that is: several for a tuple. If it fails, some may be left on
+/// the stack.
+///
+/// ```text
+/// Stack: ..  ->  .. results..
+/// ```
+///
+/// # Safety
+/// See [`stack`](super), but there may be no free slots. No script is running (see `VmData::in_script`).
+pub(crate) unsafe fn lua_push_results(
+    state: *mut lua_State,
+    write: impl FnOnce(&mut dyn Sink) -> Result<(), InteropError>,
+) -> Result<c_int, InteropError> {
+    // SAFETY: promised by the caller
     let mut sink = unsafe {
         lua_reserve(state, 1)?;
         StackSink::new(state)
     };
-    value.write(&mut sink)?;
-    sink.finish().map(|_| ())
+    write(&mut sink)?;
+    sink.finish()
+}
+
+/// `[-0, +?, -]` Pushes `args` as the arguments of a call, and returns how many: several for a tuple, none for `()`.
+///
+/// ```text
+/// Stack: ..  ->  .. args..
+/// ```
+///
+/// # Safety
+/// As [`lua_push_results`].
+pub(crate) unsafe fn lua_push_args<A: IntoSink>(
+    state: *mut lua_State,
+    frame: &Frame<'_>,
+    args: A,
+) -> Result<c_int, InteropError> {
+    match A::script_type() {
+        // it would be nil
+        ScriptTypeDescriptor::Unit => Ok(0),
+        // SAFETY: promised by the caller
+        _ => unsafe { lua_push_results(state, |sink| args.write(sink, frame)) },
+    }
+}
+
+/// `[-0, +1, -]` Pushes the one value `write` writes: a list for a tuple, nil if it writes none. If it fails, part of it may be left on
+/// the stack.
+///
+/// ```text
+/// Stack: ..  ->  .. value
+/// ```
+///
+/// # Safety
+/// As [`lua_push_results`].
+pub(crate) unsafe fn lua_push_one(
+    state: *mut lua_State,
+    write: impl FnOnce(&mut dyn Sink) -> Result<(), InteropError>,
+) -> Result<(), InteropError> {
+    // SAFETY: promised by the caller
+    unsafe {
+        lua_reserve(state, 1)?;
+        let top = lua_gettop(state);
+        let mut sink = StackSink {
+            in_tuple: true,
+            ..StackSink::new(state)
+        };
+        write(&mut sink)?;
+        sink.finish()?;
+        lua_settop(state, top + 1); // value
+    }
+    Ok(())
+}
+
+/// `[-1, +0, -]` Pops the result of a call and reads it as a `T`, or its error if `status` isn't `LUA_OK`.
+///
+/// ```text
+/// Stack: .. result  ->  ..
+/// ```
+///
+/// # Safety
+/// See [`stack`](super). There is a value on top, and no script is running (see `VmData::in_script`).
+pub(crate) unsafe fn lua_read_result<T: FromArg>(
+    state: *mut lua_State,
+    status: c_int,
+    frame: &Frame<'_>,
+) -> Result<T, InteropError> {
+    // SAFETY: promised by the caller
+    unsafe {
+        if status != LUA_OK {
+            return Err(lua_pop_error(state)); //
+        }
+        let mut result = None;
+        let read = lua_with_value(state, -1, &mut |arg| {
+            result = Some(T::read(arg, frame)?);
+            Ok(())
+        });
+        lua_pop(state, 1); //
+        read?;
+        result.ok_or(InteropError::str("the result wasn't read"))
+    }
 }
 
 /// The arguments of the running function: the first `len` values of its stack.

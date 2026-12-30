@@ -112,8 +112,9 @@ impl ScriptSchema {
         errors
     }
 
-    /// Registers `function` into the [`AppScriptFunctionRegistry`]. Fails after the freeze, which runs in `PreStartup`:
-    /// register functions while the app is built (in a plugin's `build` or `finish`).
+    /// Registers `function` into the [`AppScriptFunctionRegistry`]. Fails after the freeze, which runs in the
+    /// `FreezeScriptSchema` schedule, before every other startup schedule: register functions while the app is built (in a
+    /// plugin's `build` or `finish`).
     pub fn register_function(
         world: &mut World,
         function: RegisteredFunction,

@@ -78,7 +78,7 @@ fn main() -> std::io::Result<()> {
         .get_resource::<AppTypeRegistry>()
         .unwrap()
         .clone();
-    // the functions and tables, which running the app would freeze in `PreStartup`
+    // the functions and tables, which running the app would freeze in `FreezeScriptSchema`
     for error in ScriptSchema::freeze(app.world_mut()) {
         eprintln!("{error}");
     }

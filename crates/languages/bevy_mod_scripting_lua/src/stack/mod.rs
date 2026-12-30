@@ -2,7 +2,10 @@
 //!
 //! - [`table`]: tables, and passing them to and from Rust
 //! - [`call`]: running code, and its errors
+//! - [`errors`]: the errors of Rust functions
 //! - [`globals`]: building the global table of scripts
+//! - `strict`: the functions which are restricted by the feature `strict_sandbox`
+//! - [`interrupts`]: stopping scripts which run for too long
 //! - [`functions`]: functions called by Lua, and Lua's called by Rust
 //! - [`types`]: types and enum variants
 //! - [`references`]: references to values in the world
@@ -41,10 +44,14 @@
 //!   resolved before a function pushes anything.
 
 pub(crate) mod call;
+pub(crate) mod errors;
 pub(crate) mod functions;
 pub(crate) mod globals;
+pub(crate) mod interrupts;
 pub(crate) mod operators;
 pub(crate) mod references;
+#[cfg(feature = "strict_sandbox")]
+mod strict;
 pub(crate) mod table;
 pub(crate) mod types;
 mod userdata;

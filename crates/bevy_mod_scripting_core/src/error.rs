@@ -9,7 +9,7 @@ use std::{
 };
 
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::InteropError;
+use bevy_mod_scripting_bindings::{InteropError, LocationContext};
 
 use ::bevy_reflect::Reflect;
 use bevy_mod_scripting_display::{DebugWithTypeInfo, DisplayWithTypeInfo, WithTypeInfo};
@@ -218,6 +218,14 @@ impl ScriptError {
             context: Default::default(),
             language: Default::default(),
         }))
+    }
+
+    /// Where in a script the function which failed was called, see [`InteropError::location`].
+    pub fn location(&self) -> Option<&LocationContext> {
+        match &self.reason {
+            Reason::WithoutTypeInfo(error) => error.downcast_ref::<InteropError>()?.location(),
+            Reason::WithTypeInfo(_) => None,
+        }
     }
 
     /// Sets the script on the error

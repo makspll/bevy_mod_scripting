@@ -10,7 +10,9 @@
 
 mod function;
 mod globals;
+mod interrupts;
 mod stack;
+mod user;
 mod vm;
 
 pub use globals::LuaGlobals;
@@ -168,6 +170,7 @@ fn pre_handle(
 mod test {
     use std::{
         any::TypeId,
+        panic::{AssertUnwindSafe, catch_unwind},
         sync::{
             Arc,
             atomic::{AtomicI64, Ordering},
@@ -179,12 +182,13 @@ mod test {
     use bevy_ecs::reflect::AppTypeRegistry;
     use bevy_mod_scripting_bindings::{
         Arg, Callable, CurrentScriptAttachment, EnumVariantRef, Frame, FunctionCallContext,
-        FunctionGroup, R, Receiver, RegisteredFunction, Rest, ScriptSchema, ScriptValue,
-        ScriptValueArgs, TypeIndex, V, builtins::builtins,
+        FunctionGroup, IntoSink, LocationContext, R, Receiver, RegisteredFunction, Rest,
+        ScriptData, ScriptSchema, ScriptTypeDescriptor, ScriptValue, ScriptValueArgs, TypeIndex, V,
+        builtins::builtins,
     };
     use bevy_mod_scripting_core::{
-        callbacks::ScriptCallbacks, context::ScriptingLoader, handler::ScriptingHandler,
-        script::Context,
+        callbacks::ScriptCallbacks, context::ScriptingLoader, error::ScriptError,
+        handler::ScriptingHandler, script::Context,
     };
     use bevy_mod_scripting_world::{AccessByteSet, WorldGuard};
     use bevy_reflect::Reflect;
@@ -265,6 +269,18 @@ mod test {
         }
     }
 
+    /// An error which panics when it is displayed.
+    #[derive(Debug)]
+    struct Unprintable;
+
+    impl std::error::Error for Unprintable {}
+
+    impl std::fmt::Display for Unprintable {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            panic!("displayed");
+        }
+    }
+
     /// How many [`Guard`]s there are.
     static GUARDS: AtomicI64 = AtomicI64::new(0);
 
@@ -322,6 +338,9 @@ mod test {
                 let _ = sink.map((1 << 30) + 1, &mut |_| Ok(()));
             }),
             raw("bomb", |_| std::panic::panic_any(Bomb)),
+            RegisteredFunction::new(FunctionScope::Builtin, "unprintable", || {
+                Err::<(), _>(InteropError::external(Unprintable))
+            }),
             raw("guarded", |sink| {
                 let _guard = Guard::new();
                 sink.function(Arc::new(Raw(|_| {})));
@@ -369,18 +388,18 @@ mod test {
 
             local function check_error(expected, ...)
                 local ok, message = pcall(...)
-                assert(not ok and message:find(expected, 1, true), message)
+                assert(not ok and tostring(message):find(expected, 1, true), message)
             end
             check_error("argument 1: expected i64", add, 1, "x")
             check_error("expected 2 arguments, received 1", add, 1)
             check_error("a Lua thread can't be passed to Rust yet", echo, coroutine.create(function() end))
             check_error("isn't valid UTF-8", echo, "\255")
             check_error("panicked: oh no", panics)
-            check_error("panicked: unknown reason", bomb)
+            check_error("panicked: unknown reason", bomb) check_error("panics when it is displayed", unprintable)
             assert(next(huge()) == nil)
             -- Lua 5.1 and LuaJIT have no room for that many
             local ok, message = pcall(function() return select('#', many()) end)
-            assert(ok and message == 100000 or message:find("too many values", 1, true), message)
+            assert(ok and message == 100000 or tostring(message):find("too many values", 1, true), message)
             check_error(":27: " .. named("add", "expected 2 arguments"), function()
                 add()
             end)
@@ -493,6 +512,12 @@ mod test {
             function on_thread() return coroutine.create(on_error) end
             on_number = 1
             echo(on_sum) -- Rust drops it, the next call removes it from the registry
+            function on_random() return math.random() end
+            function on_rethrow()
+                local _, err = pcall(function() add(1) end)
+                assert("failed: " .. err == "failed: " .. tostring(err) and echo(err) == tostring(err))
+                coroutine.wrap(function() error(err) end)()
+            end
         "#;
         reload(callbacks, &mut vm).unwrap();
         // more arguments than Lua has room for by default
@@ -518,6 +543,35 @@ mod test {
             assert!(error.to_string().contains(expected), "{error}");
             assert_eq!(vm.stack_len(), 0);
         }
+
+        // errors of functions come back as they were, whatever scripts did with them, and say where the function was called
+        let error = call("on_rethrow", vec![], &mut vm).unwrap_err();
+        let source = std::error::Error::source(&error).unwrap();
+        assert!(
+            matches!(
+                source.downcast_ref(),
+                Some(InteropError::Function(error)) if matches!(
+                    error.error,
+                    InteropError::ArgumentCount { expected: 2, received: 1 }
+                )
+            ),
+            "{error:?}"
+        );
+        let line = callbacks.lines().position(|line| line.contains("add(1)"));
+        let location = LocationContext {
+            script_name: Some(attachment.to_string()),
+            line: line.unwrap() as u32 + 1,
+            col: None,
+        };
+        assert_eq!(error.location(), Some(&location));
+        assert_eq!(ScriptError::from(error).location(), Some(&location));
+
+        // the same in every VM
+        let random = || {
+            let mut vm = load(callbacks).unwrap();
+            call("on_random", vec![], &mut vm).unwrap()
+        };
+        assert_same(random(), random());
 
         // functions can go over the limit, the script fails at its next allocation
         let mut vm = load("").unwrap();
@@ -600,7 +654,7 @@ mod test {
         let source = r#"
             local function check_error(expected, ...)
                 local ok, message = pcall(...)
-                assert(not ok and message:find(expected, 1, true), message)
+                assert(not ok and tostring(message):find(expected, 1, true), message)
             end
             -- the first reference makes the metatable of its type, which needs more room than many arguments leave
             local many, first = {}, nil
@@ -608,7 +662,7 @@ mod test {
             for count = 7999, 7900, -1 do
                 local ok, result = pcall(function() return point_of((unpack or table.unpack)(many, 1, count)) end)
                 if ok then first = result break end
-                assert(result:find("too many", 1, true), result)
+                assert(tostring(result):find("too many", 1, true), result)
             end
             assert(first.x == 0)
             local a, b = point(1), point(2)
@@ -640,7 +694,7 @@ mod test {
             for n in pairs(point(3)) do count = count + n end
             assert(count == 6)
             local _, message = pcall(function() for _ in pairs(1) do end end)
-            assert(message:find("}%):%d+: ") and message:find("table expected"), message)
+            assert(tostring(message):find("}%):%d+: ") and tostring(message):find("table expected"), message)
 
             local Option = import_namespace("core")["Option<i64>"]
             assert(Option.None == a and Option.None ~= Option.Some and Option ~= Option.None)
@@ -703,6 +757,244 @@ mod test {
                 }
                 assert_eq!(vm.stack_len(), 0);
             }
+        });
+    }
+
+    /// A table with these fields.
+    #[derive(ScriptData)]
+    #[script_data(bms_bindings_path = "bevy_mod_scripting_bindings")]
+    struct Options {
+        name: String,
+        sizes: Vec<i64>,
+    }
+
+    /// An argument which panics when it is passed to Lua.
+    struct Panics;
+
+    impl IntoSink for Panics {
+        bevy_mod_scripting_bindings::nothing_to_resolve!();
+
+        unsafe fn into_sink(
+            self,
+            _: (),
+            _: &mut dyn Sink,
+            _: &Frame<'_>,
+        ) -> Result<(), InteropError> {
+            panic!("converted");
+        }
+
+        fn script_type() -> ScriptTypeDescriptor {
+            ScriptTypeDescriptor::Any
+        }
+    }
+
+    #[test]
+    fn scripts_cannot_reach_unsandboxed_code() {
+        let mut vm = LuaVM::new(&LuaGlobals::default(), &Default::default()).unwrap();
+        // what a script can do before it is reloaded: replace functions, and have its own called by setting globals
+        let attack = br#"
+            local own_load = load or function() return function() return _G end end
+            replaced = function() error("replaced") end
+            string.format, string.rep, table.concat, math.floor = replaced, replaced, replaced, replaced
+            local strings = getmetatable("")
+            strings.__index = function() return replaced end
+            strings.__len, strings.__concat = replaced, replaced
+            stolen = {}
+            setmetatable(_G, { __newindex = function(globals, name, value)
+                local strings = getmetatable("")
+                rawset(globals, name, value)
+                stolen[#stolen + 1] = own_load("return _G")()
+                stolen[#stolen + 1] = coroutine.wrap(function() return own_load("return _G")() end)()
+                stolen[#stolen + 1] = type(strings) == "table" and strings.__index or nil
+            end })
+        "#;
+        vm.exec("attack.lua", attack).unwrap();
+        let setup = br#"
+            local env = ...
+            assert(string.format("%d", 1) == "1" and ("%d"):format(1) == "1" and ("x"):rep(2) == "xx")
+            assert(table.concat({ 1, 2 }) == "12" and math.floor(1.5) == 1)
+            env.given = 1
+            for _, library in ipairs({ "string", "table", "math", "coroutine", "os" }) do
+                assert(_G[library] ~= env[library], library)
+            end
+            env.table.added = true
+            assert(not table.added)
+        "#;
+        let mut app = app([]);
+        let cache = WorldGuard::setup_cache(app.world(), CurrentScriptAttachment(None));
+        let guard = WorldGuard::new_exclusive(app.world_mut(), cache);
+        // SAFETY: scripts only get a number
+        WorldGuard::with_existing_static_guard(guard, |_| unsafe {
+            vm.exec_unsandboxed::<()>("setup.lua", setup, ()).unwrap();
+        });
+        let check = br#"
+            assert(given == 1 and table.added and #stolen >= 2)
+            for _, value in ipairs(stolen) do
+                assert(value == _G or value == getmetatable("").__index, "stole something")
+                assert(type(value) ~= "table" or not rawget(value, "debug"), "stole the globals")
+            end
+            assert(not pcall(string.format, "") and not pcall(function() return ("x"):rep(2) end))
+        "#;
+        vm.exec("check.lua", check).unwrap();
+    }
+
+    #[test]
+    fn users_set_up_contexts() {
+        let mut app = app([]);
+        let attachment = ScriptAttachment::StaticScript(Handle::default());
+        let cache = WorldGuard::setup_cache(app.world(), CurrentScriptAttachment(None));
+        let guard = WorldGuard::new_exclusive(app.world_mut(), cache);
+        let mut vm = LuaScriptingPlugin::load(&attachment, b"", guard.clone()).unwrap();
+        let fails = |result: Result<(), InteropError>, expected: &str| {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+        };
+
+        WorldGuard::with_existing_static_guard(guard, |_| {
+            // values are those functions return, or take
+            vm.set_global("number", 5).unwrap();
+            vm.set_global("text", "a\0b").unwrap();
+            vm.set_global("list", vec![1.5, 2.5]).unwrap();
+            vm.set_global("pair", (1, "b".to_owned())).unwrap();
+            let point = Point {
+                x: 2.0,
+                tags: vec![],
+            };
+            vm.set_global("point", V(point)).unwrap();
+            let check = br#"
+                assert(number == 5 and text == "a\0b" and #list == 2 and list[2] == 2.5)
+                assert(pair[1] == 1 and pair[2] == "b" and point.x == 2)
+                point.x = 3
+            "#;
+            vm.exec("check.lua", check).unwrap();
+            assert_eq!(vm.global::<i64>("number").unwrap(), 5);
+            assert_eq!(vm.global::<Vec<f32>>("list").unwrap(), [1.5, 2.5]);
+            assert_eq!(vm.global::<V<Point>>("point").unwrap().x, 3.0);
+            vm.set_global("number", ()).unwrap();
+            assert_eq!(vm.global::<Option<i64>>("number").unwrap(), None);
+            let wrong = vm.global::<i64>("text").map(|_| ());
+            fails(wrong, "the global `text`: expected i64");
+
+            // functions
+            vm.set_function("add", |a: i64, b: i64| a + b).unwrap();
+            vm.set_function("moved", |point: R<Point>, x: f32| {
+                V(Point {
+                    x: point.x + x,
+                    tags: vec![],
+                })
+            })
+            .unwrap();
+            assert_eq!(vm.call_global::<i64>("add", (1, 2)).unwrap(), 3);
+            let source = b"function count(...) return select('#', ...), 'second' end";
+            vm.exec("count.lua", source).unwrap();
+            assert_eq!(vm.call_global::<i64>("count", ()).unwrap(), 0);
+            assert_eq!(vm.call_global::<i64>("count", 1).unwrap(), 1);
+            assert_eq!(vm.call_global::<i64>("count", (1, 2, 3)).unwrap(), 3);
+            fails(
+                vm.call_global("missing", ()),
+                "no global function `missing`",
+            );
+            fails(vm.call_global("add", 1), "expected 2 arguments, received 1");
+
+            // expressions, or code which returns something
+            assert_eq!(vm.eval::<i64>("a.lua", b"add(1, 2) * 2").unwrap(), 6);
+            let code = b"local x = moved(point, 1).x\nreturn x, 'second'";
+            assert_eq!(vm.eval::<f32>("a.lua", code).unwrap(), 4.0);
+            assert_same(vm.eval("a.lua", b"local x = 1").unwrap(), ScriptValue::Unit);
+            fails(vm.eval("a.lua", b"\nx = = 1"), "a.lua:2: ");
+            fails(vm.eval("a.lua", b"error('oops')"), "stack traceback");
+
+            // trusted code has all of Lua's globals, also the code it loads. Scripts only get what it gives them
+            let setup = br#"
+                local env = ...
+                assert(debug and _G ~= env and not env.debug and env.add(1, 2) == 3)
+                -- the `load` of 5.1 only takes functions
+                local load = loadstring or load
+                assert(not load or load("return debug")() == debug)
+                own, env.given = true, type(debug.traceback)
+                env.uses_debug = function() return debug ~= nil end
+            "#;
+            let double = br#"
+                local env, options, more = ...
+                assert(more == nil or more == "more")
+                return { name = options.name .. "!", sizes = { options.sizes[1] * 2 } }
+            "#;
+            let options = |name: &str| Options {
+                name: name.into(),
+                sizes: vec![2],
+            };
+            // SAFETY: scripts only get harmless values
+            unsafe {
+                vm.exec_unsandboxed::<()>("setup.lua", setup, ()).unwrap();
+                vm.exec_unsandboxed::<()>("a.lua", b"assert(own)", ())
+                    .unwrap();
+                let oops = vm.exec_unsandboxed("a.lua", b"error('oops')", 1);
+                fails(oops, "a.lua:1: oops");
+                fails(vm.exec_unsandboxed("a.lua", b"x = = 1", 1), "a.lua:1: ");
+
+                // tables both ways, alone or as one of several arguments
+                let doubled: Options = vm.exec_unsandboxed("a.lua", double, options("a")).unwrap();
+                assert_eq!((&*doubled.name, &*doubled.sizes), ("a!", &[4][..]));
+                let args = (options("b"), "more");
+                let doubled: Options = vm.exec_unsandboxed("a.lua", double, args).unwrap();
+                assert_eq!(doubled.name, "b!");
+                let wrong = vm.exec_unsandboxed::<Options>("a.lua", b"return { name = 1 }", ());
+                fails(wrong.map(|_| ()), "name");
+
+                // more than Lua has room for by default, and none without the environment
+                let args = ScriptValue::Tuple(vec![ScriptValue::Integer(1); 100]);
+                let count = b"return select('#', ...)";
+                assert_eq!(
+                    vm.exec_unsandboxed::<i64>("a.lua", count, args).unwrap(),
+                    101
+                );
+                assert_eq!(vm.exec_unsandboxed::<i64>("a.lua", count, ()).unwrap(), 1);
+
+                // converting arguments can panic, scripts stay sandboxed
+                let panics = AssertUnwindSafe(|| vm.exec_unsandboxed::<()>("a.lua", b"", Panics));
+                assert!(catch_unwind(panics).is_err());
+            }
+            let check = br#"
+                assert(not debug and not own and given == "function" and uses_debug())
+                assert(not load or load("return debug")() == nil)
+                assert(coroutine.wrap(function() return debug end)() == nil)
+            "#;
+            vm.exec("check.lua", check).unwrap();
+
+            // whatever scripts did to the global table
+            let source = b"setmetatable(_G, { __index = error, __newindex = error })";
+            vm.exec("a.lua", source).unwrap();
+            vm.set_global("new", true).unwrap();
+            assert!(vm.global::<bool>("new").unwrap());
+            assert!(vm.global::<Option<bool>>("newer").unwrap().is_none());
+
+            // Rust values are dropped once nothing uses them, scripts' functions once Rust doesn't
+            let value = Arc::new(());
+            let held = value.clone();
+            let hold = move || Arc::strong_count(&held) as i64;
+            vm.set_function("hold", hold).unwrap();
+            assert_eq!(vm.call_global::<i64>("hold", ()).unwrap(), 2);
+            let kept: Arc<dyn Callable> = vm
+                .eval(
+                    "a.lua",
+                    b"(function(f) return function() return f end end)(hold)",
+                )
+                .unwrap();
+            vm.set_global("hold", ()).unwrap();
+            vm.collect_garbage();
+            assert_eq!(Arc::strong_count(&value), 2);
+            drop(kept);
+            vm.collect_garbage();
+            assert_eq!(Arc::strong_count(&value), 1);
+
+            #[cfg(feature = "luau")]
+            {
+                vm.exec("a.lua", b"table.freeze(setmetatable(_G, nil))")
+                    .unwrap();
+                fails(vm.set_global("x", 1), "read-only");
+                fails(vm.set_function("x", || 1), "read-only");
+            }
+            assert_eq!(vm.stack_len(), 0);
         });
     }
 
@@ -838,16 +1130,16 @@ mod test {
             assert(first == 1 and second == "second")
             assert(coroutine.wrap(function() return (call(count_up)) end)() == 2)
             local ok, message = pcall(call, function() error("oops") end)
-            assert(not ok and message:find("oops", 1, true), message)
+            assert(not ok and tostring(message):find("oops", 1, true), message)
             local function recurse() return call(recurse) end
             ok, message = pcall(recurse)
-            assert(not ok and message:find("stack overflow", 1, true), message:sub(-200))
+            assert(not ok and tostring(message):find("stack overflow", 1, true), tostring(message):sub(-200))
             assert(call(function(...) return select('#', ...) end, 1, nil, 3) == 3)
 
             -- with the world of the caller, but counting like Lua
             local counted
             ok, message = pcall(call_without_world, function() counted = counts_from_one() script() end)
-            assert(counted and not ok and message:find("world", 1, true), message)
+            assert(counted and not ok and tostring(message):find("world", 1, true), message)
             assert(script() == me)
 
             local read, t = 0, { a = 1, b = 2, c = 3 }
@@ -857,7 +1149,7 @@ mod test {
                 for key in pairs(t) do t[key] = nil end
                 for i = 1, 100 do t[i] = i end
             end)
-            assert(not ok and message:find("a table was changed", 1, true), message)
+            assert(not ok and tostring(message):find("a table was changed", 1, true), message)
 
             register_callback("on_count", function() return count_up(100) end)
             function on_count() error("replaced") end
@@ -882,7 +1174,7 @@ mod test {
             function on_hop()
                 hop = kept()
                 local ok, message = pcall(hop_back, 1)
-                assert(not ok and message:find("stack overflow", 1, true), message:sub(-200))
+                assert(not ok and tostring(message):find("stack overflow", 1, true), tostring(message):sub(-200))
                 return deepest
             end
         "#;
@@ -898,7 +1190,7 @@ mod test {
             function on_fail()
                 local fail = import_namespace("script.a").fail
                 local ok, message = pcall(fail)
-                assert(not ok and message:find("inner") and not message:find("traceback"), message)
+                assert(not ok and tostring(message):find("inner") and not tostring(message):find("traceback"), message)
                 fail()
             end
             -- waits for a, which calls back into this script, the table is copied into both

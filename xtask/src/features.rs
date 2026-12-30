@@ -54,6 +54,7 @@ pub enum Feature {
     Luajit,
     Luajit52,
     Luau,
+    LuaStrictSandbox,
     Rune,
 
     // Profiling
@@ -119,6 +120,7 @@ impl IntoFeatureGroup for Feature {
             | Feature::BevyTextBindings => FeatureGroup::BMSFeatureNotInPowerset,
             Feature::CoreFunctions
             | Feature::ProfileWithTracy
+            | Feature::LuaStrictSandbox
             | Feature::LuaLanguageServerFiles => FeatureGroup::BMSFeature, // don't use wildcard here, we want to be explicit
         }
     }

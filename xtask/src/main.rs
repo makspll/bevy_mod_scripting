@@ -2124,6 +2124,8 @@ impl Xtasks {
         let mut powersets = features_to_combine
             .iter()
             .cloned()
+            // only changes the Lua crate, so building with (the tests) and without it is enough
+            .filter(|feature| *feature != Feature::LuaStrictSandbox)
             .powerset()
             .map(Features::new)
             .collect::<Vec<_>>();

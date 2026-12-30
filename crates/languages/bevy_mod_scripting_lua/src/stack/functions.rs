@@ -13,7 +13,9 @@ use std::{
 };
 
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::{ArgFunction, Args, Callable, Frame, InteropError, Sink};
+use bevy_mod_scripting_bindings::{
+    ArgFunction, Args, Callable, Frame, FunctionError, InteropError, Sink,
+};
 use mlua_sys::*;
 
 #[cfg(any(feature = "lua52", feature = "lua53"))]
@@ -22,6 +24,7 @@ use super::table::FINALISER_SLOTS;
 use super::userdata::address_key;
 use super::{
     call::{lua_call_script, lua_call_wrapped, lua_pop_error},
+    errors::{lua_call_site, lua_push_error},
     operators::PAIRS_FIELD,
     table::{lua_raw_get_field, lua_reserve},
     userdata::{lua_push_userdata, lua_set_finaliser},
@@ -136,7 +139,7 @@ pub(super) unsafe fn lua_call_owned(state: *mut lua_State, userdata: *const c_vo
 }
 
 /// `[-0, +?, e]` Runs the Rust code of a function called by Lua, which pushes its results and returns how many. If that fails or
-/// panics, raises a string saying where in the script and why.
+/// panics, raises the error with where in the script it was called, see [`errors`](super::errors).
 ///
 /// ```text
 /// Stack: ..  ->  .. results..
@@ -165,7 +168,7 @@ pub(super) unsafe fn lua_run(
 /// 200th call, its error comes out of the allocation, over the Rust code which made it. Calling an empty function first is just as
 /// deep, but there is nothing to skip yet. The other versions don't raise errors of finalisers.
 ///
-/// In 5.2 and 5.3 that also happens if the finaliser doesn't fit on the stack, see [`FINALISER_SLOTS`].
+/// In 5.2 and 5.3 that also happens if the finaliser doesn't fit on the stack, see `FINALISER_SLOTS`.
 ///
 /// # Safety
 /// See [`stack`](super). The running function was called by Lua, and the caller has nothing to drop.
@@ -227,16 +230,15 @@ unsafe fn lua_try(
 ) -> Option<c_int> {
     // SAFETY: promised by the caller
     unsafe {
-        // panics can't unwind through Lua. Making the message is inside, as it can run code of the error's type
+        // panics can't unwind through Lua
         let called = catch_unwind(AssertUnwindSafe(|| {
             frame
                 .ok_or(InteropError::str("no script is running"))
                 .and_then(run)
-                .map_err(|error| error.to_string())
         }));
-        let message = match called {
+        let error = match called {
             Ok(Ok(results)) => return Some(results),
-            Ok(Err(message)) => message,
+            Ok(Err(error)) => error,
             Err(panic) => {
                 let reason = panic
                     .downcast_ref::<String>()
@@ -246,43 +248,18 @@ unsafe fn lua_try(
                 let message = format!("panicked: {reason}");
                 // dropping what it carries can panic again
                 mem::forget(panic);
-                message
+                InteropError::string(message)
             }
         };
         lua_settop(state, 0); //
-        luaL_where(state, 1); // "script.lua:1: ", or "" if not called by a script
-        lua_push_called_name(state); // where name
-        lua_pushlstring(state, message.as_ptr().cast(), message.len()); // where name message
-        lua_concat(state, 3); // error
+        let (function, location) = lua_call_site(state);
+        let error = FunctionError {
+            function,
+            location,
+            error,
+        };
+        lua_push_error(state, Arc::new(error)); // error
         None
-    }
-}
-
-/// `[-0, +1, m]` Pushes what the script called the running function, like `"add: "`. That is the name of the variable or field it
-/// was in, so `""` if there is none: for `pcall(add)`, `pcall` is the caller.
-///
-/// ```text
-/// Stack: ..  ->  .. name
-/// ```
-///
-/// # Safety
-/// See [`stack`](super). The running function was called by Lua.
-unsafe fn lua_push_called_name(state: *mut lua_State) {
-    // SAFETY: promised by the caller. The name is valid while the function runs, if there is one
-    unsafe {
-        let mut info = mem::zeroed::<lua_Debug>();
-        #[cfg(feature = "luau")]
-        let found = lua_getinfo(state, 0, c"n".as_ptr(), &mut info) != 0;
-        #[cfg(not(feature = "luau"))]
-        let found = lua_getstack(state, 0, &mut info) != 0
-            && lua_getinfo(state, c"n".as_ptr(), &mut info) != 0;
-        if found && !info.name.is_null() {
-            lua_pushstring(state, info.name); // name
-            lua_pushstring(state, c": ".as_ptr()); // name ": "
-            lua_concat(state, 2); // name
-        } else {
-            lua_pushstring(state, c"".as_ptr()); // ""
-        }
     }
 }
 
@@ -423,7 +400,7 @@ unsafe fn lua_call_value(
         let status = VmData::of(state).run_in_frame(frame, || lua_call_script(state, len, results));
         if status != LUA_OK {
             // error
-            return Err(InteropError::string(lua_pop_error(state))); //
+            return Err(lua_pop_error(state)); //
         }
         // results..
         let len = lua_gettop(state) - first + 1;
@@ -456,7 +433,8 @@ unsafe fn lua_call_value(
 }
 
 /// `[-(0..4), +(1|2), e]` Lua's `load`, always with the mode "t". Bytecode is an error: Lua doesn't verify it, so it can break
-/// memory safety.
+/// memory safety. The code gets the globals of scripts unless `env` is given. The current ones can be Lua's own, if trusted code called
+/// the script.
 ///
 /// ```text
 /// Stack: chunk [name [mode [env]]]  ->  function
@@ -464,23 +442,28 @@ unsafe fn lua_call_value(
 /// ```
 ///
 /// # Safety
-/// Only called by Lua, with Lua's `load` as the first upvalue.
+/// Only called by Lua, with Lua's `load` as the first upvalue, and the globals of scripts as the second.
 #[cfg(not(feature = "lua51"))]
 pub(crate) unsafe extern "C-unwind" fn lua_load_source(state: *mut lua_State) -> c_int {
     // SAFETY: promised by the caller, and nothing here needs dropping
     unsafe {
-        if lua_gettop(state) < 3 {
-            // not more than 3: a nil `env` isn't the same as none
+        if lua_gettop(state) < 4 {
+            // a nil `env` isn't the same as none
             lua_settop(state, 3); // chunk name mode
+            lua_pushvalue(state, lua_upvalueindex(2)); // chunk name mode env
         }
-        lua_pushstring(state, c"t".as_ptr()); // chunk name mode [env] "t"
-        lua_replace(state, 3); // chunk name "t" [env]
-        lua_call_wrapped(state)
+        lua_pushstring(state, c"t".as_ptr()); // chunk name mode env "t"
+        lua_replace(state, 3); // chunk name "t" env
+        let results = lua_call_wrapped(state); // function  or  nil error
+        #[cfg(feature = "luajit")]
+        super::interrupts::lua_check_stopped(state);
+        results
     }
 }
 
 /// `[-(1|2), +(1|2), e]` Lua 5.1's `loadstring`, also used for its `load`, which takes a function. Bytecode is an error: Lua
-/// doesn't verify it, so it can break memory safety. This doesn't use Lua's own, as there is no mode to forbid it with.
+/// doesn't verify it, so it can break memory safety. This doesn't use Lua's own, as there is no mode to forbid it with. The code gets
+/// the globals of scripts. The current ones can be Lua's own, if trusted code called the script.
 ///
 /// ```text
 /// Stack: chunk [name]  ->  function
@@ -488,7 +471,7 @@ pub(crate) unsafe extern "C-unwind" fn lua_load_source(state: *mut lua_State) ->
 /// ```
 ///
 /// # Safety
-/// Only called by Lua.
+/// Only called by Lua, with the globals of scripts as the second upvalue.
 #[cfg(feature = "lua51")]
 pub(crate) unsafe extern "C-unwind" fn lua_load_source(state: *mut lua_State) -> c_int {
     // SAFETY: promised by the caller, and nothing here needs dropping. The strings stay on the stack
@@ -503,7 +486,10 @@ pub(crate) unsafe extern "C-unwind" fn lua_load_source(state: *mut lua_State) ->
             _ => chunk,
         };
         if luaL_loadbufferx(state, chunk, len, name, c"t".as_ptr()) == LUA_OK {
-            return 1; // .. function
+            // .. function
+            lua_pushvalue(state, lua_upvalueindex(2)); // .. function script
+            lua_setfenv(state, -2); // .. function
+            return 1;
         }
         // .. error
         lua_pushnil(state); // .. error nil

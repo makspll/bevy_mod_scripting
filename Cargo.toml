@@ -32,8 +32,7 @@ path = "src/lib.rs"
 bench = false
 
 [package.metadata."docs.rs"]
-features = []
-# features = ["lua54"]
+features = ["lua54"]
 
 [features]
 default = [
@@ -85,6 +84,9 @@ luau = [
     "lua",
     "script_integration_test_harness/luau",
 ]
+
+# restricts the functions of Lua which can get around a time limit
+lua_strict_sandbox = ["bevy_mod_scripting_lua?/strict_sandbox"]
 
 lua_language_server_files = [
     "ladfile_builder",

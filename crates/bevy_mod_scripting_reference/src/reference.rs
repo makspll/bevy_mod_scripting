@@ -35,7 +35,27 @@ impl ReflectReference {
         Self { base, place }
     }
 
-    /// Allocates `value` for scripts, kept alive by the references to it.
+    /// Allocates `value` for scripts, kept alive by the references to it. Fails if its type isn't registered.
+    ///
+    /// Systems get the schema from the resource `ScriptSchema`, which exists once the app starts:
+    ///
+    /// ```
+    /// # use bevy_ecs::prelude::*;
+    /// # use bevy_mod_scripting_reference::ReflectReference;
+    /// # use bevy_reflect::Reflect;
+    /// # // of `bevy_mod_scripting_bindings`, which depends on this crate
+    /// # #[derive(Resource)]
+    /// # struct ScriptSchema { schema: std::sync::Arc<bevy_mod_scripting_schema::Schema> }
+    /// #[derive(Reflect)]
+    /// struct Damage(f32);
+    ///
+    /// fn deal_damage(script_schema: Res<ScriptSchema>) -> Result {
+    ///     let damage = ReflectReference::allocated(Damage(10.0), &script_schema.schema)?;
+    ///     // i.e. `ScriptValue::Reference(damage)` as an argument of a callback
+    ///     Ok(())
+    /// }
+    /// # bevy_ecs::system::assert_is_system::<(), (), _>(deal_damage);
+    /// ```
     pub fn allocated<T: PartialReflect>(value: T, schema: &Schema) -> Result<Self, ReferenceError> {
         let type_index = type_index_of::<T>(schema)?;
         Ok(Self {

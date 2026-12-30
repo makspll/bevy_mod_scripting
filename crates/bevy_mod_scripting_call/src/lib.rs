@@ -29,7 +29,7 @@ pub use access::CallAccess;
 pub use arg::{Arg, ArgFunction, ArgKind, ArgTable, ArgVisitor, Args, ReferenceArg, list_capacity};
 pub use callable::{Callable, Frame};
 pub use convert::{FromArg, IntoSink};
-pub use error::InteropError;
+pub use error::{FunctionError, InteropError, LocationContext};
 pub use function::IntoCallable;
 pub use params::{CallParam, Injected, Rest, Union, UnionV};
 pub use reference::{M, R, V};

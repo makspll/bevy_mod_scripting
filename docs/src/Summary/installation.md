@@ -44,6 +44,7 @@ The default features are `core_functions` and the ecs, input, math, time, transf
 | ---- | ---- |
 | `core_functions` | The core functions, i.e. `world` and the other ways to interact with Bevy via reflection |
 | `bevy_<crate>_bindings` | Bindings for a Bevy crate, i.e. `bevy_math_bindings`, `bevy_transform_bindings`. See the `[features]` of the [Cargo manifest](https://github.com/makspll/bevy_mod_scripting/blob/main/Cargo.toml) for the full list |
+| `lua_strict_sandbox` | Restricts the functions of Lua which can get around a time limit, see [CPU time](./customizing-script-contexts.md#cpu-time) |
 | `lua_language_server_files` | Generates Lua language server definitions, see [Editor Support](../ScriptTooling/introduction.md) |
 | `profile_with_tracy` | Adds tracy profiling spans |
 

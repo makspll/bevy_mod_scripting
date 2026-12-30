@@ -8,7 +8,7 @@ use bevy_ecs::resource::Resource;
 /// scripts, but strings keep their methods without `string`.
 ///
 /// No script can break memory safety with the default ones. They leave out files, processes, C modules, `debug`,
-/// `require`, `collectgarbage` and LuaJIT's `ffi`. Three always differ from Lua's: `load` (and `loadstring`) only loads source
+/// `require`, `collectgarbage`, `getfenv` and `setfenv`, and LuaJIT's `ffi` and `jit`. Three always differ from Lua's: `load` (and `loadstring`) only loads source
 /// code, in Lua 5.1 only from strings, `setmetatable` rejects `__gc`, and `os` only has `clock`, `date`, `difftime` and `time`.
 /// Where Lua's `pairs` only takes tables (Lua 5.1, LuaJIT and Luau), it takes references too.
 ///
@@ -24,6 +24,8 @@ use bevy_ecs::resource::Resource;
 pub struct LuaGlobals {
     /// Applied in order, so the last rule about a name wins
     rules: Vec<Rule>,
+    /// Whether scripts have everything there are no rules about, see [`LuaGlobals::unrestricted`]
+    pub(crate) is_unrestricted: bool,
 }
 
 /// What to do with the global of this name.
@@ -101,11 +103,35 @@ impl Default for LuaGlobals {
         let rules = names.map(|name| ((*name).into(), Access::Allow));
         Self {
             rules: rules.collect(),
+            is_unrestricted: false,
         }
     }
 }
 
 impl LuaGlobals {
+    /// Everything Lua has: `io`, `debug`, `package`, all of `os`, a `load` which takes bytecode, .. The feature `strict_sandbox` changes
+    /// nothing for these scripts.
+    ///
+    /// ```
+    /// # use bevy_mod_scripting_lua::{LuaGlobals, LuaScriptingPlugin};
+    /// let mut plugin = LuaScriptingPlugin::default();
+    /// // SAFETY: all scripts of this app are trusted
+    /// plugin.globals = unsafe { LuaGlobals::unrestricted() };
+    /// ```
+    ///
+    /// Only `setmetatable` still rejects `__gc`: Lua calls finalisers in the middle of Rust functions, which even a script meaning no harm
+    /// could crash. Limits still work, but `debug` can turn off the one on time.
+    ///
+    /// # Safety
+    /// Every script is trusted not to break memory safety, see [`LuaGlobals::allow`]. That includes setting a `__gc` with
+    /// `debug.setmetatable`.
+    pub unsafe fn unrestricted() -> Self {
+        Self {
+            rules: Vec::new(),
+            is_unrestricted: true,
+        }
+    }
+
     /// Gives scripts a global, or a whole library.
     ///
     /// # Safety
@@ -137,12 +163,28 @@ mod test {
     #[test]
     fn default_globals_are_sandboxed() {
         let mut vm = LuaVM::new(&LuaGlobals::default(), &Default::default()).unwrap();
-        let source = r#"
-            for _, name in ipairs { "io", "debug", "package", "require", "loadfile", "dofile", "collectgarbage" } do
-                assert(_G[name] == nil, name)
+        // the lists are all there is
+        let list = |names: &mut dyn Iterator<Item = &str>| {
+            names.fold(String::new(), |list, name| list + name + " = true, ")
+        };
+        let globals = LuaGlobals::default();
+        let globals = list(&mut globals.rules.iter().map(|(name, _)| &**name));
+        let os = list(&mut SAFE_OS.iter().copied());
+        let only = format!(
+            r#"
+            local function only(names, table)
+                for name in pairs(table) do assert(names[name], name) names[name] = nil end
+                assert(next(names) == nil, next(names))
             end
-            assert(os.execute == nil and os.time() > 0)
+            only({{ _G = true, {globals} }}, _G)
+            only({{ {os} }}, os)
+            "#
+        );
+        vm.exec("a.lua", only.as_bytes()).unwrap();
+        let source = r#"
             assert(getmetatable("").__index == string and ("x"):rep(2) == "xx")
+            -- these numbers load `ffi`, but don't give it away
+            assert(not bit or type(load("return getmetatable(1LL)")()) == "string")
 
             -- chunks see the same globals, whether an `env` is given matters
             local is_5_1, is_luajit = _VERSION == "Lua 5.1", bit ~= nil
@@ -196,6 +238,22 @@ mod test {
             local lua = package.loaded._G
             assert(load == nil and (lua.loadstring or lua.load)(("").dump(function() end)))
             assert(setmetatable ~= lua.setmetatable)
+        "#;
+        LuaVM::new(&globals, &Default::default())
+            .unwrap()
+            .exec("a.lua", source.as_bytes())
+            .unwrap();
+
+        // SAFETY: the script below is safe
+        let globals = unsafe { LuaGlobals::unrestricted() }.deny("print");
+        let source = r#"
+            assert(print == nil and io.open and debug.getinfo and os.getenv and require("io").open)
+            assert((loadstring or load)(string.dump(function() return 1 end))() == 1)
+            assert(_G.string == string and getmetatable("").__index == string and (loadstring or load)("return _G")() == _G)
+            assert(string ~= package.loaded.string)
+            assert(not pcall(setmetatable, {}, { __gc = function() end }))
+            -- too slow for the strict sandbox
+            assert(not ("a"):rep(5000):find("a-b"))
         "#;
         LuaVM::new(&globals, &Default::default())
             .unwrap()

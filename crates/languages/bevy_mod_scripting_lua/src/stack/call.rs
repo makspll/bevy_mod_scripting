@@ -9,7 +9,11 @@ use bevy_mod_scripting_bindings::{Args, InteropError};
 use mlua_sys::*;
 
 use super::{
-    functions::lua_check_finaliser_depth, table::lua_raw_get_field, userdata::address_key,
+    errors::{error_text, lua_to_error},
+    functions::lua_check_finaliser_depth,
+    globals::{lua_push_own_environment, lua_push_script_global, lua_swap_environment},
+    table::lua_reserve,
+    userdata::address_key,
     value::lua_push_arg,
 };
 use crate::vm::{VmData, keep_traceback, outside_script};
@@ -33,6 +37,81 @@ pub(crate) unsafe fn lua_run_source(state: *mut lua_State, name: &CStr, source: 
             LUA_OK => lua_call_script(state, 0, 0), // chunk  ->  (nothing) or error
             status => status,                       // error
         }
+    }
+}
+
+/// `[-0, +1, -]` Runs Lua source code like [`lua_run_source`], but as an expression if it is one, and pushes its first result.
+///
+/// ```text
+/// Stack: ..  ->  .. result  (LUA_OK)
+///            ->  .. error   (otherwise)
+/// ```
+///
+/// # Safety
+/// As [`lua_run_source`].
+pub(crate) unsafe fn lua_eval_source(state: *mut lua_State, name: &CStr, source: &[u8]) -> c_int {
+    // SAFETY: promised by the caller, and the code is only read while loading
+    unsafe {
+        let load = |source: &[u8]| {
+            let (source, len) = (source.as_ptr().cast(), source.len());
+            luaL_loadbufferx(state, source, len, name.as_ptr(), c"t".as_ptr()) // chunk or error
+        };
+        let mut status = load(&[b"return ", source].concat());
+        if status != LUA_OK {
+            lua_pop(state, 1); //
+            status = load(source);
+        }
+        match status {
+            LUA_OK => lua_call_script(state, 0, 1), // chunk  ->  result or error
+            status => status,                       // error
+        }
+    }
+}
+
+/// `[-args, +1, -]` Runs Lua source code like [`lua_run_source`], but in Lua's own environment, also the code it loads, and pushes its
+/// first result. Its arguments are the global table of scripts, and then the `args` values on top. Fails without running it if there is
+/// no room for that.
+///
+/// ```text
+/// Stack: .. args..  ->  .. result  (LUA_OK)
+///                   ->  .. error   (otherwise)
+/// ```
+///
+/// # Safety
+/// As [`lua_run_source`]. There are `args` values on top. The code doesn't break memory safety, and gives scripts nothing they could do it
+/// with.
+pub(crate) unsafe fn lua_run_unsandboxed(
+    state: *mut lua_State,
+    name: &CStr,
+    source: &[u8],
+    args: c_int,
+) -> Result<c_int, InteropError> {
+    // SAFETY: promised by the caller, and `source` is only read while loading
+    unsafe {
+        lua_reserve(state, 8)?;
+        let first = lua_gettop(state) - args + 1;
+        lua_pushglobaltable(state); // args.. script
+        lua_insert(state, first); // script args..
+
+        // Scripts must not run in this environment, so nothing until it is swapped back can fail, panic, or raise an error
+        lua_push_own_environment(state); // script args.. strings globals
+        lua_swap_environment(state); // script args.. environment(2)
+        for _ in 0..2 {
+            lua_insert(state, first); // environment(2) script args..
+        }
+        let chunk = first + 2;
+        let (source, len) = (source.as_ptr().cast(), source.len());
+        let mut status = luaL_loadbufferx(state, source, len, name.as_ptr(), c"t".as_ptr());
+        lua_insert(state, chunk); // environment(2) (chunk | error) script args..
+        match status {
+            LUA_OK => status = lua_call_script(state, args + 1, 1), // environment(2) (result | error)
+            _ => lua_settop(state, chunk),                          // environment(2) error
+        }
+        lua_insert(state, first); // (result | error) environment(2)
+        lua_swap_environment(state); // (result | error) strings globals
+
+        lua_settop(state, first); // result | error
+        Ok(status)
     }
 }
 
@@ -116,8 +195,12 @@ unsafe extern "C-unwind" fn lua_keep_traceback(state: *mut lua_State) -> c_int {
     unsafe {
         lua_check_finaliser_depth(state);
         outside_script(state, |_| {
-            let is_text = lua_type(state, -1) == LUA_TSTRING;
-            let message = lua_error_text(state);
+            let is_text = lua_type(state, -1) == LUA_TSTRING || lua_to_error(state, -1).is_some();
+            let mut message = lua_error_text(state);
+            // only Luau calls this for the memory error it is stopped with
+            if let Some(error) = VmData::of(state).interrupts.error() {
+                message = error_text(&error);
+            }
             keep_traceback(message, is_text, || {
                 // from the function which raised the error
                 luaL_traceback(state, state, ptr::null(), 1); // error traceback
@@ -148,10 +231,8 @@ pub(crate) unsafe fn lua_push_call(
     // SAFETY: promised by the caller
     unsafe {
         let top = lua_gettop(state);
-        lua_pushglobaltable(state); // script
-        let kind = lua_raw_get_field(state, -1, name); // script function
-        lua_remove(state, -2); // function
-        if kind != LUA_TFUNCTION {
+        // function
+        if lua_push_script_global(state, name) != LUA_TFUNCTION {
             lua_settop(state, top); //
             return Ok(None);
         }
@@ -166,7 +247,7 @@ pub(crate) unsafe fn lua_push_call(
     }
 }
 
-/// `[-1, +0, m]` Pops an error, and returns it as text.
+/// `[-1, +0, m]` Pops an error: the one of a Rust function as it was raised, any other as text. If the script was interrupted, it is why.
 ///
 /// ```text
 /// Stack: .. error  ->  ..
@@ -174,12 +255,19 @@ pub(crate) unsafe fn lua_push_call(
 ///
 /// # Safety
 /// See [`stack`](super). There is a value on top.
-pub(crate) unsafe fn lua_pop_error(state: *mut lua_State) -> String {
+pub(crate) unsafe fn lua_pop_error(state: *mut lua_State) -> InteropError {
     // SAFETY: promised by the caller
     unsafe {
-        let message = lua_error_text(state);
+        if let Some(error) = VmData::of(state).interrupts.error() {
+            lua_pop(state, 1);
+            return error;
+        }
+        let error = match lua_to_error(state, -1) {
+            Some(error) => InteropError::Function(error),
+            None => InteropError::string(lua_error_text(state)),
+        };
         lua_pop(state, 1);
-        message
+        error
     }
 }
 
@@ -191,6 +279,9 @@ unsafe fn lua_error_text(state: *mut lua_State) -> String {
     let mut len = 0;
     // SAFETY: promised by the caller, and the text is copied while it is on the stack
     unsafe {
+        if let Some(error) = lua_to_error(state, -1) {
+            return error_text(&error);
+        }
         let text = lua_tolstring(state, -1, &mut len);
         if text.is_null() {
             let kind = CStr::from_ptr(lua_typename(state, lua_type(state, -1)));

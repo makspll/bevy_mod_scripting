@@ -1375,7 +1375,7 @@ impl<P: IntoScriptPluginParams> System for DynamicScriptSystem<P> {
             &read_only.into_iter().map(|(c, _)| c).collect::<Vec<_>>(),
         );
 
-        // frozen in `PreStartup`, before scripts can add systems
+        // frozen in `FreezeScriptSchema`, before scripts can add systems
         let Some(script_schema) = world.get_resource::<ScriptSchema>().cloned() else {
             self.report(InteropError::NoSchema.with_context(
                 "script systems need the `ScriptSchema`, frozen when the app starts. The system will not run",
