@@ -4,8 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{EulerRot, Mat3, Quat, Vec3};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{R, Union, V},
+    InteropError, {R, Union, UnionV, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -73,10 +72,10 @@ impl Quat {
     }
 
     /// Composes two rotations when given a rotation, or rotates a vector when given a [`Vec3`](bevy_math::Vec3).
-    fn mul(_self: R<Quat>, rhs: Union<R<Quat>, R<Vec3>>) -> Union<V<Quat>, V<Vec3>> {
+    fn mul(_self: R<Quat>, rhs: Union<R<Quat>, R<Vec3>>) -> UnionV<V<Quat>, V<Vec3>> {
         match rhs.into_left() {
-            Ok(q) => Union::new_left(V(*_self * *q)),
-            Err(v) => Union::new_right(V(*_self * *v)),
+            Ok(q) => UnionV::new_left(V(*_self * *q)),
+            Err(v) => UnionV::new_right(V(*_self * *v)),
         }
     }
 

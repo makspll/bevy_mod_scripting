@@ -130,16 +130,11 @@ impl App {
                     cmd.arg("--timings");
                 }
             }
-            Xtasks::Check {
-                ide_mode,
-                kind,
-                mobile,
-            } => {
+            Xtasks::Check { ide_mode, mobile } => {
                 cmd.arg("check");
                 if ide_mode {
                     cmd.arg("--ide-mode");
                 }
-                cmd.arg("--kind").arg(kind.as_ref());
                 if let Some(mobile) = mobile {
                     cmd.arg("--mobile").arg(mobile.as_ref());
                 }
@@ -247,11 +242,11 @@ impl App {
                 }
 
                 if profile {
-                    cmd.arg("--profile");
+                    cmd.arg("--enable-profiling");
                 }
 
                 if let Some(capture_tracy) = tracy_capture_name {
-                    cmd.arg("--capture-tracy").arg(capture_tracy);
+                    cmd.arg("--tracy-capture-name").arg(capture_tracy);
                 }
             }
         }
@@ -324,31 +319,6 @@ impl App {
                 }
             ),
         }
-    }
-}
-
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Default,
-    strum::EnumString,
-    strum::VariantNames,
-    strum::AsRefStr,
-)]
-#[strum(serialize_all = "snake_case")]
-enum CheckKind {
-    #[default]
-    All,
-    Main,
-}
-
-impl CheckKind {
-    fn to_placeholder() -> clap::builder::Str {
-        format!("[{}]", CheckKind::VARIANTS.join("|")).into()
     }
 }
 
@@ -502,15 +472,6 @@ enum Xtasks {
 
         #[clap(
             long,
-            default_value = "all",
-            value_parser=clap::value_parser!(CheckKind),
-            value_name=CheckKind::to_placeholder(),
-            help = "The kind of check to perform",
-        )]
-        kind: CheckKind,
-
-        #[clap(
-            long,
             value_enum,
             help = "Only type-check the `bevy_mod_scripting` crate for the given mobile target, needs the target's toolchain"
         )]
@@ -607,8 +568,8 @@ enum Xtasks {
         #[clap(long)]
         lang: Option<BenchLanguage>,
     },
-    /// Runs the tests of typed calls and of the ffi overlays under Miri, with a nightly toolchain (installing the `miri`
-    /// component). Lua is C, so only the language agnostic paths can run under Miri.
+    /// Runs the tests of the schema, references, calls and ffi overlays under Miri, with a nightly toolchain (installing
+    /// the `miri` component). Lua is C, so only the language agnostic paths can run under Miri.
     Miri,
     /// Checks the FFI overlays: runs their C round trips (`bevy_mod_scripting_ffi_c_tests`) under valgrind memcheck,
     /// which sees both the Rust and the C side, and the overlay tests with glam's `scalar-math` layouts. Linux only,
@@ -647,7 +608,7 @@ enum Xtasks {
     },
 }
 
-/// The languages benchmarked by their own build: mlua's Lua dialects are exclusive features
+/// The languages benchmarked by their own build: the Lua dialects are exclusive features
 #[derive(
     Debug,
     Clone,
@@ -763,11 +724,7 @@ impl Xtasks {
     fn run(self, app_settings: GlobalArgs) -> Result<String> {
         match self {
             Xtasks::Build { timings } => Self::build(timings, app_settings),
-            Xtasks::Check {
-                ide_mode,
-                kind,
-                mobile,
-            } => Self::check(app_settings, ide_mode, kind, mobile),
+            Xtasks::Check { ide_mode, mobile } => Self::check(app_settings, ide_mode, mobile),
             Xtasks::Docs {
                 open,
                 no_rust_docs,
@@ -802,7 +759,11 @@ impl Xtasks {
                 Macro::ScriptTests => {
                     let mut settings = app_settings.clone();
                     settings.features = Features::all_features();
-                    Self::test(settings, Some("script_test".to_owned()), None)
+                    Self::test(
+                        settings,
+                        Some("bevy_mod_scripting".to_owned()),
+                        Some("script_test".to_owned()),
+                    )
                 }
             },
             Xtasks::CiMatrix { full, device_tests } => {
@@ -941,20 +902,12 @@ impl Xtasks {
         Ok(())
     }
 
-    fn check(
-        app_settings: GlobalArgs,
-        ide_mode: bool,
-        kind: CheckKind,
-        mobile: Option<MobileTarget>,
-    ) -> Result<()> {
+    fn check(app_settings: GlobalArgs, ide_mode: bool, mobile: Option<MobileTarget>) -> Result<()> {
         if let Some(mobile) = mobile {
             return Self::check_mobile(app_settings, mobile);
         }
 
-        match kind {
-            // the main workspace is the only one left
-            CheckKind::All | CheckKind::Main => Self::check_main_workspace(app_settings, ide_mode),
-        }
+        Self::check_main_workspace(app_settings, ide_mode)
     }
 
     /// Type-checks the `bevy_mod_scripting` crate with the given features for the given mobile target
@@ -1227,7 +1180,6 @@ impl Xtasks {
                         .manifest_path
                         .components()
                         .any(|c| c.as_str() == "bindings")
-                        && package.name.as_str().ends_with("_bms_bindings")
                     {
                         args.push("--exclude".to_owned());
                         args.push(package.name.to_string());
@@ -1296,7 +1248,7 @@ impl Xtasks {
             unsafe { std::env::set_var("RUST_LOG", "bevy_mod_scripting=error") };
         }
 
-        // mlua's Lua dialects are exclusive features, so every language is benchmarked by its own build, CI runs
+        // the Lua dialects are exclusive features, so every language is benchmarked by its own build, CI runs
         // one job per language
         let languages = lang
             .map(|lang| vec![lang])
@@ -1366,8 +1318,7 @@ impl Xtasks {
     }
 
     fn bencher(app_settings: GlobalArgs, publish: bool, lang: Option<BenchLanguage>) -> Result<()> {
-        // // first of all figure out which branch we're on
-        // // run // git rev-parse --abbrev-ref HEAD
+        // first of all figure out which branch we're on
         let workspace_dir = workspace_dir(&app_settings).unwrap();
         let command = Command::new("git")
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
@@ -1381,12 +1332,6 @@ impl Xtasks {
         // figure out if we're running in github actions
         let github_token = std::env::var("GITHUB_TOKEN").ok();
 
-        // get testbed
-        // we want this to be a combination of
-        // is_github_ci?
-        // OS
-        // machine id
-
         let os = std::env::consts::OS;
 
         let testbed = format!(
@@ -1397,8 +1342,6 @@ impl Xtasks {
                 Default::default()
             }
         );
-
-        // also figure out if we're on a fork
 
         let token = std::env::var("BENCHER_API_TOKEN").ok();
 
@@ -1423,7 +1366,6 @@ impl Xtasks {
             .args(["--branch", &branch])
             .args(["--token", &token.unwrap_or_default()])
             .args(["--testbed", &testbed])
-            // .args(["--build-time"])
             .args(["--threshold-measure", "latency"])
             .args(["--threshold-test", "t_test"])
             .args(["--threshold-max-sample-size", "10"])
@@ -1484,7 +1426,25 @@ impl Xtasks {
                 "miri,rust-src",
             ],
         )?;
-        // the tests of typed calls, in the bindings crate (Miri can't run the languages' C code)
+        // type tables, places, references and calls (Miri can't run the languages' C code)
+        run(
+            "cargo",
+            &[
+                "+nightly",
+                "miri",
+                "test",
+                "-p",
+                "bevy_mod_scripting_schema",
+                "-p",
+                "bevy_mod_scripting_reference",
+                "-p",
+                "bevy_mod_scripting_call",
+                "-p",
+                "bevy_mod_scripting_value",
+                "--lib",
+            ],
+        )?;
+        // member lookup, script components and conflicting access. All of the crate's tests pass, but take minutes
         run(
             "cargo",
             &[
@@ -1494,7 +1454,10 @@ impl Xtasks {
                 "-p",
                 "bevy_mod_scripting_bindings",
                 "--lib",
-                "native::",
+                "--",
+                "lookup_",
+                "script_component",
+                "with_",
             ],
         )?;
         // the overlay tests: reading foreign types through their C overlays and back
@@ -1938,27 +1901,48 @@ impl Xtasks {
     fn test(app_settings: GlobalArgs, package: Option<String>, name: Option<String>) -> Result<()> {
         // run cargo test
         let mut test_args = vec![];
-        if let Some(package) = package {
-            test_args.push("--package".to_owned());
-            test_args.push(package);
-        }
-
         if let Some(name) = name {
             test_args.push(name);
         }
-
-        test_args.push("--exclude".to_owned());
-        test_args.push("xtask".to_owned());
 
         if std::env::var("BLESS_MODE").is_ok() {
             test_args.push("--no-fail-fast".to_owned())
         }
 
-        run_workspace_command(
+        let Some(package) = package else {
+            run_workspace_command(
+                &app_settings,
+                "test",
+                "Failed to run tests",
+                test_args,
+                None,
+                false,
+            )?;
+            return Ok(());
+        };
+
+        // not a workspace command: cargo ignores `--package` with `--workspace`, and rejects features the package lacks
+        let metadata = main_workspace_cargo_metadata()?;
+        let package_features = &metadata
+            .workspace_packages()
+            .into_iter()
+            .find(|p| p.name.as_str() == package)
+            .with_context(|| format!("No package `{package}` in the workspace"))?
+            .features;
+        let mut features = app_settings.features.clone();
+        features
+            .0
+            .retain(|f| package_features.contains_key(&f.to_string()));
+
+        let mut args = vec!["test".to_owned(), "--package".to_owned(), package];
+        args.extend(app_settings.to_cargo_args());
+        args.extend(features.to_cargo_args());
+        args.extend(test_args);
+        run_system_command(
             &app_settings,
-            "test",
+            "cargo",
             "Failed to run tests",
-            test_args,
+            args,
             None,
             false,
         )?;
@@ -2140,6 +2124,8 @@ impl Xtasks {
         let mut powersets = features_to_combine
             .iter()
             .cloned()
+            // only changes the Lua crate, so building with (the tests) and without it is enough
+            .filter(|feature| *feature != Feature::LuaStrictSandbox)
             .powerset()
             .map(Features::new)
             .collect::<Vec<_>>();
@@ -2170,11 +2156,6 @@ impl Xtasks {
                 feature_set.0.insert(exclusive_category.default_feature());
             }
 
-            // include all non-bms features
-            if let Some(f) = grouped.get(&FeatureGroup::ForExternalCrate) {
-                feature_set.0.extend(f.iter().cloned());
-            }
-
             // include all features which are excluded from powersetting
             if let Some(f) = grouped.get(&FeatureGroup::BMSFeatureNotInPowerset) {
                 feature_set.0.extend(f.iter().cloned());
@@ -2194,7 +2175,6 @@ impl Xtasks {
             global_args: default_args.clone(),
             subcmd: Xtasks::Check {
                 ide_mode: false,
-                kind: CheckKind::All,
                 mobile: None,
             },
         });
@@ -2206,7 +2186,6 @@ impl Xtasks {
                 global_args: default_args.clone().with_features(features),
                 subcmd: Xtasks::Check {
                     ide_mode: false,
-                    kind: CheckKind::All,
                     mobile: Some(mobile),
                 },
             };
@@ -2258,7 +2237,7 @@ impl Xtasks {
             subcmd: Xtasks::CheckLuaTypes,
         });
 
-        // the unsafe native value paths, under Miri
+        // the unsafe schema, reference and call paths, under Miri
         output.push(App {
             global_args: default_args.clone(),
             subcmd: Xtasks::Miri,
@@ -2310,9 +2289,13 @@ impl Xtasks {
             .filter(|app| app.subcmd.mobile_os().is_none())
             .collect::<Vec<_>>();
         let length = matrix.len();
-        for (i, app) in matrix.into_iter().enumerate() {
+        for (i, mut app) in matrix.into_iter().enumerate() {
+            // only CI publishes
+            if let Xtasks::Bencher { publish, .. } = &mut app.subcmd {
+                *publish = false;
+            }
             info!("Running CI job {}/{}. {:?}", i + 1, length, app.subcmd);
-            app.subcmd.run(app_settings.clone())?;
+            app.subcmd.run(app.global_args)?;
         }
 
         Ok(())
@@ -2482,18 +2465,6 @@ impl Xtasks {
         example: &str,
         example_args: &[&str],
     ) -> std::result::Result<(), Error> {
-        // find the required features for the example named this in the cargo.toml of the main workspace
-        // the keys look like
-        // [[example]]
-        // name = "docgen"
-        // path = "examples/docgen.rs"
-        // required-features = []
-
-        // let metadata = main_workspace_cargo_metadata()?;
-        // let metadata = &metadata.root_package().unwrap().targets;
-        // println!("{metadata:#?}");
-
-        // run the example
         let mut args = vec!["--example", example];
         if !example_args.is_empty() {
             args.push("--");
@@ -2804,6 +2775,14 @@ mod tests {
         let docs = job("DocsAndLuaTypes");
         assert!(docs["command"].as_str().unwrap().contains(" && "));
         assert!(docs["init_args"].as_str().unwrap().ends_with("mdbook,luals"));
+    }
+
+    #[test]
+    fn bench_flags_survive_being_passed_on() {
+        let args = "bench --name f --enable-profiling --tracy-capture-name t";
+        let app = App::try_parse_from(["xtask"].into_iter().chain(args.split(' '))).unwrap();
+        let command = app.into_command_string().into_string().unwrap();
+        assert_eq!(command, format!("cargo xtask {args}"));
     }
 
     #[test]

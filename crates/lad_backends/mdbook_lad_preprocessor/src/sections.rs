@@ -4,7 +4,7 @@ use std::{
 };
 
 use ladfile::{
-    LadDataShape, LadFile, LadFunction, LadFunctionNamespace, LadGenericType, LadInstance,
+    LadDataStructure, LadFile, LadFunction, LadFunctionNamespace, LadGenericType, LadInstance,
     LadInstantiation, LadNamedType, LadType, LadTypeDefinition, LadTypeId, LadTypeKind,
     LadTypeLayout, LadVariant, LadVisitable,
 };
@@ -126,8 +126,8 @@ type TitledFunction<'a> = (Option<Cow<'a, str>>, &'a LadFunction);
 /// instantiation of a generic type, i.e. `Time<Virtual>.pause`.
 fn function_title(variant: Option<&str>, function: &LadFunction) -> String {
     match variant {
-        Some(variant) => format!("{variant}.{}", function.identifier_with_overload()),
-        None => function.identifier_with_overload().to_string(),
+        Some(variant) => format!("{variant}.{}", function.identifier),
+        None => function.identifier.to_string(),
     }
 }
 
@@ -496,7 +496,6 @@ impl<'a> Section<'a> {
                         Markdown::Link {
                             text: Box::new("Describes all available binding types"),
                             url: format!("./{}/types.md", linkify_filename(title.clone())),
-                            anchor: false
                         }
                     ]);
                     builder.row(markdown_vec![
@@ -506,7 +505,6 @@ impl<'a> Section<'a> {
                                 "The values and functions every script has without importing anything"
                             ),
                             url: format!("./{}/builtins.md", linkify_filename(title.clone())),
-                            anchor: false
                         }
                     ]);
                 });
@@ -558,7 +556,6 @@ impl<'a> Section<'a> {
                             Markdown::Link {
                                 text: Box::new(Markdown::new_paragraph(title.clone()).code()),
                                 url: format!("./types/{file_name}"),
-                                anchor: false
                             },
                             Markdown::new_paragraph(contents.clone()),
                         ]);
@@ -627,7 +624,7 @@ impl<'a> Section<'a> {
         vec![
             SectionItem::Markdown {
                 markdown: Box::new(|builder| {
-                    builder.raw("The only globals of scripts. Everything else is imported from a namespace, see the namespace pages under Types, i.e. `import_namespace(\"bms\").world`.");
+                    builder.raw("The only globals of scripts. Everything else is imported from a namespace, see the namespace pages under Types, i.e. `import_namespace(\"bms.world\")`.");
                     builder.append("\n\n");
                 }),
             },
@@ -655,8 +652,8 @@ impl<'a> Section<'a> {
             LadType::Reference(lad_type) => lad_type,
             // only ever a map of its fields, or one of its union's values
             LadType::Data(data_type) => {
-                let shape = match &data_type.shape {
-                    LadDataShape::Fields(fields) => SectionItem::Layout {
+                let shape = match &data_type.structure {
+                    LadDataStructure::Fields(fields) => SectionItem::Layout {
                         layout: Cow::Owned(LadTypeLayout::MonoVariant(LadVariant::Struct {
                             name: data_type.identifier.clone().into(),
                             fields: fields.clone(),
@@ -664,7 +661,7 @@ impl<'a> Section<'a> {
                         ladfile: self.ladfile,
                         types_directory: PathBuf::from("./"),
                     },
-                    LadDataShape::Union(kinds) => {
+                    LadDataStructure::Union(kinds) => {
                         let kinds = kinds
                             .iter()
                             .map(|kind| print_linked_type(self.ladfile, kind, "."))
@@ -1168,7 +1165,6 @@ fn functions_markdown(
                     Markdown::Link {
                         text: Box::new(Markdown::new_paragraph(entry.title.clone()).code()),
                         url: format!("#{}", entry.anchor()),
-                        anchor: false
                     },
                     Markdown::Raw(
                         documentation.map_or_else(String::new, |doc| summary(doc, SUMMARY_LENGTH))

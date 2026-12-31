@@ -1,7 +1,11 @@
 //! What dispatch reads: one table per type, telling what each name on the type is and how to reach it.
 
-use std::any::TypeId;
+use std::{any::TypeId, sync::Arc};
 
+use bevy_ecs::{
+    component::{ComponentId, Components},
+    resource::IS_RESOURCE,
+};
 use bevy_reflect::Reflect;
 
 use crate::{FunctionId, Symbol, TypeIndex, TypeLayout};
@@ -17,12 +21,54 @@ pub struct TypeTable {
     pub type_name: Symbol,
     /// Fields, variants and methods, sorted by key. Scripts index them alike (`r.foo`), so one search answers what a key
     /// is; where names clash, the table keeps methods over variants over fields. Operators are methods named after
-    /// them, as script functions are today.
+    /// them.
     pub members: Box<[(MemberKey, Member)]>,
     /// Present when the type's fields can be reached by offset
     pub layout: Option<TypeLayout>,
+    /// The type as a component or resource in the world the schema was built for: BMS assumes one world
+    pub component: Option<ComponentKind>,
+    /// The type has `ReflectBundle` type data
+    pub is_bundle: bool,
+    /// For asset types, the component id of their `Assets<T>` resource, if it was in the world when the table was built
+    pub assets_component_id: Option<ComponentId>,
     /// Finds a key's position in `members`, rebuilt by [`Schema::insert_type_table`](crate::Schema::insert_type_table)
     pub(crate) member_slots: MemberSlots,
+    /// See [`TypeTable::supports_tag_operations`]
+    pub(crate) supports_tag_operations: bool,
+}
+
+/// What a registered component is. Bevy's resources are components too, but a type is only ever used as one of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComponentKind {
+    /// A component which isn't a resource
+    Component(ComponentId),
+    /// A resource
+    Resource(ComponentId),
+}
+
+impl ComponentKind {
+    /// What `type_id` is registered as in `components`, if it is.
+    pub fn registered(components: &Components, type_id: TypeId) -> Option<Self> {
+        let component_id = components.get_id(type_id)?;
+        // `derive(Resource)` requires `IsResource`
+        let is_resource = components
+            .get_info(component_id)?
+            .required_components()
+            .iter_direct_ids()
+            .any(|required_id| required_id == IS_RESOURCE);
+        Some(if is_resource {
+            Self::Resource(component_id)
+        } else {
+            Self::Component(component_id)
+        })
+    }
+
+    /// The id, whichever it is
+    pub fn id(self) -> ComponentId {
+        match self {
+            Self::Component(component_id) | Self::Resource(component_id) => component_id,
+        }
+    }
 }
 
 /// A perfect hash of a table's member keys: one multiply and shift give the only position a key can be at.
@@ -106,6 +152,8 @@ fn slot_of(key: MemberKey, seed: u64, shift: u32) -> usize {
             variant_index,
             index,
         } => ((4 | u64::from(variant_index) << 3) << 32) | u64::from(index),
+        MemberKey::Static(Symbol(symbol)) => (5 << 32) | u64::from(symbol),
+        MemberKey::VariantStatic(Symbol(symbol)) => (6 << 32) | u64::from(symbol),
     };
     (key_bits.wrapping_mul(seed) >> shift) as usize
 }
@@ -173,6 +221,12 @@ pub enum MemberKey {
         /// The field, 0-based
         index: u32,
     },
+    /// What a name is on the type itself, resolved at freeze: its own function (`Vec3.splat`), else its variant
+    /// (`Option.None`), else its groups' function (`new` in `Vec3.new{..}`). Apart from [`MemberKey::Name`] so a field
+    /// or a value's group function of the same name doesn't hide it
+    Static(Symbol),
+    /// A function shared by the variants' group functions, reached on a variant: `new` in `Shape.Rect.new{..}`
+    VariantStatic(Symbol),
 }
 
 impl MemberKey {
@@ -202,6 +256,19 @@ impl MemberKey {
     }
 }
 
+/// The value of a unit variant (`Option.None`), built once with its table and owned by it: it's constant, so read in
+/// place by anything taking the enum by reference, without claims, for as long as the schema is borrowed.
+#[derive(Clone, Debug)]
+pub struct UnitValue(pub Arc<dyn Reflect>);
+
+impl PartialEq for UnitValue {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(Arc::as_ptr(&self.0), Arc::as_ptr(&other.0))
+    }
+}
+
+impl Eq for UnitValue {}
+
 /// What a key on a type is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Member {
@@ -216,9 +283,14 @@ pub enum Member {
     Variant {
         /// The variant
         variant_index: u32,
+        /// A unit variant's value, `None` for other variants and enums that can't be built by reflection
+        unit: Option<UnitValue>,
     },
     /// A script function, called as a method or a static function
     Method(FunctionId),
+    /// A function of a group, under [`MemberKey::Static`] / [`MemberKey::VariantStatic`]: called with the type (or
+    /// variant) it's reached on as its first argument
+    Shared(FunctionId),
     /// The elements of a list, array, map or set, under [`MemberKey::Element`]
     Element(ElementAccess),
 }
@@ -288,8 +360,17 @@ impl TypeTable {
             type_name,
             members: Box::new([]),
             layout: None,
+            component: None,
+            is_bundle: false,
+            assets_component_id: None,
             member_slots: MemberSlots::default(),
+            supports_tag_operations: false,
         }
+    }
+
+    /// The id of the type as a component, resources included
+    pub fn component_id(&self) -> Option<ComponentId> {
+        self.component.map(ComponentKind::id)
     }
 
     /// The Rust type, `None` for script-declared types
@@ -302,6 +383,18 @@ impl TypeTable {
     pub fn member(&self, key: MemberKey) -> Option<&Member> {
         self.member_position(key)
             .map(|position| &self.members[position].1)
+    }
+
+    /// The value of the unit variant at `variant_index`, `None` for other variants. Searches the members: enum tables
+    /// are small, and a variant may be shadowed under its name.
+    pub fn unit_value(&self, variant_index: u32) -> Option<&dyn Reflect> {
+        self.members.iter().find_map(|(_, member)| match member {
+            Member::Variant {
+                variant_index: index,
+                unit: Some(unit),
+            } if *index == variant_index => Some(&*unit.0),
+            _ => None,
+        })
     }
 
     /// Where `key` is in [`TypeTable::members`], `None` if the type has no such member.
@@ -319,5 +412,12 @@ impl TypeTable {
                 .binary_search_by_key(&key, |(member_key, _)| *member_key)
                 .ok(),
         }
+    }
+
+    /// Whether the type is an enum whose tag can be read and written in a value's bytes: [`TypeTable::layout`] has its
+    /// variants' tags, and their fields have offsets.
+    #[inline]
+    pub fn supports_tag_operations(&self) -> bool {
+        self.supports_tag_operations
     }
 }

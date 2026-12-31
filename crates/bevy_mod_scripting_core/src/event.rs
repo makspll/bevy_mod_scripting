@@ -53,49 +53,9 @@ impl ScriptLifecycleMessage {
 #[reflect(Message)]
 pub struct ScriptAssetModifiedMessage(pub AssetId<ScriptAsset>);
 
-/// A string which disallows common invalid characters in callback labels,
-/// particularly at the start of the string
-///
-/// a valid callback label starts with a letter or underscore, and contains only ascii characters, as well as disallows some common keywords
+/// The name of a script callback
 #[derive(Reflect, Clone, PartialEq, Eq, Hash, Debug)]
 pub struct CallbackLabel(String);
-
-impl CallbackLabel {
-    fn filter_invalid(s: &str) -> String {
-        let mut out = String::with_capacity(s.len());
-        let mut first = true;
-        for char in s.chars() {
-            if char == '_'
-                || ((!first && char.is_ascii_alphanumeric()) || char.is_ascii_alphabetic())
-            {
-                out.push(char);
-                first = false;
-            } else {
-                continue;
-            }
-        }
-        if FORBIDDEN_KEYWORDS.contains(&s) {
-            String::default()
-        } else {
-            out
-        }
-    }
-
-    /// Creates a new callback label, filtering out invalid characters
-    pub fn new_lossy(label: &str) -> Self {
-        Self(Self::filter_invalid(label))
-    }
-
-    /// Creates a new callback label, returning None if the label is invalid
-    pub fn new(label: &str) -> Option<Self> {
-        let new_lossy = Self::new_lossy(label);
-        if new_lossy.0.len() != label.len() {
-            None
-        } else {
-            Some(new_lossy)
-        }
-    }
-}
 
 #[macro_export]
 /// Creates a set of callback labels
@@ -140,13 +100,13 @@ impl<T: IntoCallbackLabel> From<T> for CallbackLabel {
 
 impl From<&str> for CallbackLabel {
     fn from(s: &str) -> Self {
-        Self::new_lossy(s)
+        Self(s.to_owned())
     }
 }
 
 impl From<String> for CallbackLabel {
     fn from(s: String) -> Self {
-        Self::from(s.as_str())
+        Self(s)
     }
 }
 
@@ -184,8 +144,9 @@ impl GetRecipients for Recipients {
             Recipients::AllContexts => script_context.first_resident_from_each_context().collect(),
             Recipients::ScriptEntity(script, entity) => {
                 let attachment = ScriptAttachment::EntityScript(*entity, script.clone());
+                // a shared context of this language also exists for scripts of the other languages
                 script_context
-                    .get_context(&attachment)
+                    .get_if_resident(&attachment)
                     .into_iter()
                     .map(|entry| (attachment.clone(), entry))
                     .collect()
@@ -193,7 +154,7 @@ impl GetRecipients for Recipients {
             Recipients::StaticScript(script) => {
                 let attachment = ScriptAttachment::StaticScript(script.clone());
                 script_context
-                    .get_context(&attachment)
+                    .get_if_resident(&attachment)
                     .into_iter()
                     .map(|entry| (attachment.clone(), entry))
                     .collect()
@@ -322,93 +283,6 @@ impl ScriptCallbackResponseMessage {
     }
 }
 
-static FORBIDDEN_KEYWORDS: [&str; 82] = [
-    // Lua
-    "and",
-    "break",
-    "do",
-    "else",
-    "elseif",
-    "end",
-    "false",
-    "for",
-    "function",
-    "if",
-    "in",
-    "local",
-    "nil",
-    "not",
-    "or",
-    "repeat",
-    "return",
-    "then",
-    "true",
-    "until",
-    "while",
-    //  Rhai
-    "true",
-    "false",
-    "let",
-    "const",
-    "is_shared",
-    "if",
-    "else",
-    "switch",
-    "do",
-    "while",
-    "loop",
-    "until",
-    "for",
-    "in",
-    "continue",
-    "break",
-    "fn",
-    "private",
-    "is_def_fn",
-    "this",
-    "return",
-    "throw",
-    "try",
-    "catch",
-    "import",
-    "export",
-    "as",
-    "global",
-    "Fn",
-    "call",
-    "curry",
-    "type_of",
-    "print",
-    "debug",
-    "eval",
-    "is_def_var",
-    "var",
-    "static",
-    "is",
-    "goto",
-    "match",
-    "case",
-    "public",
-    "protected",
-    "new",
-    "use",
-    "with",
-    "module",
-    "package",
-    "super",
-    "spawn",
-    "thread",
-    "go",
-    "sync",
-    "async",
-    "await",
-    "yield",
-    "default",
-    "void",
-    "null",
-    "nil",
-];
-
 #[cfg(test)]
 mod test {
     use super::*;
@@ -423,51 +297,11 @@ mod test {
     use test_utils::make_test_plugin;
     use uuid::{Uuid, uuid};
 
-    use super::FORBIDDEN_KEYWORDS;
     use crate::{
         config::{GetPluginThreadConfig, ScriptingPluginConfiguration},
         event::Recipients,
         script::{ContextPolicy, ScriptContexts},
     };
-
-    #[test]
-    fn test_invalid_strings() {
-        FORBIDDEN_KEYWORDS.iter().for_each(|keyword| {
-            assert_eq!(super::CallbackLabel::new(keyword), None);
-        });
-    }
-
-    #[test]
-    fn test_bad_chars() {
-        let bad_chars = [
-            '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '-', '+', '=', '{', '}', '[', ']',
-            '|', '\\', ':', ';', '"', '\'', '<', '>', ',', '.', '?', '/', '`', '~',
-        ];
-        bad_chars.iter().for_each(|char| {
-            assert_eq!(super::CallbackLabel::new(&format!("bad{char}")), None);
-        });
-    }
-
-    #[test]
-    fn bad_first_letter() {
-        let bad_chars = [
-            '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '@', '#', '$', '%', '^', '&', '*',
-            '(', ')', '-', '+', '=', '{', '}', '[', ']', '|', '\\', ':', ';', '"', '\'', '<', '>',
-            ',', '.', '?', '/', '`', '~',
-        ];
-        bad_chars.iter().for_each(|char| {
-            assert_eq!(super::CallbackLabel::new(&format!("{char}bad")), None);
-        });
-    }
-
-    #[test]
-    fn test_valid_idents() {
-        let valid = ["h", "_v", "hello", "_2d", "heloo_2", "_1231412"];
-        valid.iter().for_each(|ident| {
-            assert!(super::CallbackLabel::new(ident).is_some());
-            assert_eq!(super::CallbackLabel::new_lossy(ident).as_ref(), *ident);
-        });
-    }
 
     make_test_plugin!(crate);
 

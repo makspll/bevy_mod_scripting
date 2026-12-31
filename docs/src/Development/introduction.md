@@ -10,5 +10,6 @@ Please see the [code of conduct](https://github.com/makspll/bevy_mod_scripting/b
 
 - [Setup](./setup.md): preparing a local development environment
 - [Writing Bindings](./writing-bindings.md): adding bindings for Bevy crates
+- [The Lua Plugin](./lua.md): how the Lua crate works inside
 - [New Languages](./AddingLanguages/introduction.md): what it takes to support another scripting language
 - [RFCs](../RequestsForComments/summary.md): design proposals and their discussion

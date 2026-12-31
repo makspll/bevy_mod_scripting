@@ -1,0 +1,36 @@
+[package]
+name = "bevy_mod_scripting_call"
+description = "The call protocol between scripts and Rust functions: borrowed arguments in, results written straight into the language"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme.workspace = true
+
+[dependencies]
+bevy_ecs = { workspace = true }
+bevy_mod_scripting_asset = { workspace = true }
+bevy_mod_scripting_reference = { workspace = true }
+bevy_mod_scripting_schema = { workspace = true }
+bevy_mod_scripting_world = { workspace = true }
+bevy_platform = { workspace = true }
+bevy_reflect = { workspace = true }
+variadics_please = { workspace = true }
+nonmax = { workspace = true }
+
+[dev-dependencies]
+bevy_asset = { workspace = true }
+# by path only: it depends on this crate, so with a version neither could be published first
+bevy_mod_scripting_bindings = { path = "../bevy_mod_scripting_bindings", default-features = false }
+criterion = { workspace = true }
+
+[[bench]]
+name = "reprs"
+harness = false
+
+[lints]
+workspace = true

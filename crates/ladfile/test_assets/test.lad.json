@@ -23,27 +23,24 @@
                     "primitive": "string"
                   },
                   {
-                    "primitive": "string"
+                    "primitive": "usize"
                   }
                 ]
               }
             ]
-          },
-          "is_static": false
+          }
         },
         "my_non_static_instance": {
           "type_kind": {
             "vec": {
               "val": "ladfile_builder::test::UnitType"
             }
-          },
-          "is_static": false
+          }
         },
         "my_static_instance": {
           "type_kind": {
             "val": "ladfile_builder::test::GenericStructType<usize>"
-          },
-          "is_static": false
+          }
         }
       }
     }
@@ -399,20 +396,6 @@
         "mapped_to_primitive_kind": "scriptValue"
       }
     },
-    "StaticTypeRef": {
-      "identifier": "StaticTypeRef",
-      "path": "StaticTypeRef",
-      "documentation": "A type itself, used to reach its static members, i.e. `Vec3` in `Vec3.new{}`. Functions on it are shared by all types",
-      "layout": null,
-      "generated": false,
-      "insignificance": 1000,
-      "metadata": {
-        "is_component": false,
-        "is_resource": false,
-        "is_reflect": false,
-        "mapped_to_primitive_kind": "staticTypeRef"
-      }
-    },
     "Str": {
       "identifier": "Str",
       "path": "Str",
@@ -439,6 +422,20 @@
         "is_resource": false,
         "is_reflect": false,
         "mapped_to_primitive_kind": "string"
+      }
+    },
+    "Type": {
+      "identifier": "Type",
+      "path": "Type",
+      "documentation": "A type itself, used to reach its static members, i.e. `Vec3` in `Vec3.new{}`. Functions on it are shared by all types",
+      "layout": null,
+      "generated": false,
+      "insignificance": 1000,
+      "metadata": {
+        "is_component": false,
+        "is_resource": false,
+        "is_reflect": false,
+        "mapped_to_primitive_kind": "type"
       }
     },
     "U128": {
@@ -523,6 +520,20 @@
         "is_resource": false,
         "is_reflect": false,
         "mapped_to_primitive_kind": "usize"
+      }
+    },
+    "Variant": {
+      "identifier": "Variant",
+      "path": "Variant",
+      "documentation": "A variant of an enum itself, i.e. `Shape.Rect`. Functions on it are shared by all variants",
+      "layout": null,
+      "generated": false,
+      "insignificance": 1000,
+      "metadata": {
+        "is_component": false,
+        "is_resource": false,
+        "is_reflect": false,
+        "mapped_to_primitive_kind": "variant"
       }
     },
     "ladfile_builder::test::AmountEnum": {
@@ -734,7 +745,6 @@
     "::hello_world": {
       "namespace": null,
       "identifier": "hello_world",
-      "overload_index": null,
       "arguments": [
         {
           "kind": {
@@ -757,7 +767,6 @@
     "::typed_arguments": {
       "namespace": null,
       "identifier": "typed_arguments",
-      "overload_index": null,
       "arguments": [
         {
           "kind": {
@@ -811,7 +820,6 @@
     "ladfile_builder::test::GenericStructType<usize>::hello_world": {
       "namespace": "ladfile_builder::test::GenericStructType<usize>",
       "identifier": "hello_world",
-      "overload_index": null,
       "arguments": [
         {
           "kind": {
@@ -822,23 +830,18 @@
         },
         {
           "kind": {
-            "tuple": [
-              {
-                "primitive": "usize"
-              },
-              {
-                "primitive": "string"
-              }
-            ]
+            "vec": {
+              "primitive": "string"
+            }
           },
           "documentation": "I am some docs for argument 2",
-          "name": "tuple"
+          "name": "list"
         },
         {
           "kind": {
             "option": {
               "vec": {
-                "ref": "ladfile_builder::test::EnumType"
+                "val": "ladfile_builder::test::EnumType"
               }
             }
           },
@@ -858,7 +861,6 @@
     "ladfile_builder::test::HoldsOpaqueType::swap_generic": {
       "namespace": "ladfile_builder::test::HoldsOpaqueType",
       "identifier": "swap_generic",
-      "overload_index": null,
       "arguments": [
         {
           "kind": {
@@ -898,7 +900,6 @@
     "ladfile_builder::test::PlainStructType::plain_struct_function": {
       "namespace": "ladfile_builder::test::PlainStructType",
       "identifier": "plain_struct_function",
-      "overload_index": null,
       "arguments": [
         {
           "kind": {
@@ -915,7 +916,7 @@
       ],
       "return_type": {
         "kind": {
-          "unknown": "ladfile_builder::test::PlainStructType"
+          "val": "ladfile_builder::test::PlainStructType"
         }
       },
       "metadata": {},

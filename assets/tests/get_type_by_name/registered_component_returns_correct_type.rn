@@ -1,5 +1,5 @@
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let type = world.get_type_by_name("test_utils::test_data::TestComponent");
 
     assert!(type != (), "Type not found");
@@ -9,7 +9,6 @@ pub fn main() {
         "type_name mismatch, expected: test_utils::test_data::TestComponent, got: {}", type_name);
     assert!(short_name == "TestComponent", "short_name mismatch, expected: TestComponent, got: {}", short_name);
 
-    // check contains ScriptComponentRegistration
-    let type_ref = type.display();
-    assert!(type_ref.contains("ScriptComponentRegistration"), "ScriptComponentRegistration not found in type_ref. got: {}", type_ref);
+    // components are passed as the type itself
+    assert!(type == import_namespace("test_utils").TestComponent, "expected the TestComponent type");
 }

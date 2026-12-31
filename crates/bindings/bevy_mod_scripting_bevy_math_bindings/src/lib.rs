@@ -31,6 +31,8 @@ impl Plugin for BevyMathBindingsPlugin {
     }
 
     fn build(&self, app: &mut App) {
+        // taken by `Quat::from_euler`, bevy doesn't register it
+        app.register_type::<bevy_math::EulerRot>();
         let world = app.world_mut();
         vec::register(world);
         ivec::register(world);

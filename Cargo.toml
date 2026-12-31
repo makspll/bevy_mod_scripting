@@ -11,6 +11,9 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme.workspace = true
+autoexamples = false
+autotests = false
+autobenches = false
 
 [workspace.package]
 version = "0.24.0"
@@ -42,7 +45,6 @@ default = [
     "bevy_color_bindings",
     "bevy_window_bindings",
 ]
-
 
 # lua
 lua = ["bevy_mod_scripting_lua", "bevy_mod_scripting_functions/lua_bindings"]
@@ -82,6 +84,10 @@ luau = [
     "lua",
     "script_integration_test_harness/luau",
 ]
+
+# restricts the functions of Lua which can get around a time limit
+lua_strict_sandbox = ["bevy_mod_scripting_lua?/strict_sandbox"]
+
 lua_language_server_files = [
     "ladfile_builder",
     "ladfile_builder/lua_language_server_files",
@@ -90,7 +96,10 @@ lua_language_server_files = [
 # bindings 
 core_functions = ["bevy_mod_scripting_functions/core_functions"]
 
-bevy_animation_bindings = ["bevy_mod_scripting_functions/bevy_animation"]
+bevy_animation_bindings = [
+    "bevy_mod_scripting_functions/bevy_animation",
+    "script_integration_test_harness/bevy_animation",
+]
 bevy_asset_bindings = ["bevy_mod_scripting_functions/bevy_asset"]
 bevy_camera_bindings = ["bevy_mod_scripting_functions/bevy_camera"]
 bevy_color_bindings = ["bevy_mod_scripting_functions/bevy_color"]
@@ -107,13 +116,6 @@ bevy_ui_bindings = ["bevy_mod_scripting_functions/bevy_ui"]
 bevy_window_bindings = ["bevy_mod_scripting_functions/bevy_window"]
 bevy_audio_bindings = ["bevy_mod_scripting_functions/bevy_audio"]
 bevy_state_bindings = ["bevy_mod_scripting_functions/bevy_state"]
-
-# optional
-unsafe_lua_modules = ["bevy_mod_scripting_lua?/unsafe_lua_modules"]
-mlua_serialize = ["bevy_mod_scripting_lua?/mlua_serialize"]
-mlua_macros = ["bevy_mod_scripting_lua?/mlua_macros"]
-mlua_async = ["bevy_mod_scripting_lua?/mlua_async"]
-
 
 ## rune
 rune = [
@@ -150,6 +152,9 @@ bevy_mod_scripting_functions = { path = "crates/bevy_mod_scripting_functions", v
 bevy_mod_scripting_derive = { path = "crates/bevy_mod_scripting_derive", version = "0.24.0" }
 bevy_mod_scripting_ffi = { path = "crates/bevy_mod_scripting_ffi", version = "0.24.0" }
 bevy_mod_scripting_schema = { path = "crates/bevy_mod_scripting_schema", version = "0.24.0" }
+bevy_mod_scripting_call = { path = "crates/bevy_mod_scripting_call", version = "0.24.0" }
+bevy_mod_scripting_reference = { path = "crates/bevy_mod_scripting_reference", version = "0.24.0" }
+bevy_mod_scripting_value = { path = "crates/bevy_mod_scripting_value", version = "0.24.0" }
 bevy_system_reflection = { path = "crates/bevy_system_reflection", version = "0.24.0", default-features = false }
 ladfile = { path = "crates/ladfile", version = "0.24.0" }
 ladfile_builder = { path = "crates/ladfile_builder", version = "0.24.0" }
@@ -232,7 +237,7 @@ serde = { version = "1.0", default-features = false }
 dot-writer = { version = "0.1.4", default-features = false }
 parking_lot = { version = "0.12.1", default-features = false }
 strum = { version = "0.26", default-features = false }
-mlua = { version = "0.12", default-features = false }
+mlua-sys = { version = "0.14", default-features = false }
 rune = { version = "0.14" }
 log = { version = "0.4.33", default-features = false }
 env_logger = { version = "0.11", default-features = false }
@@ -319,9 +324,14 @@ members = [
     "crates/testing_crates/bevy_mod_scripting_test_scenario_syntax", "crates/bevy_mod_scripting_world", "crates/bevy_mod_scripting_ffi",
     "crates/testing_crates/bevy_mod_scripting_ffi_c_tests",
     "crates/bevy_mod_scripting_schema",
+    "crates/bevy_mod_scripting_call",
+    "crates/bevy_mod_scripting_reference",
+    "crates/bevy_mod_scripting_value",
 ]
 resolver = "2"
-exclude = ["crates/macro_tests", "xtask"]
+exclude = [
+    "xtask",
+]
 
 [profile.dev]
 debug = 1

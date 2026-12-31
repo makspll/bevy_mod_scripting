@@ -93,33 +93,30 @@ impl<P: IntoScriptPluginParams> ActiveMachines<P> {
                         // keeping it as active
                     }
                 }
-            } else {
-                // initialize a machine and re-check
-                if let Some(event) = self.uninitialized_machines.pop_front() {
-                    world.resource_scope(|world, mut assets: Mut<Assets<ScriptAsset>>| {
-                        world.resource_scope(|_world, mut contexts: Mut<ScriptContexts<P>>| {
-                            self.initialized_machines.extend(
-                                event.process(&mut assets, &mut contexts).into_iter().map(
-                                    |(attachment, machine)| {
-                                        (MachineContext { attachment }, machine)
-                                    },
-                                ),
-                            );
-                            if let Some((context, machine)) = self.initialized_machines.pop_front()
-                            {
-                                trace!(
-                                    "State machine '{}' queued. For script: {}",
-                                    machine.state_name(),
-                                    context.attachment,
-                                );
-                                self.active_machine = Some(ScriptMachine {
-                                    context,
-                                    internal_state: MachineExecutionState::Initialized(machine),
-                                });
-                            }
-                        })
+            } else if let Some((context, machine)) = self.initialized_machines.pop_front() {
+                trace!(
+                    "State machine '{}' queued. For script: {}",
+                    machine.state_name(),
+                    context.attachment,
+                );
+                self.active_machine = Some(ScriptMachine {
+                    context,
+                    internal_state: MachineExecutionState::Initialized(machine),
+                });
+            } else if let Some(event) = self.uninitialized_machines.pop_front() {
+                // only once the machines of earlier events are done, as events look at the state those leave behind
+                world.resource_scope(|world, mut assets: Mut<Assets<ScriptAsset>>| {
+                    world.resource_scope(|_world, mut contexts: Mut<ScriptContexts<P>>| {
+                        for retry in event.failed_loads_to_retry(&contexts).into_iter().rev() {
+                            self.uninitialized_machines.push_front(retry);
+                        }
+                        self.initialized_machines.extend(
+                            event.process(&mut assets, &mut contexts).into_iter().map(
+                                |(attachment, machine)| (MachineContext { attachment }, machine),
+                            ),
+                        );
                     })
-                }
+                })
             }
         }
     }
@@ -284,7 +281,7 @@ pub trait MachineState<P: IntoScriptPluginParams>: Send + Sync + 'static + Any {
 /// unexpectedly, it reaches this state.
 pub struct ProcessInterrupted(pub ScriptAttachment);
 
-/// A script loading state machine state, describes a script which has completed loading or reloading and has its context present within [`ScriptContext`]
+/// A script loading state machine state, describes a script which has completed loading or reloading and has its context present within [`ScriptContexts`]
 #[derive(Clone, Event)]
 pub struct LoadingCompleted(pub ScriptAttachment);
 
@@ -482,7 +479,7 @@ impl<P: IntoScriptPluginParams> MachineState<P> for UnloadingInitialized<P> {
             }) as Box<dyn MachineState<P>>)))
         } else {
             contexts_guard.remove_resident(attachment);
-            // TODO: handle failures here
+            // the other residents keep using the context, which exists as it's being unloaded
             let _ = contexts_guard.mark_active_if_not_loading(attachment);
             Box::new(ready(Ok(Box::new(ResidentRemoved {
                 attachment: attachment.clone(),
@@ -506,23 +503,16 @@ impl<P: IntoScriptPluginParams> MachineState<P> for ContextAssigned<P> {
         let contexts = world.get_resource_or_init::<ScriptContexts<P>>();
         let mut contexts_guard = contexts.write();
 
-        // drop any strong handles
-        match contexts_guard.insert(
+        let inserted = contexts_guard.insert(
             attachment.clone(),
             crate::script::Context::LoadedAndActive(self.context.clone()),
-        ) {
-            Ok(_) => {}
-            Err(_) => {
-                drop(contexts_guard);
-                _ = world.write_message(ScriptErrorMessage::new(
-                    ScriptError::from(InteropError::str("no context policy matched"))
-                        .with_language(P::LANGUAGE),
-                ))
+        );
+        Box::new(ready(match inserted {
+            Ok(()) => {
+                Ok(Box::new(LoadingCompleted(attachment.clone())) as Box<dyn MachineState<P>>)
             }
-        }
-        Box::new(ready(Ok(
-            Box::new(LoadingCompleted(attachment.clone())) as Box<dyn MachineState<P>>
-        )))
+            Err(_) => Err(InteropError::str("no context policy matched").into()),
+        }))
     }
     fn trigger_event(&mut self, world: &mut World) {
         world.trigger_ref(self)

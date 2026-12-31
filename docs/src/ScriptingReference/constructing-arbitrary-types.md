@@ -69,7 +69,7 @@ app.add_plugins(BMSPlugin.set(ConstructorsPlugin {
 }));
 ```
 
-The function is registered under the `StaticTypeRef` type, which is where functions available on all types are registered.
+The functions are the `Constructors` and `VariantConstructors` [groups](../Summary/controlling-script-bindings.md#function-groups), on every type and variant not opting out with `#[reflect(NoConstructor)]`.
 
 ## Enums
 
@@ -124,13 +124,13 @@ Functions on the type take priority over variants, so a variant named like a fun
 Use `world.get_enum_variant` to get at it in that case:
 
 ```lua
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 local variant = world.get_enum_variant(import_namespace("my_game").MyEnum, "Name")
 ```
 
 ## `bms.construct`
 
-The `bms.construct` function constructs types from a registration.
+The `bms.construct` function constructs a type passed as itself.
 It works for every type, including those whose own `new` function shadows the shared one, and is useful if you only have the type as a value:
 
 ```lua

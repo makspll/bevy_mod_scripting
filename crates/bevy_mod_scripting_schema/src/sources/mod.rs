@@ -1,5 +1,5 @@
-//! Where [`TypeTable`](crate::TypeTable)s come from. Each source fills the same table; a type's table is rebuilt when
-//! its registrations change.
+//! Where [`TypeTable`](crate::TypeTable)s come from. Each source fills the same table, until it's final
+//! ([`Schema::finalize_tables`](crate::Schema::finalize_tables)).
 //!
 //! | source | types | fields reached |
 //! |---|---|---|

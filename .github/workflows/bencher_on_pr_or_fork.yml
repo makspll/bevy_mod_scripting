@@ -68,7 +68,7 @@ jobs:
             // the upload workflow needs these, written here rather than in the job running PR code so they can't be tampered with
             require('fs').writeFileSync('event.json', JSON.stringify({
               number,
-              pull_request: { head: { ref: pr.head.ref }, base: { ref: pr.base.ref, sha: pr.base.sha } },
+              pull_request: { base: { ref: pr.base.ref, sha: pr.base.sha } },
             }));
       - name: Upload GitHub Pull Request Event
         if: steps.decide.outputs.run == 'true'

@@ -1,7 +1,7 @@
 -- run conditions are evaluated in rust, the system only runs if all of them hold
 local ScriptAttachment = import_namespace("bms").ScriptAttachment
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 local c = bms.conditions
 runs = {}
 local ResourceType = world.get_type_by_name("test_utils::test_data::TestResource")

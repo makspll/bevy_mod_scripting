@@ -86,5 +86,5 @@ assert(tostring(w) == "Vec3 { x: 1.0, y: 5.0, z: 3.0 }", "display")
 local function fail() w:dot("a") end
 local _, outside = pcall(fail)
 local _, inside = coroutine.resume(coroutine.create(fail))
-local at = tostring(outside):match("at line: %d+")
-assert(at and tostring(inside):match("at line: %d+") == at, "errors in coroutines point at their line")
+local at = tostring(outside):match("vec%.lua:%d+")
+assert(at and tostring(inside):match("vec%.lua:%d+") == at, "errors in coroutines point at their line")

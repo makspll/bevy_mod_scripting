@@ -19,21 +19,31 @@
 
 use std::any::TypeId;
 
-use bevy_reflect::{ReflectFromPtr, Type, TypeInfo, TypeRegistry, enums::VariantInfo};
+use bevy_asset::ReflectAsset;
+use bevy_ecs::{
+    reflect::{ReflectBundle, ReflectComponent},
+    world::World,
+};
+use bevy_reflect::{
+    ReflectFromPtr, ReflectFromReflect, Type, TypeInfo, TypeRegistry,
+    enums::{DynamicEnum, DynamicVariant, VariantInfo},
+};
 
 use super::layouts::OverlayMismatchReason;
 use crate::{
-    Backing, DeclaredMember, ElementAccess, FieldAccess, Member, MemberKey, ReflectMemberAccess,
-    Schema, SchemaError, TypeIndex, TypeTable, VariantFieldAccess,
+    Backing, ComponentKind, DeclaredMember, ElementAccess, FieldAccess, Member, MemberKey,
+    ReflectMemberAccess, Schema, SchemaError, TypeIndex, TypeTable, UnitValue, VariantFieldAccess,
 };
 
 /// Builds the table of every type in `registry` which has none yet: from reflection, with offsets
 /// [`measured`](super::measured), each type's [`ReflectMemberAccess`] and its [overlay](super::layouts), then adds them
-/// all, final. Returns what can't be applied as registered: report it, a field meant to be hidden or read-only isn't, a
-/// type meant to be reached by pointer isn't.
+/// all, pending: methods are added next, then [`Schema::finalize_tables`]. Components and resources are registered in `world`, their ids kept in their tables. Returns what can't
+/// be applied as registered: report it, a field meant to be hidden or read-only isn't, a type meant to be reached by
+/// pointer isn't.
 pub fn insert_registered_types(
     schema: &mut Schema,
     registry: &TypeRegistry,
+    world: &mut World,
 ) -> Vec<ReflectionError> {
     for registration in registry.iter() {
         type_index_from_reflection(schema, registry, registration.type_info());
@@ -53,10 +63,70 @@ pub fn insert_registered_types(
         if let Some(member_access) = registration.data::<ReflectMemberAccess>() {
             apply_member_access(schema, registration.type_info(), member_access, &mut errors);
         }
+        // resources reflect as components too
+        if let Some(reflect_component) = registration.data::<ReflectComponent>()
+            && let Some(table) = schema
+                .type_index_of(registration.type_id())
+                .and_then(|type_index| schema.pending_table_mut(type_index))
+        {
+            reflect_component.register_component(world);
+            table.component = ComponentKind::registered(world.components(), registration.type_id());
+        }
+        if registration.contains::<ReflectBundle>()
+            && let Some(table) = schema
+                .type_index_of(registration.type_id())
+                .and_then(|type_index| schema.pending_table_mut(type_index))
+        {
+            table.is_bundle = true;
+        }
+        // `Assets<T>` isn't reflected: its id is kept on the asset's table, if `init_asset` added it already
+        if let Some(reflect_asset) = registration.data::<ReflectAsset>()
+            && let Some(table) = schema
+                .type_index_of(registration.type_id())
+                .and_then(|type_index| schema.pending_table_mut(type_index))
+        {
+            table.assets_component_id = world
+                .components()
+                .get_id(reflect_asset.assets_resource_type_id());
+        }
     }
     super::layouts::insert_overlay_layouts(schema, registry, &mut errors);
-    schema.finalize_tables();
+    drop_offsets_to_reflection_only_types(schema);
     errors
+}
+
+/// Drops the offsets of fields whose type is [`Backing::ReflectionOnly`]: they lead to a pointer nothing can turn back
+/// into reflection, i.e. to step into a tuple. [`Place`](crate::Place)s step into fields without one by reflection.
+fn drop_offsets_to_reflection_only_types(schema: &mut Schema) {
+    let table_count = schema.next_type_index().0;
+    let reflection_only: Vec<bool> = (0..table_count)
+        .filter_map(|index| schema.type_table(TypeIndex(index)))
+        .map(|table| matches!(table.backing, Backing::ReflectionOnly { .. }))
+        .collect();
+    for index in 0..table_count {
+        // reflection has to start at the type holding the field
+        let Some(type_table) = schema
+            .pending_table_mut(TypeIndex(index))
+            .filter(|table| matches!(table.backing, Backing::Rust { .. }))
+        else {
+            continue;
+        };
+        for (_, member) in type_table.members.iter_mut() {
+            match member {
+                Member::Field(field) if reflection_only[field.field_type.0 as usize] => {
+                    field.offset_in_type = None;
+                }
+                Member::VariantFields(accesses) => {
+                    for access in accesses.iter_mut() {
+                        if reflection_only[access.field_type.0 as usize] {
+                            access.offset_in_type = None;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Type data of a registered type which can't be applied.
@@ -130,7 +200,10 @@ fn apply_member_access(
                     applied = true;
                 }
                 // element access comes from reflection only, a field's access covers its elements
-                Member::Variant { .. } | Member::Method(_) | Member::Element(_) => {}
+                Member::Variant { .. }
+                | Member::Method(_)
+                | Member::Shared(_)
+                | Member::Element(_) => {}
             }
         }
         if !applied {
@@ -265,10 +338,17 @@ fn members_of(
             for (variant_index, variant) in enum_info.iter().enumerate() {
                 let name = schema.symbols_mut().intern(variant.name());
                 variant_names.push(MemberKey::Name(name));
+                let unit = match variant {
+                    VariantInfo::Unit(_) => {
+                        unit_value(registry, type_info, variant_index, variant.name())
+                    }
+                    _ => None,
+                };
                 members.push((
                     MemberKey::Name(name),
                     Member::Variant {
                         variant_index: variant_index as u32,
+                        unit,
                     },
                 ));
             }
@@ -362,6 +442,20 @@ fn members_of(
     }
     members.sort_by_key(|(key, _)| *key);
     members.into()
+}
+
+/// The value of a unit variant, built through the enum's `ReflectFromReflect`, once per table.
+fn unit_value(
+    registry: &TypeRegistry,
+    type_info: &'static TypeInfo,
+    variant_index: usize,
+    name: &str,
+) -> Option<UnitValue> {
+    let from_reflect = registry.get_type_data::<ReflectFromReflect>(type_info.type_id())?;
+    let mut unit = DynamicEnum::new_with_index(variant_index, name, DynamicVariant::Unit);
+    unit.set_represented_type(Some(type_info));
+    let value = from_reflect.from_reflect(&unit)?;
+    Some(UnitValue(value.into()))
 }
 
 fn field_access(field_index: usize, field_type: TypeIndex) -> FieldAccess {
@@ -500,7 +594,7 @@ mod test {
             <ReflectFromPtr as CreateTypeData<Outer>>::create_type_data(()),
         );
         let mut schema = Schema::default();
-        let mut errors = insert_registered_types(&mut schema, &registry);
+        let mut errors = insert_registered_types(&mut schema, &registry, &mut World::new());
 
         // type data reflection can't honour is reported, the rest applied
         errors.sort_by_key(|error| error.type_name);
@@ -519,7 +613,7 @@ mod test {
         );
         // tables are final: registering again adds none, and a type with a table can't get another
         let table_count = schema.next_type_index();
-        insert_registered_types(&mut schema, &registry);
+        insert_registered_types(&mut schema, &registry, &mut World::new());
         assert_eq!(schema.next_type_index(), table_count);
         let outer_index = schema.type_index_of(TypeId::of::<Outer>()).unwrap();
         let outer_copy = schema.type_table(outer_index).unwrap().clone();
@@ -625,7 +719,7 @@ mod test {
         );
         // and under each variant's key, with the declared access
         let variant_index = |variant_name: &str| match shape.member(name(variant_name)) {
-            Some(Member::Variant { variant_index }) => *variant_index,
+            Some(Member::Variant { variant_index, .. }) => *variant_index,
             _ => panic!("{variant_name} is a variant"),
         };
         let field_in = |variant_name: &str, field_name: &str| {

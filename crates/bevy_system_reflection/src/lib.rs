@@ -130,7 +130,9 @@ impl ReflectSchedule {
 
     /// Retrieves the short identifier of the schedule
     pub fn identifier(&self) -> &'static str {
-        self.type_path.split("::").last().unwrap_or_default()
+        // generic labels have paths in their parameters too, i.e. `OnEnter<my_game::State>`
+        let without_generics = self.type_path.split('<').next().unwrap_or_default();
+        without_generics.split("::").last().unwrap_or_default()
     }
 
     /// Retrieves the label of the schedule
@@ -399,12 +401,12 @@ impl ReflectSystemGraph {
         match (found.next(), found.next()) {
             (Some(id), None) => Ok(id),
             (None, _) => Err(format!(
-                "no system with identifier `{identifier}` in schedule `{}`",
-                self.schedule.identifier()
+                "no system with identifier `{identifier}` in schedule `{:?}`",
+                self.schedule.label()
             )),
             (Some(_), Some(_)) => Err(format!(
-                "multiple systems with identifier `{identifier}` in schedule `{}`",
-                self.schedule.identifier()
+                "multiple systems with identifier `{identifier}` in schedule `{:?}`",
+                self.schedule.label()
             )),
         }
     }

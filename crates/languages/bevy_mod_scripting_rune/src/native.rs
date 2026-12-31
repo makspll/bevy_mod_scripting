@@ -1,148 +1,126 @@
-//! Typed calls in Rune, see [`bevy_mod_scripting_bindings::native`].
-//!
-//! Numbers, integers and booleans are read from the Rune values as they are, everything else is converted to a
-//! [`ScriptValue`].
+//! Calls between Rune and BMS over the call protocol: the frame calls run in, and Rune values lent to calls as their
+//! arguments, see `RuneArgs`.
 #![allow(unsafe_code)]
 
+use bevy_mod_scripting_asset::Language;
 use bevy_mod_scripting_bindings::{
-    DynamicScriptFunction, InteropError, ScriptValue,
-    native::{ArgSource, ReturnSink},
+    Arg, ArgVisitor, Args, Frame, InteropError, ScriptSchema, WorldExtensions,
 };
-use rune::{TypeHash, runtime::Value};
+use bevy_mod_scripting_world::ThreadWorldContainer;
+use rune::runtime::Value;
 
-use crate::{
-    error::IntoInteropError,
-    value::{RUNE_CALLER_CONTEXT, from_rune, to_rune},
-};
+use crate::value::with_value;
 
-/// An argument of a typed call: a value on the stack, or the receiver of a protocol, which Rune gives borrowed.
-pub(crate) enum RuneArg<'a> {
-    Value(&'a Value),
-    Ref(&'a crate::types::RuneRef),
+/// Runs `f` with a frame of the world of the running script, and the schema it was frozen with: no world outside of a
+/// script's callback, no schema before the freeze (the functions needing them fail).
+///
+/// Inside [`in_callback`] that's the frame it built, otherwise one built now.
+pub(crate) fn with_frame<O>(
+    f: impl FnOnce(&Frame<'_>, Option<&ScriptSchema>) -> Result<O, InteropError>,
+) -> Result<O, InteropError> {
+    let current = CURRENT_FRAME.get();
+    if current.is_null() {
+        return build_frame(f);
+    }
+    // SAFETY: set by `in_callback` to a `CallbackFrame` on its stack, which outlives the callback, and reset before
+    // `in_callback` returns or unwinds
+    let current = unsafe { &*current.cast::<CallbackFrame<'_>>() };
+    f(current.frame, current.script_schema)
 }
 
-/// The arguments of a typed call.
-struct RuneArgs<'a> {
-    args: &'a [RuneArg<'a>],
+thread_local! {
+    /// The [`CallbackFrame`] of the innermost [`in_callback`] running on this thread, or null.
+    static CURRENT_FRAME: std::cell::Cell<*const ()> = const { std::cell::Cell::new(std::ptr::null()) };
 }
 
-impl RuneArgs<'_> {
-    fn value(&self, i: usize) -> Option<&Value> {
-        match self.args.get(i)? {
-            RuneArg::Value(value) => Some(value),
-            RuneArg::Ref(_) => None,
-        }
-    }
+/// What [`with_frame`] hands out inside [`in_callback`].
+struct CallbackFrame<'a> {
+    frame: &'a Frame<'a>,
+    script_schema: Option<&'a ScriptSchema>,
 }
 
-// Safety: scalars are read from the values as they are
-unsafe impl ArgSource for RuneArgs<'_> {
-    fn len(&self) -> usize {
-        self.args.len()
-    }
+/// Resets [`CURRENT_FRAME`] to the outer callback's on drop, unwinding included.
+struct RestoreFrame(*const ());
 
-    fn number(&self, i: usize) -> Option<f64> {
-        let value = self.value(i)?;
-        (value.type_hash() == <f64 as TypeHash>::HASH)
-            .then(|| rune::from_value::<f64>(value.clone()).ok())
-            .flatten()
-    }
-
-    fn integer(&self, i: usize) -> Option<i64> {
-        let value = self.value(i)?;
-        let hash = value.type_hash();
-        if hash == <i64 as TypeHash>::HASH {
-            return rune::from_value::<i64>(value.clone()).ok();
-        }
-        if hash == <u64 as TypeHash>::HASH {
-            // above `i64::MAX` it's not an integer here, the slow path converts it
-            return rune::from_value::<u64>(value.clone())
-                .ok()
-                .and_then(|u| i64::try_from(u).ok());
-        }
-        None
-    }
-
-    fn boolean(&self, i: usize) -> Option<bool> {
-        let value = self.value(i)?;
-        (value.type_hash() == <bool as TypeHash>::HASH)
-            .then(|| rune::from_value::<bool>(value.clone()).ok())
-            .flatten()
-    }
-
-    fn script_value(&self, i: usize) -> Result<ScriptValue, InteropError> {
-        match self.args.get(i) {
-            Some(RuneArg::Value(value)) => from_rune(value),
-            Some(RuneArg::Ref(reference)) => Ok(ScriptValue::Reference(reference.0.clone())),
-            None => Ok(ScriptValue::Unit),
-        }
+impl Drop for RestoreFrame {
+    fn drop(&mut self) {
+        CURRENT_FRAME.set(self.0);
     }
 }
 
-/// The result of a typed call.
-struct RuneReturn {
-    value: Option<Result<Value, InteropError>>,
-    /// How a [`ScriptValue`] result is converted, see [`crate::types::converter`]
-    convert: fn(ScriptValue) -> Result<Value, InteropError>,
+/// Runs `f`, a call into Rune (a callback, a script's `main`), with a frame built once for every BMS function Rune
+/// calls meanwhile, instead of one per call. The world and schema can't change during the callback: they're the
+/// thread's.
+pub fn in_callback<O>(f: impl FnOnce() -> Result<O, InteropError>) -> Result<O, InteropError> {
+    build_frame(|frame, script_schema| {
+        let current = CallbackFrame {
+            frame,
+            script_schema,
+        };
+        let _restore = RestoreFrame(CURRENT_FRAME.replace((&raw const current).cast()));
+        f()
+    })
 }
 
-impl RuneReturn {
-    fn set(&mut self, value: Result<Value, InteropError>) {
-        self.value = Some(value);
-    }
-
-    fn finish(self) -> Result<Value, InteropError> {
-        match self.value {
-            Some(value) => value,
-            None => to_rune(ScriptValue::Unit),
-        }
-    }
-}
-
-// Safety: keeps exactly the value it's given
-unsafe impl ReturnSink for RuneReturn {
-    fn unit(&mut self) {}
-
-    fn number(&mut self, n: f64) {
-        self.set(rune::to_value(n).map_err(IntoInteropError::to_bms_error));
-    }
-
-    fn integer(&mut self, i: i64) {
-        self.set(rune::to_value(i).map_err(IntoInteropError::to_bms_error));
-    }
-
-    fn boolean(&mut self, b: bool) {
-        self.set(rune::to_value(b).map_err(IntoInteropError::to_bms_error));
-    }
-
-    fn script_value(&mut self, value: ScriptValue) -> Result<(), InteropError> {
-        self.set((self.convert)(value));
-        Ok(())
-    }
-}
-
-/// Calls `function` with the arguments as they are.
-pub(crate) fn call(
-    function: &DynamicScriptFunction,
-    args: &[RuneArg],
-) -> Result<Value, InteropError> {
-    call_with(
-        |args, ret| function.call_with(args, ret, RUNE_CALLER_CONTEXT),
-        args,
-        to_rune,
-    )
-}
-
-/// Runs `call` with the arguments as they are, a [`ScriptValue`] result is converted with `convert`.
-pub(crate) fn call_with(
-    call: impl FnOnce(&dyn ArgSource, &mut dyn ReturnSink) -> Result<(), InteropError>,
-    args: &[RuneArg],
-    convert: fn(ScriptValue) -> Result<Value, InteropError>,
-) -> Result<Value, InteropError> {
-    let mut ret = RuneReturn {
-        value: None,
-        convert,
+/// Builds the frame [`with_frame`] gives, from the thread's world.
+fn build_frame<O>(
+    f: impl FnOnce(&Frame<'_>, Option<&ScriptSchema>) -> Result<O, InteropError>,
+) -> Result<O, InteropError> {
+    let Ok(context) = ThreadWorldContainer::try_get_context() else {
+        return f(&Frame::default().with_language(Language::Rune), None);
     };
-    call(&RuneArgs { args }, &mut ret)?;
-    ret.finish()
+    let world = context.world;
+    match world.script_schema() {
+        Ok(script_schema) => {
+            let frame = script_schema.frame(world.clone(), Language::Rune)?;
+            f(&frame, Some(&script_schema))
+        }
+        // SAFETY: no schema
+        Err(_) => f(
+            &unsafe { Frame::new(Some(world.clone()), None) }.with_language(Language::Rune),
+            None,
+        ),
+    }
+}
+
+/// The schema, or an error saying it isn't frozen yet.
+pub(crate) fn schema_of(
+    script_schema: Option<&ScriptSchema>,
+) -> Result<&ScriptSchema, InteropError> {
+    script_schema.ok_or(InteropError::str("the script functions aren't frozen yet"))
+}
+
+/// The arguments of a call from Rune: the values as they are on Rune's stack, after `first` if given (the receiver of
+/// a bound method, the type of `Vec3.new`).
+pub(crate) struct RuneArgs<'a> {
+    pub(crate) first: Option<Arg<'a>>,
+    pub(crate) values: &'a [Value],
+}
+
+impl<'a> RuneArgs<'a> {
+    /// The values, after `first` if given.
+    pub(crate) fn new(first: Option<Arg<'a>>, values: &'a [Value]) -> Self {
+        Self { first, values }
+    }
+}
+
+impl Args for RuneArgs<'_> {
+    fn len(&self) -> usize {
+        self.values.len() + self.first.is_some() as usize
+    }
+
+    fn with_arg(&self, index: usize, visit: &mut ArgVisitor<'_>) -> Result<(), InteropError> {
+        let index = match (self.first, index) {
+            (Some(first), 0) => return visit(first),
+            (Some(_), index) => index - 1,
+            (None, index) => index,
+        };
+        match self.values.get(index) {
+            Some(value) => with_value(value, visit),
+            None => Err(InteropError::ArgumentCount {
+                expected: index + 1,
+                received: self.len(),
+            }),
+        }
+    }
 }

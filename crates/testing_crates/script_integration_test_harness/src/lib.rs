@@ -2,7 +2,7 @@ pub mod scenario;
 pub mod test_functions;
 
 use std::{
-    path::PathBuf,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -23,8 +23,6 @@ use ::{
 use bevy_asset::Assets;
 use bevy_mod_scripting_asset::ScriptAsset;
 use bevy_mod_scripting_bindings::{CoreScriptGlobalsPlugin, WorldExtensions};
-#[cfg(feature = "lua")]
-use bevy_mod_scripting_core::error::ScriptError;
 use bevy_mod_scripting_core::{
     BMSScriptingInfrastructurePlugin, IntoScriptPluginParams,
     commands::{AttachScript, RunScriptCallback},
@@ -56,8 +54,10 @@ pub fn install_test_plugin(app: &mut App, include_test_functions: bool) {
         ScriptFunctionsPlugin,
         CoreScriptGlobalsPlugin::default(),
         ConstructorsPlugin::default(),
-        BMSScriptingInfrastructurePlugin::default(),
+        BMSScriptingInfrastructurePlugin,
     ));
+    #[cfg(feature = "bevy_animation")]
+    bevy_asset::AssetApp::init_asset::<bevy_animation::AnimationClip>(app);
     if include_test_functions {
         register_test_functions(app);
     }
@@ -74,49 +74,17 @@ pub fn install_test_plugin(app: &mut App, include_test_functions: bool) {
 #[cfg(feature = "lua")]
 pub fn make_test_lua_plugin() -> bevy_mod_scripting_lua::LuaScriptingPlugin {
     use bevy_mod_scripting_core::ConfigureScriptPlugin;
-    use bevy_mod_scripting_lua::{LuaScriptingPlugin, mlua};
+    use bevy_mod_scripting_lua::{LuaScriptingPlugin, LuaVM};
 
-    LuaScriptingPlugin::default().add_context_initializer(
-        |_, ctxt: &mut bevy_mod_scripting_lua::LuaContext| {
-            use bevy_mod_scripting_lua::IntoInteropError;
-
-            let globals = ctxt.globals();
-            globals
-                .set(
-                    "assert_throws",
-                    ctxt.create_function(|_lua, (f, reg): (mlua::Function, String)| {
-                        let result = f.call::<()>(mlua::MultiValue::new());
-                        let err = match result {
-                            Ok(_) => {
-                                return Err(mlua::Error::external(
-                                    "Expected function to throw error, but it did not.",
-                                ));
-                            }
-                            Err(e) => format!(
-                                "{}",
-                                ScriptError::from(
-                                    bevy_mod_scripting_lua::IntoInteropError::to_bms_error(e),
-                                )
-                            ),
-                        };
-
-                        let regex = regex::Regex::new(&reg).unwrap();
-                        if regex.is_match(&err) {
-                            Ok(())
-                        } else {
-                            Err(mlua::Error::external(format!(
-                                "Expected error message to match the regex: \n{}\n\nBut got:\n{}",
-                                regex.as_str(),
-                                err
-                            )))
-                        }
-                    })
-                    .map_err(IntoInteropError::to_bms_error)?,
-                )
-                .map_err(IntoInteropError::to_bms_error)?;
-            Ok(())
-        },
-    )
+    LuaScriptingPlugin::default().add_context_initializer(|_, vm: &mut LuaVM| {
+        // runs the function and expects it to fail with a message matching the regex
+        let source = r#"
+            function assert_throws(f, pattern)
+                import_namespace("bms.world")._assert_throws(f, pattern)
+            end
+        "#;
+        vm.exec("test_harness", source.as_bytes())
+    })
 }
 
 #[cfg(feature = "rune")]
@@ -168,19 +136,10 @@ But got:
     })
 }
 
-pub fn execute_integration_test(scenario: Scenario) -> Result<(), String> {
-    // set "BEVY_ASSET_ROOT" to the global assets folder, i.e. CARGO_MANIFEST_DIR/../../../assets
-    let mut manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-
-    // traverse upwards to find bevy_mod_scripting directory
-    loop {
-        if manifest_dir.ends_with("bevy_mod_scripting") {
-            break;
-        }
-        manifest_dir.pop();
-    }
-
-    unsafe { std::env::set_var("BEVY_ASSET_ROOT", manifest_dir.clone()) };
+/// Runs the scenario against the assets under `workspace_dir`
+pub fn execute_integration_test(workspace_dir: &Path, scenario: Scenario) -> Result<(), String> {
+    // SAFETY: the tests run one at a time, and the previous one's app is gone
+    unsafe { std::env::set_var("BEVY_ASSET_ROOT", workspace_dir) };
 
     match scenario.execute(App::default()) {
         Ok(_) => Ok(()),
@@ -189,14 +148,11 @@ pub fn execute_integration_test(scenario: Scenario) -> Result<(), String> {
 }
 
 #[cfg(feature = "lua")]
-pub fn run_lua_benchmark<M: criterion::measurement::Measurement>(
+pub fn run_lua_benchmark<M: criterion::measurement::Measurement<Value = Duration>>(
     script_id: &str,
     label: &str,
     criterion: &mut criterion::BenchmarkGroup<M>,
 ) -> Result<(), String> {
-    use bevy_mod_scripting_lua::mlua::Function;
-    let span = tracing::trace_span!("bench_fn");
-
     let plugin = make_test_lua_plugin();
     run_plugin_benchmark(
         plugin,
@@ -204,17 +160,16 @@ pub fn run_lua_benchmark<M: criterion::measurement::Measurement>(
         label,
         criterion,
         |ctxt, _runtime, label, criterion| {
-            let bencher: Function = ctxt.globals().get("bench").map_err(|e| e.to_string())?;
-            let pre_bencher: Option<Function> = ctxt.globals().get("pre_bench").ok();
             criterion.bench_function(label, |c| {
-                if let Some(pre_bencher) = &pre_bencher {
-                    pre_bencher.call::<()>(()).unwrap();
-                }
-                c.iter(|| {
-                    span.in_scope(|| {
-                        bencher.call::<()>(()).unwrap();
-                    })
-                })
+                let pre_bench = "if pre_bench then pre_bench() end";
+                ctxt.exec("pre_bench", pre_bench.as_bytes()).unwrap();
+                c.iter_custom(|iterations| {
+                    // one call into Lua runs all of them, as a callback would
+                    let source = format!("for _ = 1, {iterations} do bench() end");
+                    let start = Instant::now();
+                    ctxt.exec("bench", source.as_bytes()).unwrap();
+                    start.elapsed()
+                });
             });
             Ok(())
         },
@@ -245,15 +200,20 @@ pub fn run_rune_benchmark<M: criterion::measurement::Measurement>(
                 let input: Option<Value> = pre_bench
                     .as_ref()
                     .map(|pre_bench| pre_bench.call::<Value>(()).into_result().unwrap());
-                c.iter(|| {
-                    span.in_scope(|| {
-                        let result = match &input {
-                            Some(input) => bench.call::<Value>((input.clone(),)),
-                            None => bench.call::<Value>(()),
-                        };
-                        result.into_result().unwrap();
-                    })
+                // as a callback runs it, with one frame for the functions it calls
+                bevy_mod_scripting_rune::in_callback(|| {
+                    c.iter(|| {
+                        span.in_scope(|| {
+                            let result = match &input {
+                                Some(input) => bench.call::<Value>((input.clone(),)),
+                                None => bench.call::<Value>(()),
+                            };
+                            result.into_result().unwrap();
+                        })
+                    });
+                    Ok(())
                 })
+                .unwrap();
             });
             Ok(())
         },
@@ -596,6 +556,8 @@ pub fn perform_benchmark_with_generator<
     let f3 = world.register_component::<Fake3>();
     let f4 = world.register_component::<Fake4>();
     let f5 = world.register_component::<Fake5>();
+    // the app isn't run, so the schema conversions resolve against is frozen here
+    bevy_mod_scripting_bindings::function::registry::ScriptSchema::freeze(&mut world);
     let cache = WorldAccessGuard::setup_cache(
         &world,
         bevy_mod_scripting_bindings::CurrentScriptAttachment::empty(),

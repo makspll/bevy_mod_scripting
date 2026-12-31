@@ -17,7 +17,9 @@ use bevy_ecs::{
     world::World,
 };
 use bevy_log::trace;
-use bevy_mod_scripting_bindings::{CurrentScriptAttachment, ScriptValue, WorldExtensions};
+use bevy_mod_scripting_bindings::{
+    CurrentScriptAttachment, ScriptValue, ScriptValueArgs, WorldExtensions,
+};
 use bevy_mod_scripting_display::DisplayProxy;
 use bevy_mod_scripting_script::ScriptAttachment;
 use bevy_mod_scripting_world::{WorldAccessGuard, WorldGuard};
@@ -73,7 +75,7 @@ impl<P: IntoScriptPluginParams> RunScriptCallback<P> {
 
     /// Sets the handler to be called after the callback is finished running.
     /// It will be triggered at the very end of the handling process, including after triggering the error event.
-    /// Only applies when used as a command, or via the [`Self::run`] method.
+    /// Only applies when used as a command.
     pub fn with_post_callback_handler(
         mut self,
         handler: fn(
@@ -114,8 +116,6 @@ impl<P: IntoScriptPluginParams> RunScriptCallback<P> {
     ///
     /// Assumes this context matches the attachment for the command.
     /// Does not send the error as a message, this needs to be done explicitly by the caller.
-    ///
-    /// calls [`std::mem::take`] on the arguments, to avoid cloning
     fn run_with_context(
         &mut self,
         guard: WorldGuard,
@@ -123,7 +123,7 @@ impl<P: IntoScriptPluginParams> RunScriptCallback<P> {
         script_callbacks: ScriptCallbacks<P>,
     ) -> Result<ScriptValue, ScriptError> {
         let result = P::handle(
-            std::mem::take(&mut self.args),
+            &ScriptValueArgs(&self.args),
             &self.attachment,
             &self.callback,
             &ctxt,
@@ -169,8 +169,8 @@ impl<P: IntoScriptPluginParams> RunScriptCallback<P> {
         script_contexts: ScriptContexts<P>,
         script_callbacks: ScriptCallbacks<P>,
     ) -> Result<ScriptValue, ScriptError> {
-        let script_contexts = script_contexts.read();
-        let ctxt = script_contexts.get_context(&self.attachment);
+        // the lock must not be held while the callback runs, which might load or unload scripts
+        let ctxt = script_contexts.read().get_context(&self.attachment);
         let ctxt = match ctxt {
             Some(Context::LoadedAndActive(context)) => context,
             Some(s) => {

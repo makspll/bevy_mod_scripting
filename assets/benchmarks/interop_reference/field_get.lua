@@ -1,6 +1,6 @@
 -- #bench interop reference/field get
 -- a vector reached through a component: the reflection path, with world access claims
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 local Transform = import_namespace("transform").Transform
 local transform_type = world.get_type_by_name("bevy_transform::components::transform::Transform")
 local entity = world.spawn()

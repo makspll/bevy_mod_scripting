@@ -33,19 +33,24 @@ macro_rules! make_test_plugin {
             }
 
             fn handler() -> $ident::HandlerFn<Self> {
-                (|args, context_key, callback, script_ctxt, world_id| {
+                (|args, context_key, callback, script_ctxt, world_id, result| {
                     let config = TestPlugin::readonly_configuration(world_id);
                     let runtime = config.runtime;
                     runtime
                         .invocations
                         .lock()
                         .push((context_key.entity(), Some(context_key.script().id())));
-                    Ok(ScriptValue::Unit)
+                    Ok(())
                 }) as $ident::HandlerFn<Self>
             }
 
             fn context_loader() -> $ident::ContextLoadFn<Self> {
                 (|attachment, content, world_id| {
+                    if content == b"fail to load" {
+                        return Err(bevy_mod_scripting_bindings::InteropError::str(
+                            "failed to load",
+                        ));
+                    }
                     Ok(TestContext {
                         invocations: vec![],
                     })

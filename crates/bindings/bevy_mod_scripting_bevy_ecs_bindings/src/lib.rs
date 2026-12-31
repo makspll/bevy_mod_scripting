@@ -1,8 +1,6 @@
 //! Script bindings for the bevy ECS: entities, names and hierarchy.
 //!
-//! Most of the ECS is available through `import_namespace("bms").world`, see the core bindings.
-
-use std::sync::Arc;
+//! Most of the ECS is available through `import_namespace("bms.world")`, see the core bindings.
 
 use bevy_app::{App, Plugin};
 // `script_bindings` expects these in scope
@@ -10,9 +8,8 @@ use bevy_ecs::{
     entity::Entity, hierarchy::ChildOf, name::Name, reflect::AppTypeRegistry, world::World,
 };
 use bevy_mod_scripting_bindings::{
-    InteropError, ScriptQueryBuilder, ScriptTypeRegistration, WorldExtensions,
-    conversions::from::{M, R, Union, V},
-    function::script_function::FunctionCallContext,
+    ComponentType, FunctionCallContext, InteropError, ScriptQueryBuilder, WorldExtensions,
+    with_reflect, {M, R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -142,7 +139,7 @@ impl ChildOf {
     remote,
     name = "world_ecs_functions",
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    unregistered
+    in_namespace = "bms.world"
 )]
 impl World {
     /// The first entity with the given [`Name`](bevy_ecs::name::Name), or nil if there is none.
@@ -151,27 +148,17 @@ impl World {
         name: String,
     ) -> Result<Option<V<Entity>>, InteropError> {
         let world = ctxt.world()?;
-        let registration = {
-            let registry = world.type_registry();
-            let registry = registry.read();
-            registry
-                .get(std::any::TypeId::of::<Name>())
-                .cloned()
-                .ok_or_else(|| InteropError::str("the Name component is not registered"))?
-        };
-        let component = world
-            .get_component_type(ScriptTypeRegistration::new(Arc::new(registration)))?
-            .map_err(|_| InteropError::str("Name is not registered as a component"))?;
+        let component = ComponentType::of_type::<Name>(ctxt.schema()?)?;
         let mut query = ScriptQueryBuilder::new();
         query.component(component);
         for result in world.query(query)? {
             let Some(Some(name_reference)) = result.components.first() else {
                 continue;
             };
-            let matches = name_reference.with_reflect(world.clone(), |value| {
-                value
+            let matches = with_reflect(ctxt.frame(), name_reference, |value| {
+                Ok(value
                     .try_downcast_ref::<Name>()
-                    .is_some_and(|value| value.as_str() == name)
+                    .is_some_and(|value| value.as_str() == name))
             })?;
             if matches {
                 return Ok(Some(V(result.entity)));

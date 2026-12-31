@@ -6,12 +6,10 @@ use bevy_app::{App, Plugin};
 // `script_bindings` expects these in scope
 use bevy_ecs::world::World;
 use bevy_mod_scripting_bindings::{
-    InteropError, ReferencePart, ReflectReference, ScriptTypeRegistration, WorldExtensions,
-    conversions::from::V,
-    function::{
-        generics::{A, TypeOf, ValueOf},
-        script_function::FunctionCallContext,
-    },
+    FunctionCallContext, InteropError, MemberKey, ReflectReference, ResourceType, TypeIndex,
+    UnionV, WorldExtensions, copied_value,
+    function::generics::{A, TypeOf, ValueOf},
+    type_info_of, with_reflect_mut,
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_reflect::{
@@ -46,40 +44,29 @@ impl Plugin for BevyStateBindingsPlugin {
     remote,
     name = "world_state_functions",
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    unregistered
+    in_namespace = "bms.world"
 )]
 impl World {
     /// The current value of the state of the given type, or nil if the app has no such state.
     ///
-    /// The state type is passed as its registration, see `world.get_type_by_name`.
+    /// The state type is passed as the type itself, i.e. `world.get_state(game.GameState)`.
     fn get_state(
         ctxt: FunctionCallContext,
-        state_type: TypeOf<V<ScriptTypeRegistration>, A>,
+        state_type: TypeOf<TypeIndex, A>,
     ) -> Result<Option<ValueOf<A>>, InteropError> {
         let world = ctxt.world()?;
-        let state_type = state_type.into_inner().into_inner();
         let state_path = format!(
             "bevy_state::state::resources::State<{}>",
-            state_type.type_name()
+            type_info_of(&ctxt, state_type.into_inner())?.type_path()
         );
-        let Some(state) = world.get_type_by_name(&state_path) else {
+        let Some(resource) = resource_by_path(&ctxt, &state_path)? else {
             return Ok(None);
         };
-        let Ok(resource) = world.get_resource_type(state)? else {
+        let Some(mut reference) = world.get_resource(resource)? else {
             return Ok(None);
         };
-        if !world.has_resource(resource.resource_id())? {
-            return Ok(None);
-        }
         // the state value is the only field of the `State<T>` resource
-        // Safety: both ids come from the same `ScriptResourceRegistration`
-        let mut reference = unsafe {
-            ReflectReference::new_resource_ref_by_id(
-                resource.resource_id(),
-                resource.type_registration().type_id(),
-            )
-        };
-        reference.push_path(ReferencePart::IntegerAccess(0));
+        reference.field(ctxt.schema()?, MemberKey::Index(0))?;
         Ok(Some(ValueOf::new(reference)))
     }
 
@@ -91,46 +78,42 @@ impl World {
         value: ReflectReference,
     ) -> Result<(), InteropError> {
         let world = ctxt.world()?;
-        let type_id = value
-            .tail_type_id(world.clone())?
+        let state_value = copied_value(ctxt.frame(), &value)?;
+        let type_name = state_value
+            .get_represented_type_info()
+            .map(|info| info.type_path_table().path())
             .ok_or_else(|| InteropError::str("cannot determine the type of the state value"))?;
-        let type_name = {
-            let registry = world.type_registry();
-            let registry = registry.read();
-            registry
-                .get(type_id)
-                .map(|registration| registration.type_info().type_path_table().path())
-                .ok_or_else(|| InteropError::str("the type of the state value is not registered"))?
-        };
-        let next_state = world
-            .get_type_by_name(&format!(
-                "bevy_state::state::resources::NextState<{type_name}>"
-            ))
-            .ok_or_else(|| {
-                InteropError::string(format!("`{type_name}` is not a state type of the app"))
-            })?;
-        let resource = world
-            .get_resource_type(next_state)?
-            .map_err(|_| InteropError::string(format!("`{type_name}` is not a state type")))?;
-        if !world.has_resource(resource.resource_id())? {
-            return Err(InteropError::string(format!(
+        let resource = resource_by_path(
+            &ctxt,
+            &format!("bevy_state::state::resources::NextState<{type_name}>"),
+        )?
+        .ok_or_else(|| {
+            InteropError::string(format!("`{type_name}` is not a state type of the app"))
+        })?;
+        let reference = world.get_resource(resource)?.ok_or_else(|| {
+            InteropError::string(format!(
                 "the state `{type_name}` is not inserted in the app"
-            )));
-        }
-
-        // Safety: both ids come from the same `ScriptResourceRegistration`
-        let reference = unsafe {
-            ReflectReference::new_resource_ref_by_id(
-                resource.resource_id(),
-                resource.type_registration().type_id(),
-            )
-        };
-        let state_value = value.to_owned_value(world.clone())?;
+            ))
+        })?;
         let mut pending_fields = DynamicTuple::default();
         pending_fields.insert_boxed(state_value);
         let pending = DynamicEnum::new("Pending", DynamicVariant::Tuple(pending_fields));
-        reference
-            .with_reflect_mut(world, |next_state| next_state.try_apply(&pending))?
-            .map_err(|e| InteropError::string(format!("could not set the next state: {e}")))
+        with_reflect_mut(ctxt.frame(), &reference, |next_state| {
+            next_state
+                .try_apply(&pending)
+                .map_err(|e| InteropError::string(format!("could not set the next state: {e}")))
+        })
     }
+}
+
+/// The resource with the given type path, or `None` if the app has no such resource type.
+fn resource_by_path(
+    ctxt: &FunctionCallContext,
+    path: &str,
+) -> Result<Option<ResourceType>, InteropError> {
+    let world = ctxt.world()?;
+    let Some(Ok(type_index)) = world.get_type_by_name(path)?.map(UnionV::into_left) else {
+        return Ok(None);
+    };
+    Ok(ResourceType::of(ctxt.schema()?, type_index).ok())
 }

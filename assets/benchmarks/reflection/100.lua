@@ -1,7 +1,7 @@
 -- #bench reflection/100
 -- create a dynamic component with n depth of fields
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 local test_utils = import_namespace("test_utils")
 local Component = world.register_new_component("script.test", "DeepComponent");
 local new_entity = world.spawn();

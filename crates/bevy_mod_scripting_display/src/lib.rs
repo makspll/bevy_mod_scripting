@@ -1,6 +1,6 @@
 //! Abstractions for displaying reflect values, potentially with access to the type registry
 
-use std::{any::TypeId, ops::Deref};
+use std::ops::Deref;
 mod handle;
 mod impls;
 mod printer;
@@ -10,94 +10,6 @@ use bevy_mod_scripting_world::ThreadWorldContainer;
 pub use bevy_mod_scripting_world::WorldAccessGuard;
 
 use bevy_reflect::reflect_trait;
-
-// /// An abstraction for getting type information, potentially using the type registry.
-// pub trait GetTypeInfo {
-//     /// Get a string representation of the type, potentially using the type registry.
-//     fn get_type_info(&self, type_id: TypeId) -> Option<&TypeInfo>;
-
-//     /// Queries against arbitrary type data
-//     fn query_type_registration(
-//         &self,
-//         type_id: TypeId,
-//         type_data_id: TypeId,
-//     ) -> Option<Box<dyn TypeData>>;
-
-//     /// Get component info for a given component id, if available
-//     fn get_component_info(&self, component_id: ComponentId) -> Option<&ComponentInfo>;
-
-//     /// A potentially unsafe function depending on the implementation which allows you to downcast to a concrete type without
-//     /// requiring 'static on the type.
-//     ///
-//     /// # Safety
-//     /// - Ensure the safety invariants for the concrete type you are expecting are respected
-//     unsafe fn as_any_static(&self) -> &dyn Any;
-// }
-
-// /// Extension trait for GetTypeInfo which provides non-type safe extensions
-// pub trait GetTypeInfoExtensions<'s> {
-//     /// Typed equivalent to [`GetTypeInfo::query_type_registration`]
-//     fn get_type_data<T: TypeData + 'static>(&'s self, type_id: TypeId) -> Option<T>;
-// }
-
-// impl<'s> GetTypeInfoExtensions<'s> for &'s WorldAccessGuard<'t> {
-//     fn get_type_data<T: TypeData + 'static>(&'s self, type_id: TypeId) -> Option<T> {
-//         self.query_type_registration(type_id, std::any::TypeId::of::<T>())
-//             .and_then(|t| t.downcast().ok())
-//             .map(|b| *b)
-//     }
-// }
-
-// impl GetTypeInfo for TypeRegistry {
-//     fn get_type_info(&self, type_id: TypeId) -> Option<&TypeInfo> {
-//         self.get(type_id)
-//             .map(|registration| registration.type_info())
-//     }
-
-//     fn query_type_registration(
-//         &self,
-//         type_id: TypeId,
-//         type_data_id: TypeId,
-//     ) -> Option<Box<dyn TypeData>> {
-//         self.get(type_id)
-//             .and_then(|r| r.data_by_id(type_data_id).map(|t| t.clone_type_data()))
-//     }
-
-//     fn get_component_info(&self, _component_id: ComponentId) -> Option<&ComponentInfo> {
-//         None
-//     }
-
-//     unsafe fn as_any_static(&self) -> &dyn Any {
-//         self
-//     }
-// }
-
-// impl GetTypeInfo for World {
-//     fn get_type_info(&self, type_id: TypeId) -> Option<&TypeInfo> {
-//         self.get_resource::<AppTypeRegistry>()
-//             .and_then(|r| r.read().get_type_info(type_id))
-//     }
-
-//     fn query_type_registration(
-//         &self,
-//         type_id: TypeId,
-//         type_data_id: TypeId,
-//     ) -> Option<Box<dyn TypeData>> {
-//         self.get_resource::<AppTypeRegistry>().and_then(|r| {
-//             r.read()
-//                 .get(type_id)
-//                 .and_then(|r| r.data_by_id(type_data_id).map(|t| t.clone_type_data()))
-//         })
-//     }
-
-//     fn get_component_info(&self, component_id: ComponentId) -> Option<&ComponentInfo> {
-//         self.components().get_info(component_id)
-//     }
-
-//     unsafe fn as_any_static(&self) -> &dyn Any {
-//         self
-//     }
-// }
 
 /// An trait for displaying values with access to type information
 #[reflect_trait]
@@ -157,7 +69,7 @@ pub struct WithTypeInfo<'a, T: ?Sized>(&'a T, Option<&'a WorldAccessGuard<'a>>);
 
 impl<'a, T: ?Sized> WithTypeInfo<'a, T> {
     /// Create a new WithTypeInfo wrapper.
-    /// Will retrieve type information using the [`GLOBAL_TYPE_INFO_PROVIDER`].
+    /// Will retrieve type information from the world in [`ThreadWorldContainer`], if there is one.
     ///
     /// If you're using this type in the context of [`DebugWithTypeInfo`] or [`DisplayWithTypeInfo`] traits,
     /// use [`Self::new_with_opt_info`] instead, to pass down the context correctly.
@@ -204,24 +116,6 @@ impl<T: DebugWithTypeInfo + ?Sized> DebugWithTypeInfo for WithTypeInfo<'_, T> {
         type_info_provider: Option<&WorldAccessGuard>,
     ) -> std::fmt::Result {
         self.0.to_string_with_type_info(f, type_info_provider)
-    }
-}
-
-struct FakeType;
-/// A utility for getting a TypeId or a fake one if not present
-pub trait OrFakeId {
-    /// Get the TypeId or a fake one if not present
-    fn or_fake_id(&self) -> TypeId;
-
-    /// Get the fake TypeId
-    fn fake_id() -> TypeId {
-        TypeId::of::<FakeType>()
-    }
-}
-
-impl OrFakeId for Option<TypeId> {
-    fn or_fake_id(&self) -> TypeId {
-        self.unwrap_or_else(TypeId::of::<FakeType>)
     }
 }
 

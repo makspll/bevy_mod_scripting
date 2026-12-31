@@ -3,7 +3,7 @@
 pub fn on_test() {
     let ScriptAttachment = import_namespace("bms").ScriptAttachment;
     let bms = import_namespace("bms");
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     state()["runs"] = [];
     let ResourceTypeA = world.get_type_by_name("test_utils::test_data::TestResource");
     let ResourceTypeB = world.get_type_by_name("test_utils::test_data::TestResourceWithVariousFields");
@@ -45,15 +45,14 @@ pub fn my_parameterised_system(resourceA, query, resourceB) {
 
     assert!(resourceA.bytes.len() == 6, "Expected 6 bytes, got: {}", resourceA.bytes.len());
     assert!(resourceB.string == "Initial Value", "Expected 'Initial Value', got: {}", resourceB.string);
-    assert!(query.len() == 2, "Expected 2 results, got: {}", query.len());
-    for result in query {
-        // the entity, then the components
-        assert!(result.len() == 3, "Expected the entity and 2 components, got {}", result.len());
-        let componentA = result[1];
-        let componentB = result[2];
+    let results = 0;
+    let next = query.iter();
+    while let (_entity, componentA, componentB) = next.call() {
+        results += 1;
         assert!(componentA[0] == "Default", "Expected 'Default', got: {}", componentA[0]);
         assert!(componentB[0] == "Default", "Expected 'Default', got: {}", componentB[0]);
     }
+    assert!(results == 2, "Expected 2 results, got: {}", results);
 
     // errors inside systems are only logged, so record that we got to the end
     let runs = state()["runs"];

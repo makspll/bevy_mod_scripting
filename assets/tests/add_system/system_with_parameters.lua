@@ -1,6 +1,6 @@
 local ScriptAttachment = import_namespace("bms").ScriptAttachment
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 runs = {}
 local ResourceTypeA = world.get_type_by_name("test_utils::test_data::TestResource")
 local ResourceTypeB = world.get_type_by_name("test_utils::test_data::TestResourceWithVariousFields")
@@ -43,14 +43,16 @@ function my_parameterised_system(resourceA, query, resourceB)
 
     assert(#resourceA.bytes == 6, "Expected 6 bytes, got: " .. #resourceA.bytes)
     assert(resourceB.string == "Initial Value", "Expected 'Initial Value', got: " .. resourceB.string)
-    assert(#query == 2, "Expected 3 results, got: " .. #query)
-    for i, result in pairs(query) do
-        -- the entity, then the components
-        assert(#result == 3, "Expected the entity and 2 components, got " .. #result)
-        local componentA = result[2]
-        local componentB = result[3]
-        assert(componentA[1] == "Default", "Expected 'Default', got: " .. componentA[1])
-        assert(componentB[1] == "Default", "Expected 'Default', got: " .. componentB[1])
+    -- iterating again starts over
+    for _ = 1, 2 do
+        local results = 0
+        for entity, componentA, componentB in query:iter() do
+            results = results + 1
+            assert(entity ~= nil, "Expected the entity first")
+            assert(componentA[1] == "Default", "Expected 'Default', got: " .. componentA[1])
+            assert(componentB[1] == "Default", "Expected 'Default', got: " .. componentB[1])
+        end
+        assert(results == 2, "Expected 2 results, got: " .. results)
     end
     -- errors inside systems are only logged, so record that we got to the end
     runs[#runs + 1] = "finished"

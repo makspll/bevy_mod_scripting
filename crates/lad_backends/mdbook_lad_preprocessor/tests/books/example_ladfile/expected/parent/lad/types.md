@@ -9,5 +9,5 @@ Types are grouped by the namespace scripts import them from, i.e. `import_namesp
 | Namespace | Contents |
 | --- | --- |
 | [`ladfile_builder`](./types/namespace_ladfile_builder.md) | 7 types, 2 data types, 3 values |
-| [`root`](./types/namespace_root.md) | 26 types |
+| [`root`](./types/namespace_root.md) | 27 types |
 

@@ -4,8 +4,7 @@
 use bevy_color::{Alpha, Color, Srgba};
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{R, V},
+    InteropError, {R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 

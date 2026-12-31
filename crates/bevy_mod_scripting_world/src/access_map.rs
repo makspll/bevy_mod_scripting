@@ -597,39 +597,23 @@ impl AccessMap {
         self.claim(key.into(), true)
     }
 
-    /// Returns the active accesses, one entry per claim, with whether it's a write.
-    pub fn list_accesses(&self) -> Vec<(WorldAccessRange, bool)> {
-        let inner = self.0.borrow();
-        let comps = inner.component_access.iter_accessed().flat_map(|(idx, a)| {
-            (0..a.access_count()).map(move |_| {
-                (
-                    WorldAccessRange::ComponentOrResource(ComponentId::new(idx)),
-                    a.is_write(),
-                )
-            })
-        });
-        let external = inner.external_accesses.values().flat_map(|v| {
-            v.owner.iter().flat_map(move |owner| {
-                (0..v.bits.access_count())
-                    .map(|_| (WorldAccessRange::External(owner.clone()), v.bits.is_write()))
-            })
-        });
-
-        let mut accesses = comps.chain(external).collect::<Vec<_>>();
-
-        accesses.extend(
-            (0..inner.world_access.access_count())
-                .map(|_| (WorldAccessRange::Global, inner.world_access.is_write())),
-        );
-
-        accesses
-    }
-
     /// Returns the number of active individual accesses.
     ///
     /// In the case of a global lock, this method considers that as a single active access.
     pub fn count_accesses(&self) -> usize {
-        self.list_accesses().len()
+        let inner = self.0.borrow();
+        let components: usize = inner
+            .component_access
+            .iter_accessed()
+            .map(|(_, access)| access.access_count() as usize)
+            .sum();
+        let external: usize = inner
+            .external_accesses
+            .values()
+            .filter(|access| access.owner.is_some())
+            .map(|access| access.bits.access_count() as usize)
+            .sum();
+        components + external + inner.world_access.access_count() as usize
     }
 }
 
@@ -664,28 +648,6 @@ mod test {
         fn from(val: TestAccess) -> Self {
             WorldAccessRange::ComponentOrResource(ComponentId::new(val.0))
         }
-    }
-
-    #[test]
-    fn access_map_list_accesses() {
-        let access_map = AccessMap::new();
-
-        let _ = access_map.claim_read_access(TestAccess(1));
-        let _ = access_map.claim_write_access(TestAccess(2));
-
-        let accesses = access_map.list_accesses();
-
-        assert_eq!(accesses.len(), 2);
-        let access_0 = accesses
-            .iter()
-            .find(|(k, _)| *k == TestAccess(1).into())
-            .unwrap();
-        let access_1 = accesses
-            .iter()
-            .find(|(k, _)| *k == TestAccess(2).into())
-            .unwrap();
-        assert!(!access_0.1);
-        assert!(access_1.1);
     }
 
     #[test]

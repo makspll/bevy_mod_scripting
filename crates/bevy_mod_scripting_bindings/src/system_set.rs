@@ -16,8 +16,8 @@ use bevy_platform::collections::HashMap;
 use bevy_system_reflection::ReflectSystemSet;
 
 use crate::{
-    AppScriptNamespaceMembers, IntoScript, NamespaceValue, SCRIPT_NAMESPACE_PREFIX,
-    conversions::from::V, docgen::typed_through::TypedThrough, script_path,
+    AppScriptNamespaceMembers, NamespaceValue, ReflectReference, SCRIPT_NAMESPACE_PREFIX,
+    ScriptTypeDescriptor, ScriptValue, script_path,
 };
 
 /// A system set registered by a script, identified by its full path, i.e. `script.game.ai`.
@@ -87,11 +87,17 @@ impl ScriptSystemSetAppExt for App {
                 namespace,
                 name,
                 NamespaceValue {
-                    maker: Arc::new(move |world| {
-                        V(ReflectSystemSet::from_interned(set)).into_script(world)
+                    maker: Arc::new(move |ctxt| {
+                        ReflectReference::allocated(
+                            ReflectSystemSet::from_interned(set),
+                            ctxt.schema()?,
+                        )
+                        .map(ScriptValue::Reference)
+                        .map_err(Into::into)
                     }),
-                    type_information: <V<ReflectSystemSet> as TypedThrough>::through_type_info(),
-                    documentation: Some(format!("The `{set:?}` system set.").into()),
+                    type_information: ScriptTypeDescriptor::Val(
+                        <ReflectSystemSet as bevy_reflect::Typed>::type_info(),
+                    ),
                 },
             );
         self

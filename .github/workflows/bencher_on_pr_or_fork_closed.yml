@@ -14,5 +14,5 @@ jobs:
           bencher archive \
           --project bms \
           --token '${{ secrets.BENCHER_API_TOKEN }}' \
-          --branch "$GITHUB_HEAD_REF"
+          --branch "pr/${{ github.event.pull_request.number }}"
         continue-on-error: true

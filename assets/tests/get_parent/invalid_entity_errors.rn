@@ -1,5 +1,5 @@
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let test_utils = import_namespace("test_utils");
     assert_throws(|| {
         world.get_parent(test_utils._make_invalid_entity());

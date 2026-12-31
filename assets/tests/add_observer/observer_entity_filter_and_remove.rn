@@ -17,7 +17,7 @@ pub fn main() {
 }
 
 pub fn on_test() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let bevy_ecs = import_namespace("ecs");
     let Marker = world.register_new_component("script.test", "ObserverFilterMarker");
     let a = world.spawn();

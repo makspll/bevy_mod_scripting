@@ -19,6 +19,7 @@ use parking_lot::Mutex;
 
 use crate::{
     IntoScriptPluginParams, ScriptingSystemSet,
+    callbacks::ScriptCallbacks,
     context::ScriptingLoader,
     error::ScriptError,
     event::{
@@ -26,9 +27,8 @@ use crate::{
         ScriptLifecycleMessage,
     },
     pipeline::hooks::{
-        clear_machine_data, on_script_unloaded_for_reload_pipeline_handler,
-        on_script_unloaded_for_unload_pipeline_handler, process_machine_failure,
-        queue_on_script_loaded, queue_on_script_reloaded,
+        clear_machine_data, process_machine_failure, queue_on_script_loaded,
+        queue_on_script_reloaded, queue_on_script_unloaded, remove_callbacks, remove_registrations,
     },
     script::ScriptContexts,
 };
@@ -160,7 +160,7 @@ impl ScriptLifecycleQueue<'_, '_> {
     /// Events are released strictly in the order they arrived, an event whose asset is still loading holds back all the events behind it.
     /// This way the order in which scripts enter the pipeline does not depend on asset IO timing.
     ///
-    /// This uses a [`EventReader<T>`] underneath, meaning if you don't call this method once every frame (or every other frame).
+    /// This uses a [`MessageReader`] underneath, meaning if you don't call this method once every frame (or every other frame).
     /// You may miss events.
     pub fn get_ready(
         &mut self,
@@ -244,17 +244,39 @@ impl<P: IntoScriptPluginParams> Plugin for ScriptLoadingPipeline<P> {
         // registrations and systems are removed
         let unloaded = self.on_script_unloaded_callback;
         app.add_observer(
-            move |trigger: On<UnloadingInitialized<P>>, commands: Commands, world_id: WorldId| {
-                on_script_unloaded_for_unload_pipeline_handler(
-                    trigger, commands, world_id, unloaded,
-                )
+            move |trigger: On<UnloadingInitialized<P>>,
+                  mut commands: Commands,
+                  world_id: WorldId| {
+                if unloaded {
+                    queue_on_script_unloaded::<P>(
+                        &trigger.attachment,
+                        &trigger.existing_context,
+                        &mut commands,
+                        world_id,
+                    );
+                }
+                let attachment = trigger.attachment.clone();
+                commands.queue(move |world: &mut World| {
+                    remove_registrations(world, &attachment);
+                    remove_callbacks::<P>(world, &attachment);
+                });
             },
         );
         app.add_observer(
-            move |trigger: On<ReloadingInitialized<P>>, commands: Commands, world_id: WorldId| {
-                on_script_unloaded_for_reload_pipeline_handler(
-                    trigger, commands, world_id, unloaded,
-                )
+            move |trigger: On<ReloadingInitialized<P>>,
+                  mut commands: Commands,
+                  world_id: WorldId| {
+                if unloaded {
+                    queue_on_script_unloaded::<P>(
+                        &trigger.attachment,
+                        &trigger.existing_context,
+                        &mut commands,
+                        world_id,
+                    );
+                }
+                // it adds them again once loaded
+                let attachment = trigger.attachment.clone();
+                commands.queue(move |world: &mut World| remove_registrations(world, &attachment));
             },
         );
 
@@ -582,5 +604,108 @@ mod test {
 
         let machines = world.get_resource::<ActiveMachines<TestPlugin>>().unwrap();
         assert_eq!(machines.budget, None);
+    }
+
+    #[test]
+    fn test_reloads_of_many_attachments_and_failed_loads() {
+        let mut app = App::default();
+        app.add_message::<ScriptLifecycleMessage>()
+            .add_message::<ScriptErrorMessage>()
+            .add_plugins((AssetPlugin::default(), TestPlugin::default()))
+            .init_asset::<ScriptAsset>();
+        app.finish();
+        let world = app.world_mut();
+
+        fn script(content: &str) -> ScriptAsset {
+            ScriptAsset {
+                content: content.as_bytes().into(),
+                language: Language::Unknown,
+            }
+        }
+        fn process(world: &mut World, event: ScriptPipelineEvent) {
+            world
+                .resource_mut::<ActiveMachines<TestPlugin>>()
+                .queue_machine(event);
+            while world
+                .resource::<ActiveMachines<TestPlugin>>()
+                .processing_and_queued_machines()
+                > 0
+            {
+                machine_ticker::<TestPlugin>(world);
+            }
+            world.flush();
+        }
+        let state = |world: &World, attachment: &ScriptAttachment| {
+            world
+                .resource::<ScriptContexts<TestPlugin>>()
+                .read()
+                .get_context(attachment)
+                .map(|context| context.to_string())
+        };
+        let modified = |handle: &Handle<_>| {
+            ScriptPipelineEvent::ModifiedAsset(ScriptAssetModifiedMessage(handle.id()))
+        };
+
+        let handle = world
+            .resource_mut::<Assets<ScriptAsset>>()
+            .add(script("fail to load"));
+        let attachments = [1, 2].map(|entity| {
+            ScriptAttachment::EntityScript(Entity::from_raw_u32(entity).unwrap(), handle.clone())
+        });
+        let assert_states = |world: &World, expected: Option<&str>| {
+            for attachment in &attachments {
+                assert_eq!(state(world, attachment).as_deref(), expected);
+            }
+        };
+
+        for attachment in &attachments {
+            process(world, ScriptPipelineEvent::Attached(attachment.clone()));
+        }
+        assert_states(world, Some("Failed to load"));
+
+        // nothing to unload
+        for attachment in &attachments {
+            process(world, ScriptPipelineEvent::Detached(attachment.clone()));
+        }
+        assert_states(world, None);
+
+        // still fails, then loads once the script is fixed, and reloads
+        for attachment in &attachments {
+            process(world, ScriptPipelineEvent::Attached(attachment.clone()));
+        }
+        process(world, modified(&handle));
+        assert_states(world, Some("Failed to load"));
+        world
+            .resource_mut::<Assets<ScriptAsset>>()
+            .insert(handle.id(), script("fixed"))
+            .unwrap();
+        // by attaching it again
+        process(world, ScriptPipelineEvent::Attached(attachments[0].clone()));
+        assert_eq!(state(world, &attachments[0]).as_deref(), Some("Loaded"));
+        // the other one by modifying it, which reloads the first
+        process(world, modified(&handle));
+        assert_states(world, Some("Loaded"));
+        process(world, modified(&handle));
+        assert_states(world, Some("Loaded"));
+
+        // callbacks go with their script
+        let callbacks = world
+            .get_resource_or_init::<ScriptCallbacks<TestPlugin>>()
+            .clone();
+        for attachment in &attachments {
+            callbacks.callbacks.write().insert(
+                (attachment.clone(), "on_test".to_owned()),
+                Arc::new(|_, _, _, _| Ok(())),
+            );
+        }
+        process(world, ScriptPipelineEvent::Detached(attachments[0].clone()));
+        assert_eq!(state(world, &attachments[0]), None);
+        let registered_by = callbacks
+            .callbacks
+            .read()
+            .keys()
+            .map(|(attachment, _)| attachment.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(registered_by, vec![attachments[1].clone()]);
     }
 }

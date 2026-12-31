@@ -4,8 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{Dir3, Mat4, Quat, Vec3};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{M, R, Union, V},
+    InteropError, {M, R, Union, UnionV, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_transform::components::Transform;
@@ -228,10 +227,13 @@ impl Transform {
     }
 
     /// Composes two transforms when given a transform, or transforms a point when given a [`Vec3`](bevy_math::Vec3).
-    fn mul(_self: R<Transform>, rhs: Union<R<Transform>, R<Vec3>>) -> Union<V<Transform>, V<Vec3>> {
+    fn mul(
+        _self: R<Transform>,
+        rhs: Union<R<Transform>, R<Vec3>>,
+    ) -> UnionV<V<Transform>, V<Vec3>> {
         match rhs.into_left() {
-            Ok(t) => Union::new_left(V(*_self * *t)),
-            Err(v) => Union::new_right(V(_self.transform_point(*v))),
+            Ok(t) => UnionV::new_left(V(*_self * *t)),
+            Err(v) => UnionV::new_right(V(_self.transform_point(*v))),
         }
     }
 

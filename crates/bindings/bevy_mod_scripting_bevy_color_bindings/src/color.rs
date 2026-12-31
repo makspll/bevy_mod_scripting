@@ -7,8 +7,7 @@ use bevy_color::{
 };
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{M, R, V},
+    InteropError, {M, R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 

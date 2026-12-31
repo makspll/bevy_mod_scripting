@@ -4,8 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{R, Union, V},
+    InteropError, {R, Union, UnionV, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -86,12 +85,12 @@ impl Mat3 {
     }
 
     /// Multiplies by a matrix, or transforms a vector, or scales every component by a number.
-    fn mul(_self: R<Mat3>, rhs: Union<R<Mat3>, Union<R<Vec3>, f32>>) -> Union<V<Mat3>, V<Vec3>> {
+    fn mul(_self: R<Mat3>, rhs: Union<R<Mat3>, Union<R<Vec3>, f32>>) -> UnionV<V<Mat3>, V<Vec3>> {
         match rhs.into_left() {
-            Ok(m) => Union::new_left(V(*_self * *m)),
+            Ok(m) => UnionV::new_left(V(*_self * *m)),
             Err(rest) => match rest.into_left() {
-                Ok(v) => Union::new_right(V(*_self * *v)),
-                Err(s) => Union::new_left(V(*_self * s)),
+                Ok(v) => UnionV::new_right(V(*_self * *v)),
+                Err(s) => UnionV::new_left(V(*_self * s)),
             },
         }
     }
@@ -217,12 +216,12 @@ impl Mat4 {
     }
 
     /// Multiplies by a matrix, or transforms a vector, or scales every component by a number.
-    fn mul(_self: R<Mat4>, rhs: Union<R<Mat4>, Union<R<Vec4>, f32>>) -> Union<V<Mat4>, V<Vec4>> {
+    fn mul(_self: R<Mat4>, rhs: Union<R<Mat4>, Union<R<Vec4>, f32>>) -> UnionV<V<Mat4>, V<Vec4>> {
         match rhs.into_left() {
-            Ok(m) => Union::new_left(V(*_self * *m)),
+            Ok(m) => UnionV::new_left(V(*_self * *m)),
             Err(rest) => match rest.into_left() {
-                Ok(v) => Union::new_right(V(*_self * *v)),
-                Err(s) => Union::new_left(V(*_self * s)),
+                Ok(v) => UnionV::new_right(V(*_self * *v)),
+                Err(s) => UnionV::new_left(V(*_self * s)),
             },
         }
     }

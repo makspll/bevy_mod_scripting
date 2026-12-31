@@ -187,9 +187,6 @@ build_time/bevy_mod_scripting_core::total   time:   [49.110 s 49.110 s 49.110 s]
 build_time/ladfile::blocking_comp   time:   [1.620 s 1.620 s 1.620 s]
 build_time/ladfile::codegen   time:   [16.620 s 16.620 s 16.620 s]
 build_time/ladfile::total   time:   [18.240 s 18.240 s 18.240 s]
-build_time/bevy_mod_scripting_rhai::blocking_comp   time:   [4.380 s 4.380 s 4.380 s]
-build_time/bevy_mod_scripting_rhai::codegen   time:   [78.440 s 78.440 s 78.440 s]
-build_time/bevy_mod_scripting_rhai::total   time:   [82.820 s 82.820 s 82.820 s]
 build_time/bevy_core_pipeline_bms_bindings::blocking_comp   time:   [1.060 s 1.060 s 1.060 s]
 build_time/bevy_core_pipeline_bms_bindings::codegen   time:   [18.890 s 18.890 s 18.890 s]
 build_time/bevy_core_pipeline_bms_bindings::total   time:   [19.950 s 19.950 s 19.950 s]
@@ -232,9 +229,9 @@ build_time/script_integration_test_harness::total   time:   [85.560 s 85.560 s 8
 build_time/mdbook_lad_preprocessor::blocking_comp   time:   [1.020 s 1.020 s 1.020 s]
 build_time/mdbook_lad_preprocessor::codegen   time:   [11.680 s 11.680 s 11.680 s]
 build_time/mdbook_lad_preprocessor::total   time:   [12.700 s 12.700 s 12.700 s]
-build_time/total::blocking_comp   time:   [96.750 s 96.750 s 96.750 s]
-build_time/total::codegen   time:   [1286.840 s 1286.840 s 1286.840 s]
-build_time/total::total   time:   [1383.590 s 1383.590 s 1383.590 s]
+build_time/total::blocking_comp   time:   [92.370 s 92.370 s 92.370 s]
+build_time/total::codegen   time:   [1208.400 s 1208.400 s 1208.400 s]
+build_time/total::total   time:   [1300.770 s 1300.770 s 1300.770 s]
 "#;
         pretty_assertions::assert_str_eq!(metrics, expected);
     }

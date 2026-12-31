@@ -24,8 +24,8 @@ impl Plugin for BevyAnimationBindingsPlugin {
     }
 
     fn build(&self, app: &mut App) {
-        // the asset `AnimationGraph::add_clip` takes a handle of, not registered by bevy
-        app.register_type::<bevy_animation::AnimationClip>();
+        // for `AnimationClip.load`, and `AnimationGraph::add_clip` taking a handle of it: bevy doesn't
+        bevy_asset::AssetApp::register_asset_reflect::<bevy_animation::AnimationClip>(app);
         let world = app.world_mut();
         animation_player::register(world);
         animation_node_index::register(world);

@@ -1,8 +1,8 @@
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let NewComponent = world.register_new_component("script.test", "ScriptComponentA");
     assert!(NewComponent != (), "Failed to register new component");
-    assert!(NewComponent.short_name() == "DynamicComponent", "Unexpected component type");
+    assert!(NewComponent.short_name() == "ScriptComponentA", "Unexpected component type");
 
     let new_entity = world.spawn();
 

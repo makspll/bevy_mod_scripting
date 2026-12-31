@@ -1,70 +1,43 @@
-//! The static reference to a type, as accessed through a type's global in scripts, i.e. `Vec3` in `Vec3.new{}`.
+//! Types as scripts see them: a [`TypeIndex`], what `Vec3` is in `Vec3.new{}`.
 
 use std::any::TypeId;
 
-use crate::{FromScript, InteropError, IntoScript, ScriptValue};
-use bevy_mod_scripting_world::{CallScope, WorldGuard};
-use bevy_reflect::{CreateTypeData, Reflect, TypeInfo};
+use crate::{FunctionCallContext, InteropError};
+use bevy_mod_scripting_schema::{Schema, TypeIndex};
+use bevy_mod_scripting_world::WorldGuard;
+use bevy_reflect::{CreateTypeData, TypeInfo};
 
-/// A static reference to a type, what scripts see as the type's global.
-///
-/// Functions registered on this type are available on every type's static reference, i.e. `MyType.function(..)`.
-/// When called this way, the first argument is the [`StaticTypeRef`] of the type, and is filled in automatically.
-///
-/// Functions registered on the type itself take priority over the ones registered here.
-#[derive(Clone, Copy, Reflect, Debug, PartialEq)]
-pub struct StaticTypeRef {
-    /// The type this reference points to
-    pub type_id: TypeId,
-}
-
-impl StaticTypeRef {
-    /// Creates a static reference to the type with the given id
-    pub fn new(type_id: TypeId) -> Self {
-        Self { type_id }
-    }
-
-    /// The type information of the referenced type
-    pub fn type_info(&self, world: &WorldGuard) -> Result<&'static TypeInfo, InteropError> {
-        registered_type_info(world, self.type_id)
-    }
-}
-
-impl FromScript for StaticTypeRef {
-    type This<'w> = Self;
-
-    fn from_script(value: ScriptValue, _scope: &CallScope) -> Result<Self, InteropError> {
-        match value {
-            ScriptValue::Type(type_id) => Ok(Self::new(type_id)),
-            value => Err(InteropError::value_mismatch(
-                TypeId::of::<StaticTypeRef>(),
-                value,
-            )),
-        }
-    }
-}
-
-impl IntoScript for StaticTypeRef {
-    fn into_script(self, _world: WorldGuard) -> Result<ScriptValue, InteropError> {
-        Ok(ScriptValue::Type(self.type_id))
-    }
-}
-
-/// Type data hiding the functions registered on [`StaticTypeRef`] from a type, i.e. `MyType.new{}`, for types scripts
-/// don't make or use that way, such as registrations. The type's own functions stay:
+/// Type data keeping the constructors off a type, i.e. `MyType.new{}`, for types scripts don't make that way, such as
+/// registrations. Read by the constructors' group predicate:
 ///
 /// ```rust,ignore
 /// #[derive(Reflect)]
-/// #[reflect(NoTypeFunctions)]
+/// #[reflect(NoConstructor)]
 /// struct Handle { .. }
 /// ```
 #[derive(Clone)]
-pub struct ReflectNoTypeFunctions;
+pub struct ReflectNoConstructor;
 
-impl<T> CreateTypeData<T> for ReflectNoTypeFunctions {
+impl<T> CreateTypeData<T> for ReflectNoConstructor {
     fn create_type_data(_: ()) -> Self {
-        ReflectNoTypeFunctions
+        ReflectNoConstructor
     }
+}
+
+/// The Rust type of the table `type_index`, or an error for script-declared types.
+pub fn rust_type_id(schema: &Schema, type_index: TypeIndex) -> Result<TypeId, InteropError> {
+    schema
+        .type_table(type_index)
+        .and_then(|table| table.backing.type_id())
+        .ok_or(InteropError::str("the type is not a Rust type"))
+}
+
+/// The type information of the Rust type of `type_index`.
+pub fn type_info_of(
+    ctxt: &FunctionCallContext,
+    type_index: TypeIndex,
+) -> Result<&'static TypeInfo, InteropError> {
+    registered_type_info(&ctxt.world()?, rust_type_id(ctxt.schema()?, type_index)?)
 }
 
 /// Finds the type information of the registered type with the given id.
@@ -76,5 +49,5 @@ pub fn registered_type_info(
     let registry = registry.read();
     registry
         .get_type_info(type_id)
-        .ok_or_else(|| InteropError::string(format!("type with id {type_id:?} is not registered")))
+        .ok_or_else(|| InteropError::message(format!("type with id {type_id:?} is not registered")))
 }

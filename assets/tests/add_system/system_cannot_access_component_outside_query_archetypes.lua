@@ -2,7 +2,7 @@
 -- so the script system must not reach `A` on entities without `B`, even though it has access to `A`
 local ScriptAttachment = import_namespace("bms").ScriptAttachment
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 runs = {}
 local ComponentA = world.get_type_by_name("test_utils::test_data::CompWithFromWorldAndComponentData")
 local ComponentB = world.get_type_by_name("test_utils::test_data::CompWithDefaultAndComponentData")
@@ -36,10 +36,11 @@ function my_filtered_system(query)
 end
 
 function check_accesses(query)
-    assert(#query == 1, "Expected 1 result, got: " .. #query)
-    local matched = query[1]
-    assert(matched[2][1] == "Default", "the matched component should be accessible")
-    assert(world.get_component(matched[1], ComponentA)[1] == "Default",
+    local next = query:iter()
+    local matched, component = next()
+    assert(matched and next() == nil, "Expected 1 result")
+    assert(component[1] == "Default", "the matched component should be accessible")
+    assert(world.get_component(matched, ComponentA)[1] == "Default",
         "the matched component should be accessible through the world too")
 
     assert_throws(function()
@@ -49,7 +50,7 @@ function check_accesses(query)
 
     -- `with` filters by `B` without accessing it
     assert_throws(function()
-        local component = assert(world.get_component(matched[1], ComponentB))
+        local component = assert(world.get_component(matched, ComponentB))
         local _ = component[1]
     end, ".*annot claim access.*")
 end

@@ -4,9 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_input::{ButtonInput, gamepad::GamepadButton, keyboard::KeyCode, mouse::MouseButton};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{M, R, V},
-    function::script_function::FunctionCallContext,
+    FunctionCallContext, InteropError, {M, R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 

@@ -3,6 +3,8 @@
 
 mod common;
 mod native;
+// only the `lua` path uses it, which is disabled until the language crates are back
+#[allow(dead_code)]
 mod scripted;
 
 use std::{path::PathBuf, time::Instant};

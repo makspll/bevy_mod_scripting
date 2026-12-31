@@ -7,13 +7,9 @@ use crate::{
     context::{ContextInitializer, ContextPreHandlingInitializer},
 };
 
-/// A set of global* configs keyed by the plugin params type.
+/// The configuration of a scripting plugin in one world, see [`GetPluginThreadConfig`].
 ///
-/// Configuration is immutable after initialization.
-///
-/// Configs contained here should be
-///
-/// *global meaning stored in thread-locals, i.e. not annoyingly global, but pretty global.
+/// Set once, when the plugin finishes building.
 #[derive(Debug)]
 pub struct ScriptingPluginConfiguration<P: IntoScriptPluginParams + ?Sized> {
     /// callbacks executed before a handler callback is executed every time
@@ -40,9 +36,8 @@ impl<P: IntoScriptPluginParams + ?Sized> Copy for ScriptingPluginConfiguration<P
 ///
 /// This is typically implemented using the `make_plugin_config_static!` macro.
 ///
-/// The default implementation will allow you to statically retrieve the configuration for a given world id.
-///
-/// I.e. this config is not quite thread-local but world-local, meaning it should play nice with tests.
+/// The configuration is stored in a static by world, so it can be read without access to the world, and apps in one process
+/// (i.e. tests) don't share it.
 pub trait GetPluginThreadConfig<P: IntoScriptPluginParams + ?Sized> {
     /// Get a reference to the readonly configuration.
     fn readonly_configuration(world: WorldId) -> ScriptingPluginConfiguration<P>;
@@ -52,7 +47,7 @@ pub trait GetPluginThreadConfig<P: IntoScriptPluginParams + ?Sized> {
 }
 
 #[macro_export]
-/// A macro to implement `WithReadonlyConfiguration` for a given plugin type using thread-local storage.
+/// Implements `GetPluginThreadConfig` for the given plugin type, storing the configuration of each world in a static.
 macro_rules! make_plugin_config_static {
     ($ty:ty) => {
         static CONFIG: std::sync::RwLock<

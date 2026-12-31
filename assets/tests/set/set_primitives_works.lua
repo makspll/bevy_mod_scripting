@@ -1,4 +1,4 @@
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 local SimpleType = import_namespace("test_utils").SimpleType
 local Resource = world.get_type_by_name("test_utils::test_data::TestResourceWithVariousFields")
 local resource = assert(world.get_resource(Resource))
@@ -43,3 +43,17 @@ assert(resource.string_map["foo"] == "goodbye", "Expected 'goodbye', got " .. re
 assert(resource.string_map["zoo"] == "world", "Expected 'world', got " .. resource.string_map["zoo"])
 assert(resource.simple_type_map[key_simple_type],
     "Expected 'bye', got " .. tostring(resource.simple_type_map[key_simple_type]))
+
+-- bevy registers no `ReflectFromPtr` for tuples and arrays
+assert(resource.mixed_tuple[1] == 1 and resource.mixed_tuple[2] == "one")
+resource.mixed_tuple[1] = 2
+assert(resource.mixed_tuple[1] == 2)
+resource.mixed_tuple = { 3, "three" }
+assert(resource.mixed_tuple[1] == 3 and resource.mixed_tuple[2] == "three")
+assert(resource.mixed_tuple:display():find("three"))
+assert(resource.string_array[1] == "foo" and resource.string_array:len() == 2)
+resource.string_array[1] = "baz"
+assert(resource.string_array[1] == "baz")
+resource.string_array = { "a", "b" }
+assert(resource.string_array[2] == "b")
+assert(resource.string_array:display():find("a"))

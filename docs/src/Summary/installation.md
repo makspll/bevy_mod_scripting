@@ -44,11 +44,8 @@ The default features are `core_functions` and the ecs, input, math, time, transf
 | ---- | ---- |
 | `core_functions` | The core functions, i.e. `world` and the other ways to interact with Bevy via reflection |
 | `bevy_<crate>_bindings` | Bindings for a Bevy crate, i.e. `bevy_math_bindings`, `bevy_transform_bindings`. See the `[features]` of the [Cargo manifest](https://github.com/makspll/bevy_mod_scripting/blob/main/Cargo.toml) for the full list |
+| `lua_strict_sandbox` | Restricts the functions of Lua which can get around a time limit, see [CPU time](./customizing-script-contexts.md#cpu-time) |
 | `lua_language_server_files` | Generates Lua language server definitions, see [Editor Support](../ScriptTooling/introduction.md) |
-| `mlua_async` | Enables `mlua/async` |
-| `mlua_serialize` | Enables `mlua/serialize` |
-| `mlua_macros` | Enables `mlua/macros` |
-| `unsafe_lua_modules` | Allows loading native modules via `require` in Lua |
 | `profile_with_tracy` | Adds tracy profiling spans |
 
 ## Mobile
@@ -62,5 +59,3 @@ CI type-checks `bevy_mod_scripting` for `aarch64-linux-android` and `aarch64-app
 | LuaJIT, LuaJIT 5.2 | yes | no: `luajit-src` can't build for iOS, which also forbids JIT |
 | Luau | yes | yes |
 | Rune | yes | yes |
-
-`unsafe_lua_modules` loads native libraries at runtime, which iOS restricts.

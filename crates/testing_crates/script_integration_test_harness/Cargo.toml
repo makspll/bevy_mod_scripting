@@ -20,8 +20,11 @@ rune = [
     "bevy_mod_scripting_functions/rune_bindings",
     "test_utils/rune",
 ]
+# initializes the asset the tests of the animation bindings load
+bevy_animation = ["dep:bevy_animation"]
 
 [dependencies]
+bevy_animation = { workspace = true, optional = true }
 bevy_asset = { workspace = true }
 bevy_ecs = { workspace = true }
 bevy_app = { workspace = true }

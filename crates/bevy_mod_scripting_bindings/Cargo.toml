@@ -15,10 +15,12 @@ readme.workspace = true
 [dependencies]
 bevy_mod_scripting_asset = { workspace = true }
 bevy_mod_scripting_derive = { workspace = true }
-bevy_mod_scripting_display = { workspace = true }
 bevy_mod_scripting_script = { workspace = true }
-bevy_mod_scripting_bindings_domain = { workspace = true }
 bevy_mod_scripting_world = { workspace = true }
+bevy_mod_scripting_call = { workspace = true }
+bevy_mod_scripting_reference = { workspace = true }
+bevy_mod_scripting_schema = { workspace = true }
+bevy_mod_scripting_value = { workspace = true }
 bevy_system_reflection = { workspace = true }
 bevy_ecs = { workspace = true }
 bevy_reflect = { workspace = true }
@@ -27,13 +29,10 @@ bevy_app = { workspace = true }
 bevy_platform = { workspace = true }
 parking_lot = { workspace = true }
 smallvec = { workspace = true }
-equivalent = { workspace = true }
 itertools = { workspace = true }
 profiling = { workspace = true }
 bevy_asset = { workspace = true }
-variadics_please = { workspace = true }
 serde = { workspace = true }
-nonmax = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

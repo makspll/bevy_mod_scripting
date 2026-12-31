@@ -1,5 +1,5 @@
 pub fn on_test() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
 
     // bevy types are grouped by category
     let transform = world.get_type_by_name("bevy_transform::components::transform::Transform");
@@ -8,7 +8,7 @@ pub fn on_test() {
     assert!(entity.namespace() == "ecs", "got: {}", entity.namespace());
 
     // BMS' own types live in the `bms` namespace
-    assert!(world.get_type_by_name("bevy_mod_scripting_bindings::query::ScriptTypeRegistration").namespace() == "bms");
+    assert!(world.get_type_by_name("bevy_mod_scripting_bindings::query::ScriptQueryBuilder").namespace() == "bms");
     assert!(world.get_type_by_name("bevy_mod_scripting_script::ScriptAttachment").namespace() == "bms");
     assert!(world.get_type_by_name("bevy_mod_scripting_bindings::script_component::DynamicComponent").namespace() == "bms");
 

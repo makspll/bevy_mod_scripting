@@ -1,10 +1,10 @@
 // #main_script multi_lang.lua
 SetCurrentLanguage language="Lua"
-InstallPlugin emit_responses=false
+InstallPlugin emit_responses=false, context_policy="Global"
 SetupHandler OnTest=null, Update=null
 
 SetCurrentLanguage language="Rune"
-InstallPlugin emit_responses=false
+InstallPlugin emit_responses=false, context_policy="Global"
 SetupHandler OnTest=null, Update=null
 FinalizeApp
 
@@ -39,3 +39,18 @@ EmitScriptCallbackEvent emit_response=true, label="OnTest", recipients="AllScrip
 RunUpdateOnce
 AssertCallbackSuccess attachment="StaticScript", label="OnTest", language="Lua", script="script_lua"
 AssertCallbackSuccess attachment="StaticScript", label="OnTest", language="Rune", script="script_rune"
+AssertNoCallbackResponsesEmitted
+
+// each language has its own shared context: only the script's own one runs it
+EmitScriptCallbackEvent emit_response=true, label="OnTest", language=null, recipients="StaticScript", script="script_lua"
+RunUpdateOnce
+AssertCallbackSuccess attachment="StaticScript", label="OnTest", language="Lua", script="script_lua", expect_string_value="Hi from Lua!"
+AssertNoCallbackResponsesEmitted
+
+// detaching the rune script doesn't unload the lua one
+DetachStaticScript script="script_rune"
+RunUpdateOnce
+EmitScriptCallbackEvent emit_response=true, label="OnTest", language=null, recipients="AllScripts", script="script_lua"
+RunUpdateOnce
+AssertCallbackSuccess attachment="StaticScript", label="OnTest", language="Lua", script="script_lua", expect_string_value="Hi from Lua!"
+AssertNoCallbackResponsesEmitted

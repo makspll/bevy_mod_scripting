@@ -1,5 +1,5 @@
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let entity_a = world.spawn();
     let entity_b = world.spawn();
     let entity_c = world.spawn();

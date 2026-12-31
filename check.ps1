@@ -8,5 +8,5 @@ if ($WORKSPACE_DIR -like "*\xtask*") {
 }
 else {
     Set-Location $WORKSPACE_DIR
-    cargo xtask check --ide-mode --kind main
+    cargo xtask check --ide-mode
 }

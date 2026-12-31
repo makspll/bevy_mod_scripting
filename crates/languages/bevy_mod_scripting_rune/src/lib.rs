@@ -23,7 +23,7 @@ use bevy_app::App;
 use bevy_ecs::world::{Mut, WorldId};
 use bevy_log::trace;
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::{InteropError, WorldExtensions, script_value::ScriptValue};
+use bevy_mod_scripting_bindings::{Args, FunctionScope, InteropError, Sink, WorldExtensions};
 use bevy_mod_scripting_core::{
     IntoScriptPluginParams, ScriptingPlugin,
     callbacks::ScriptCallbacks,
@@ -49,11 +49,14 @@ pub mod value;
 
 pub use error::IntoInteropError;
 
+pub use native::in_callback;
+
 use crate::{
     error::RuneError,
     modules::StateStore,
     names::source_names,
-    value::{call_rune_function, call_sync_function},
+    native::{schema_of, with_frame},
+    value::{call_function, call_sync, rune_args, write_value},
 };
 
 make_plugin_config_static!(RuneScriptingPlugin);
@@ -165,7 +168,6 @@ impl Default for RuneScriptingPlugin {
                 // the builtins are installed when the Rune context is built, see `build_rune_context`
                 context_initializers: vec![],
                 context_pre_handling_initializers: vec![],
-                language: Language::Rune,
                 context_policy: ContextPolicy::default(),
                 emit_responses: false,
                 processing_pipeline_plugin: Default::default(),
@@ -189,7 +191,7 @@ fn register_callback(callback: String, function: Function) -> Result<(), Interop
     let attachment = world.current_attachment().0.ok_or_else(|| {
         InteropError::str("Cannot register callback, missing script attachment context.")
     })?;
-    // the callback is stored where any thread can call it, see `rune_function_to_script`
+    // the callback is stored where any thread can call it, see `value::RuneCallable`
     let function = function.into_sync().map_err(|error| {
         InteropError::external(RuneError(format!(
             "this callback can't be registered, closures can only capture numbers, strings, lists and maps of them: {error}"
@@ -201,14 +203,19 @@ fn register_callback(callback: String, function: Function) -> Result<(), Interop
         callbacks.insert(
             (attachment.clone(), callback),
             Arc::new(
-                move |args: Vec<ScriptValue>, context: &mut RuneContext, world_id: WorldId| {
+                move |args: &dyn Args,
+                      context: &mut RuneContext,
+                      world_id: WorldId,
+                      result: &mut dyn Sink| {
                     let pre_handling_callbacks =
                         RuneScriptingPlugin::readonly_configuration(world_id)
                             .pre_handling_callbacks;
                     pre_handling_callbacks
                         .iter()
                         .try_for_each(|init| init(&attachment, context))?;
-                    call_sync_function(&function, args.into(), Some(&context.sources))
+                    let args = rune_args(args)?;
+                    let out = in_callback(|| call_sync(&function, args, Some(&context.sources)))?;
+                    write_value(&out, result)
                 },
             ),
         )
@@ -229,7 +236,18 @@ fn build_rune_context(
     let mut context = Context::with_default_modules().map_err(context_error)?;
     let mut module = Module::new();
     types::register_types(&mut module, names).map_err(context_error)?;
-    modules::register_globals(&mut module, state, register_callback).map_err(context_error)?;
+    // the builtins are the only globals, everything else is imported from namespaces
+    let builtins = with_frame(|_, script_schema| {
+        let functions = &schema_of(script_schema)?.functions;
+        Ok(functions
+            .in_scope(&FunctionScope::Builtin)
+            .filter_map(|(name, id)| {
+                Some((types::intern(name), functions.get(id)?.callable.clone()))
+            })
+            .collect())
+    })?;
+    modules::register_globals(&mut module, state, register_callback, builtins)
+        .map_err(context_error)?;
     for initializer in runtime
         .modules
         .read()
@@ -307,7 +325,7 @@ fn initialize(
         .try_for_each(|init| init(context_key, context))?;
 
     if let Ok(main) = context.vm().lookup_function(["main"]) {
-        call_rune_function(&main, Default::default(), Some(&context.sources))?;
+        in_callback(|| call_function(&main, Vec::new(), Some(&context.sources)))?;
     }
     Ok(())
 }
@@ -343,12 +361,13 @@ pub fn rune_context_reload(
 #[profiling::function]
 /// The rune handler for events
 pub fn rune_handler(
-    args: Vec<ScriptValue>,
+    args: &dyn Args,
     context_key: &ScriptAttachment,
     callback_label: &CallbackLabel,
     context: &mut RuneContext,
     world_id: WorldId,
-) -> Result<ScriptValue, InteropError> {
+    result: &mut dyn Sink,
+) -> Result<(), InteropError> {
     let config = RuneScriptingPlugin::readonly_configuration(world_id);
 
     config
@@ -365,9 +384,11 @@ pub fn rune_handler(
                 context_key,
                 callback_label.as_ref()
             );
-            return Ok(ScriptValue::Unit);
+            return Ok(());
         }
     };
 
-    call_rune_function(&handler, args.into(), Some(&context.sources))
+    let args = rune_args(args)?;
+    let out = in_callback(|| call_function(&handler, args, Some(&context.sources)))?;
+    write_value(&out, result)
 }

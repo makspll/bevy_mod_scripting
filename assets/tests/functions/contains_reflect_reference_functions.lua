@@ -1,4 +1,4 @@
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 
 function contains(table, element)
     for _, value in pairs(table) do

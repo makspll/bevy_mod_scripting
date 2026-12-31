@@ -2,7 +2,7 @@
 -- on disjoint entities, but not on the same ones
 local ScriptAttachment = import_namespace("bms").ScriptAttachment
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 runs = {}
 local ComponentA = world.get_type_by_name("test_utils::test_data::CompWithFromWorldAndComponentData")
 local ComponentB = world.get_type_by_name("test_utils::test_data::CompWithDefaultAndComponentData")
@@ -40,13 +40,12 @@ end
 
 function optional_system(query)
     local with_b, without_b = 0, 0
-    for _, result in pairs(query) do
-        -- the entity, then the components
-        assert(result[2] ~= nil, "the required component should be present")
-        if result[3] == nil then
+    for _, a, b in query:iter() do
+        assert(a ~= nil, "the required component should be present")
+        if b == nil then
             without_b = without_b + 1
         else
-            assert(type(result[3][1]) == "string", "the optional component should be readable")
+            assert(type(b[1]) == "string", "the optional component should be readable")
             with_b = with_b + 1
         end
     end
@@ -55,10 +54,12 @@ function optional_system(query)
 end
 
 function disjoint_system(with_b, without_b)
-    assert(#with_b >= 1 and #without_b >= 1, "expected results for both queries")
+    local _, written = with_b:iter()()
+    local _, read = without_b:iter()()
+    assert(written and read, "expected results for both queries")
     -- `A` is written on entities with `B`, but only read on the others
-    with_b[1][2][1] = "written"
-    local ok, err = pcall(function() without_b[1][2][1] = "written" end)
+    written[1] = "written"
+    local ok, err = pcall(function() read[1] = "written" end)
     assert(not ok and tostring(err):find("writing the component", 1, true), tostring(err))
     runs[#runs + 1] = "disjoint_system"
 end

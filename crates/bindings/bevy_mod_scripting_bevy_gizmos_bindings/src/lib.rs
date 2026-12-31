@@ -7,9 +7,7 @@ use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_gizmos::prelude::{GizmoConfigStore, gizmo};
 use bevy_math::{Isometry2d, Isometry3d, Vec2, Vec3};
 use bevy_mod_scripting_bindings::{
-    InteropError, WorldExtensions,
-    conversions::from::{R, V},
-    function::script_function::FunctionCallContext,
+    FunctionCallContext, InteropError, WorldExtensions, {R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_reflect::Reflect;
@@ -40,10 +38,7 @@ pub struct Gizmos;
 fn ensure_gizmos_available(ctxt: &FunctionCallContext) -> Result<(), InteropError> {
     match ctxt.world()?.with_resource(|_: &GizmoConfigStore| ()) {
         Ok(()) => Ok(()),
-        Err(
-            InteropError::MissingResource { .. }
-            | InteropError::UnregisteredComponentOrResourceType { .. },
-        ) => Err(InteropError::str(
+        Err(InteropError::MissingResource { .. }) => Err(InteropError::str(
             "gizmos are not available, add the GizmoPlugin",
         )),
         Err(error) => Err(error),

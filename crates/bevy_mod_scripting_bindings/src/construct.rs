@@ -3,14 +3,9 @@
 //! This is the language-agnostic core behind `construct` and the type level `new` constructors.
 
 use crate::{
-    ReflectReference,
-    conversions::{from::FromScript, from_ref::FromScriptErased},
-    error::InteropError,
-    function::{bound::BoundFields, namespace::FunctionScope},
+    FunctionCallContext, ReflectReference, ScriptValue, error::InteropError,
     reflection_extensions::PartialReflectExt,
-    script_value::ScriptValue,
 };
-use bevy_ecs::world::World;
 use bevy_mod_scripting_world::WorldGuard;
 use bevy_platform::collections::HashMap;
 use bevy_reflect::{
@@ -31,8 +26,9 @@ enum FieldKey {
 
 /// Where the values of fields come from, in order of priority:
 /// the payload, the type's default, the defaults of the fields' types.
-struct FieldSources<'a, 'w> {
-    guard: &'a WorldGuard<'w>,
+struct FieldSources<'s> {
+    ctxt: FunctionCallContext<'s>,
+    guard: WorldGuard<'s>,
     payload: HashMap<String, ScriptValue>,
     /// Whether tuple-like fields are keyed from `1` instead of `0` in the payload.
     one_indexed: bool,
@@ -44,12 +40,12 @@ struct FieldSources<'a, 'w> {
     base: OnceCell<Option<Box<dyn PartialReflect>>>,
 }
 
-impl FieldSources<'_, '_> {
+impl FieldSources<'_> {
     /// The type's default, if it has one and, for enums, it is the variant being constructed.
     fn base(&self) -> Option<&dyn PartialReflect> {
         self.base
             .get_or_init(|| {
-                default_value(self.guard, self.type_id).filter(|base| {
+                default_value(&self.guard, self.type_id).filter(|base| {
                     match (base.reflect_ref(), &self.variant) {
                         (ReflectRef::Enum(e), Some(variant)) => e.variant_name() == variant,
                         (_, variant) => variant.is_none(),
@@ -69,11 +65,7 @@ impl FieldSources<'_, '_> {
             FieldKey::Index(idx) => (idx + self.one_indexed as usize).to_string(),
         };
         if let Some(value) = self.payload.remove(&payload_key) {
-            return <Box<dyn PartialReflect>>::from_script_erased(
-                type_id,
-                value,
-                self.guard.clone(),
-            );
+            return self.ctxt.boxed(type_id, &value);
         }
 
         let base_field = self
@@ -90,7 +82,7 @@ impl FieldSources<'_, '_> {
             return <dyn PartialReflect>::from_reflect_or_clone(field, self.guard.clone());
         }
 
-        default_value(self.guard, type_id).ok_or_else(|| {
+        default_value(&self.guard, type_id).ok_or_else(|| {
             construct_error(format!(
                 "field missing and no default provided: '{payload_key}'"
             ))
@@ -120,12 +112,33 @@ impl FieldSources<'_, '_> {
 }
 
 fn construct_error(message: impl Into<String>) -> InteropError {
-    InteropError::function_interop_error(
-        "construct",
-        FunctionScope::OnType(TypeId::of::<World>()),
-        InteropError::string(message.into()),
-        None,
-    )
+    InteropError::string(message.into()).with_context("construct")
+}
+
+/// The fields of a payload by name, or by position (from `1` if `one_indexed`) for a list.
+fn payload_fields(
+    payload: ScriptValue,
+    one_indexed: bool,
+) -> Result<HashMap<String, ScriptValue>, InteropError> {
+    match payload {
+        ScriptValue::Map(entries) => entries
+            .into_iter()
+            .map(|(key, value)| match key {
+                ScriptValue::String(key) => Ok((key.into_owned(), value)),
+                ScriptValue::Integer(key) => Ok((key.to_string(), value)),
+                key => Err(construct_error(format!("invalid field key: {key:?}"))),
+            })
+            .collect(),
+        ScriptValue::List(values) => Ok(values
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| ((index + one_indexed as usize).to_string(), value))
+            .collect()),
+        ScriptValue::Unit => Ok(HashMap::default()),
+        payload => Err(construct_error(format!(
+            "expected a table of fields, received {payload:?}"
+        ))),
+    }
 }
 
 fn default_value(guard: &WorldGuard, type_id: TypeId) -> Option<Box<dyn PartialReflect>> {
@@ -161,10 +174,10 @@ fn ensure_no_unknown_fields(
 /// For enums the variant is taken from `variant` if provided, otherwise from the `"variant"` entry of the payload.
 /// Entries of the payload which are not fields of the type are an error.
 pub fn construct(
-    guard: &WorldGuard,
+    ctxt: FunctionCallContext,
     type_info: &'static TypeInfo,
     variant: Option<&str>,
-    fields: BoundFields,
+    fields: ScriptValue,
     one_indexed: bool,
 ) -> Result<Box<dyn PartialReflect>, InteropError> {
     if variant.is_some() && !matches!(type_info, TypeInfo::Enum(_)) {
@@ -174,9 +187,11 @@ pub fn construct(
         )));
     }
 
+    let guard = ctxt.world()?;
     let mut sources = FieldSources {
-        guard,
-        payload: fields.into_map(one_indexed),
+        ctxt,
+        guard: guard.clone(),
+        payload: payload_fields(fields, one_indexed)?,
         one_indexed,
         type_id: type_info.type_id(),
         variant: None,
@@ -206,7 +221,14 @@ pub fn construct(
                     let value = sources.payload.remove("variant").ok_or_else(|| {
                         construct_error("missing 'variant' field in enum constructor payload")
                     })?;
-                    guard.with_call_scope(|scope| String::from_script(value, scope))?
+                    match value {
+                        ScriptValue::String(name) => name.into_owned(),
+                        value => {
+                            return Err(construct_error(format!(
+                                "'variant' must be a string, received {value:?}"
+                            )));
+                        }
+                    }
                 }
             };
 
@@ -230,10 +252,10 @@ pub fn construct(
             Box::new(dynamic)
         }
         _ => {
-            let Some(default) = default_value(guard, type_info.type_id()) else {
+            let Some(default) = default_value(&guard, type_info.type_id()) else {
                 return Err(InteropError::unsupported_operation(
                     Some(type_info.type_id()),
-                    Some(Box::new(sources.payload)),
+                    None,
                     "Type constructor not supported",
                 ));
             };
@@ -245,18 +267,18 @@ pub fn construct(
 
     // TODO: it would be nice to have a <dyn PartialReflect>::from_reflect_with_fallback equivalent, that does exactly that
     // only using this as it's already there and convenient, the clone variant hitting will be confusing to end users
-    <dyn PartialReflect>::from_reflect_or_clone(dynamic.as_ref(), guard.clone())
+    <dyn PartialReflect>::from_reflect_or_clone(dynamic.as_ref(), guard)
 }
 
 /// [`construct`]s a value and allocates it, returning a reference to it.
 pub fn construct_reference(
-    guard: &WorldGuard,
+    ctxt: FunctionCallContext,
     type_info: &'static TypeInfo,
     variant: Option<&str>,
-    fields: BoundFields,
+    fields: ScriptValue,
     one_indexed: bool,
 ) -> Result<ReflectReference, InteropError> {
-    let value = construct(guard, type_info, variant, fields, one_indexed)?
+    let value = construct(ctxt, type_info, variant, fields, one_indexed)?
         .try_into_reflect()
         .map_err(|_| {
             InteropError::failed_from_reflect(
@@ -264,13 +286,16 @@ pub fn construct_reference(
                 "Could not construct the type",
             )
         })?;
-    Ok(ReflectReference::new_allocated_boxed(value))
+    Ok(ReflectReference::allocated_boxed(
+        value.into_partial_reflect(),
+        ctxt.schema()?,
+    )?)
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{CurrentScriptAttachment, WorldExtensions};
+    use crate::{CurrentScriptAttachment, WorldExtensions, function::registry::ScriptSchema};
     use bevy_mod_scripting_world::WorldAccessGuard;
     use bevy_reflect::Reflect;
     use std::fmt::Debug;
@@ -320,7 +345,7 @@ mod test {
         T: bevy_reflect::FromReflect + bevy_reflect::Typed + bevy_reflect::GetTypeRegistration,
     >(
         variant: Option<&str>,
-        fields: BoundFields,
+        fields: ScriptValue,
         one_indexed: bool,
     ) -> Result<Box<dyn PartialReflect>, InteropError> {
         let mut world = setup_world(|_, registry| {
@@ -329,16 +354,30 @@ mod test {
             registry.register_type_data::<T, bevy_reflect::ReflectFromReflect>();
             registry.register::<usize>();
         });
+        ScriptSchema::freeze(&mut world);
+        let script_schema = world.resource::<ScriptSchema>().clone();
         let cache = WorldAccessGuard::setup_cache(&world, CurrentScriptAttachment::empty());
         let guard = WorldAccessGuard::new_exclusive(&mut world, cache);
-        construct(&guard, T::type_info(), variant, fields, one_indexed)
+        let frame = script_schema.frame(guard, bevy_mod_scripting_asset::Language::Unknown)?;
+        construct(
+            FunctionCallContext::new(&frame),
+            T::type_info(),
+            variant,
+            fields,
+            one_indexed,
+        )
     }
 
-    fn keyed(payload: Vec<(&str, i64)>) -> BoundFields {
-        BoundFields::Keyed(
+    fn keyed(payload: Vec<(&str, i64)>) -> ScriptValue {
+        ScriptValue::Map(
             payload
                 .into_iter()
-                .map(|(k, v)| (k.to_owned(), ScriptValue::Integer(v)))
+                .map(|(k, v)| {
+                    (
+                        ScriptValue::String(k.to_owned().into()),
+                        ScriptValue::Integer(v),
+                    )
+                })
                 .collect(),
         )
     }
@@ -392,8 +431,7 @@ mod test {
         let result = run::<WithDefault>(None, keyed(vec![("a", 1), ("bb", 2)]), false);
         assert!(format!("{result:?}").contains("bb"), "{result:?}");
         // positional fields beyond the last field too
-        let fields =
-            BoundFields::Positional([1, 2, 3].map(ScriptValue::Integer).into_iter().collect());
+        let fields = ScriptValue::List([1, 2, 3].map(ScriptValue::Integer).into());
         assert!(run::<Pair>(None, fields, false).is_err());
     }
 
@@ -406,7 +444,7 @@ mod test {
     fn positional_fields_build_tuple_structs() {
         for one_indexed in [false, true] {
             let fields =
-                BoundFields::Positional([ScriptValue::Integer(1), ScriptValue::Integer(2)].into());
+                ScriptValue::List([ScriptValue::Integer(1), ScriptValue::Integer(2)].into());
             assert_is(run::<Pair>(None, fields, one_indexed), Pair(1, 2));
         }
     }
@@ -438,14 +476,14 @@ mod test {
     #[test]
     fn enums_take_the_variant_from_the_payload() {
         let with_variant = |variant: &str, fields: Vec<(&str, i64)>| {
-            let BoundFields::Keyed(mut map) = keyed(fields) else {
+            let ScriptValue::Map(mut map) = keyed(fields) else {
                 unreachable!()
             };
-            map.insert(
-                "variant".into(),
+            map.push((
+                ScriptValue::String("variant".into()),
                 ScriptValue::String(variant.to_owned().into()),
-            );
-            run::<SimpleEnum>(None, BoundFields::Keyed(map), false)
+            ));
+            run::<SimpleEnum>(None, ScriptValue::Map(map), false)
         };
         assert_is(
             with_variant("Struct", vec![("foo", 1)]),

@@ -1,5 +1,8 @@
 //! Benchmarks defined by scripts under `assets/benchmarks`, each script's `bench` function is the measured routine
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use bevy::log::{Level, tracing::span};
 use bevy_platform::collections::HashMap;
@@ -19,7 +22,7 @@ const PLUGIN_SCRIPTS: &str = "benchmarks/plugin";
 pub trait BenchmarkExecutor {
     fn benchmark_group(&self) -> String;
     fn benchmark_name(&self) -> String;
-    fn execute<M: Measurement>(&self, criterion: &mut BenchmarkGroup<M>);
+    fn execute<M: Measurement<Value = Duration>>(&self, criterion: &mut BenchmarkGroup<M>);
 }
 
 /// Reads the `group/name` a benchmark script declares on its first line, i.e. `-- #bench interop/field get` in Lua or
@@ -62,7 +65,7 @@ impl BenchmarkExecutor for Test {
         format!("{name} {language}")
     }
 
-    fn execute<M: Measurement>(&self, criterion: &mut BenchmarkGroup<M>) {
+    fn execute<M: Measurement<Value = Duration>>(&self, criterion: &mut BenchmarkGroup<M>) {
         match self.kind {
             #[cfg(feature = "lua")]
             test_utils::TestKind::Lua => run_lua_benchmark(

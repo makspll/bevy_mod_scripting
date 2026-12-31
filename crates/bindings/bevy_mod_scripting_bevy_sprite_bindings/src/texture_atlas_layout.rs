@@ -4,7 +4,7 @@ use bevy_image::TextureAtlasLayout;
 use bevy_math::UVec2;
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
-use bevy_mod_scripting_bindings::conversions::from::{R, V};
+use bevy_mod_scripting_bindings::{R, V};
 use bevy_mod_scripting_derive::script_bindings;
 
 #[script_bindings(
@@ -20,8 +20,8 @@ impl TextureAtlasLayout {
         tile_size: R<UVec2>,
         columns: u32,
         rows: u32,
-        padding: Option<R<UVec2>>,
-        offset: Option<R<UVec2>>,
+        padding: Option<V<UVec2>>,
+        offset: Option<V<UVec2>>,
     ) -> V<TextureAtlasLayout> {
         V(TextureAtlasLayout::from_grid(
             *tile_size,

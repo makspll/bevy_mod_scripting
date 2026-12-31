@@ -1,5 +1,5 @@
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let Duration = import_namespace("time").Duration;
 
     // the default clock, and the clocks behind it

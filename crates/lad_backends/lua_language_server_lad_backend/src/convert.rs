@@ -15,8 +15,8 @@ use ladfile::{
 use crate::{
     keywords::ForbiddenKeywords,
     lua_declaration_file::{
-        ClassField, FieldScope, FunctionParam, FunctionSignature, LuaClass, LuaDefinitionFile,
-        LuaModule, LuaOperator, LuaOperatorKind, LuaPrimitiveType, LuaType, TypeInstance,
+        ClassField, FunctionParam, FunctionSignature, LuaClass, LuaDefinitionFile, LuaModule,
+        LuaOperator, LuaOperatorKind, LuaPrimitiveType, LuaType, TypeInstance,
     },
 };
 
@@ -134,19 +134,20 @@ fn class_modules(ladfile: &ladfile::LadFile) -> Vec<LuaModule> {
                 type_only,
                 ..Default::default()
             };
-        let Some(registration) = registration_class(ladfile, lad_type) else {
+        if !is_script_type(lad_type) {
             lua_class.fields.extend(variant_fields);
             modules.push(module(lua_class, functions, false));
             modules.extend(enum_variant_modules(ladfile, &type_id, lad_type));
             continue;
-        };
+        }
+        let registration = TYPE_CLASS.to_owned();
 
         // values and the type in its namespace share the functions, which `X.Functions` holds:
         // ---@class transform.Transform : ReflectReference, transform.Transform.Functions
-        // ---@class transform.Transform.Static : transform.Transform.Functions, bms.ScriptComponentRegistration
-        // ---@alias transform.Transform.Type transform.Transform.Static | bms.ScriptComponentRegistration<transform.Transform>
-        // the alias is the type of the table, the generic registration in it lets LuaLS infer `A` in generic functions,
-        // i.e. `world.get_component(entity, Transform)`, see `registration_of`
+        // ---@class transform.Transform.Static : transform.Transform.Functions, Type<transform.Transform>
+        // ---@alias transform.Transform.Type transform.Transform.Static | Type<transform.Transform>
+        // the alias is the type of the table, the generic `Type` in it lets LuaLS infer `A` in generic functions,
+        // i.e. `world.get_component(entity, Transform)`, see `type_of`
         let name = lua_class.name.clone();
         let functions_class = format!("{name}.Functions");
         let static_class = format!("{name}.Static");
@@ -251,12 +252,12 @@ fn fields_modules(ladfile: &ladfile::LadFile) -> Vec<LuaModule> {
 }
 
 /// An alias for each data union, i.e. `---@alias game.Speed "Slow" | "Fast" | number`, which values of it are
-/// documented as, see [`ladfile::LadDataShape::Union`].
+/// documented as, see [`ladfile::LadDataStructure::Union`].
 fn data_union_modules(ladfile: &ladfile::LadFile) -> Vec<LuaModule> {
     ladfile
         .data_types()
         .filter_map(|(type_id, data_type)| {
-            let ladfile::LadDataShape::Union(kinds) = &data_type.shape else {
+            let ladfile::LadDataStructure::Union(kinds) = &data_type.structure else {
                 return None;
             };
             let name = lua_class_name(ladfile, type_id);
@@ -338,16 +339,6 @@ fn link_import_namespace(globals_module: &mut LuaModule, namespaces: &[LuaModule
     }
 }
 
-// /// Splits the given class into two,
-// /// - The first one containing all of its non-static + static functions
-// /// - The second one only containing its static functions
-// pub fn split_static_class_out(class: LuaClass) -> (LuaClass, LuaClass) {
-//     let static_class = class.clone();
-//     static_class.
-
-//     (class, static_class)
-// }
-
 /// The class of a type, with its fields and operators, the fields of its table for its variants, and the functions documented on its table.
 fn type_to_lua_class(
     lad_type_id: &LadTypeId,
@@ -415,7 +406,6 @@ fn type_to_lua_class(
                     variant_fields.push(ClassField {
                         name: variant_name.to_string(),
                         ty: LuaType::Alias(variant_class_name(&name, variant_name)),
-                        scope: crate::lua_declaration_file::FieldScope::Public,
                         optional: false,
                         description: None,
                     });
@@ -432,10 +422,10 @@ fn type_to_lua_class(
         name,
         parents,
         fields: lua_fields,
-        // registrations are generic in the type they register, see `registration_of`
-        generics: match is_registration_type(ladfile, lad_type_id) {
-            true => vec!["T".to_owned()],
-            false => vec![],
+        // the `Type` primitive is generic in the type it is, see `type_of`
+        generics: match lad_type.metadata.mapped_to_primitive_kind {
+            Some(ReflectionPrimitiveKind::Type) => vec!["T".to_owned()],
+            _ => vec![],
         },
         documentation,
         exact: false,
@@ -444,81 +434,60 @@ fn type_to_lua_class(
     (class, variant_fields, lua_functions)
 }
 
-/// The class of the registration a type is at runtime, as given by `import_namespace` or `world.get_type_by_name`,
-/// i.e. `bms.ScriptComponentRegistration` for a component, see [`ladfile::LadTypeMetadata::registration`].
-fn registration_class(ladfile: &LadFile, lad_type: &ladfile::LadTypeDefinition) -> Option<String> {
-    let registration = lad_type.metadata.registration.as_ref()?;
-    ladfile
-        .types
-        .contains_key(registration)
-        .then(|| lua_class_name(ladfile, registration))
+/// The class of the `Type` primitive: types reach scripts as themselves, generic in the type they are,
+/// i.e. `Type<transform.Transform>`, so LuaLS infers `A` in generic functions, see `type_of`.
+const TYPE_CLASS: &str = "Type";
+
+/// Whether the type reaches scripts as itself, the `Type` primitive, with a table of its own in its namespace.
+/// Types which aren't reflected are only ever values.
+fn is_script_type(lad_type: &ladfile::LadTypeDefinition) -> bool {
+    lad_type.metadata.is_reflect
 }
 
-/// Whether the type is the registration of other types, i.e. `ScriptComponentRegistration`, whose classes are generic in
-/// the type they register: `bms.ScriptComponentRegistration<transform.Transform>`.
-fn is_registration_type(ladfile: &LadFile, type_id: &LadTypeId) -> bool {
-    ladfile
-        .reference_types()
-        .any(|(_, lad_type)| lad_type.metadata.registration.as_ref() == Some(type_id))
-}
-
-/// The registration a generic function takes a type as, i.e. `bms.ScriptComponentRegistration<A>`, from the
-/// registrations the type is `erased` to at runtime, so LuaLS infers `A` from the registration passed.
-fn registration_of(ladfile: &LadFile, erased: &LadTypeKind, param: &str) -> Option<LuaType> {
+/// What a generic function takes a type as, i.e. `Type<A>`, if the type is `erased` to the `Type` primitive at runtime,
+/// so LuaLS infers `A` from the type passed.
+fn type_of(erased: &LadTypeKind, param: &str) -> Option<LuaType> {
     match erased {
-        LadTypeKind::Val(LadNamedType::Id(type_id)) if is_registration_type(ladfile, type_id) => {
-            Some(LuaType::Generic {
-                name: lua_class_name(ladfile, type_id),
-                args: vec![LuaType::Alias(param.to_owned())],
-            })
+        LadTypeKind::Primitive(ReflectionPrimitiveKind::Type) => Some(LuaType::Generic {
+            name: TYPE_CLASS.to_owned(),
+            args: vec![LuaType::Alias(param.to_owned())],
+        }),
+        // i.e. a Rust type or a component registered by a script, both `Type<A>`
+        LadTypeKind::Union(kinds) if kinds.iter().all(|kind| type_of(kind, param).is_some()) => {
+            type_of(
+                &LadTypeKind::Primitive(ReflectionPrimitiveKind::Type),
+                param,
+            )
         }
-        LadTypeKind::Union(kinds) => kinds
-            .iter()
-            .map(|kind| registration_of(ladfile, kind, param))
-            .collect::<Option<Vec<_>>>()
-            .map(LuaType::Union),
         _ => None,
     }
 }
 
-/// Registrations a function returns of an unknown type, i.e. from `get_type_by_name(name)`, register a `ReflectReference`:
-/// `bms.ScriptComponentRegistration<ReflectReference>`, so generic functions given them return one rather than `nil`.
-/// Only returns: LuaLS doesn't match typed registrations against params with an argument, i.e. `X.Type` against `A | B<ReflectReference>`.
-fn widen_registrations(ladfile: &LadFile, ty: LuaType) -> LuaType {
-    let registrations: IndexSet<String> = ladfile
-        .reference_types()
-        .filter_map(|(_, lad_type)| lad_type.metadata.registration.as_ref())
-        .map(|type_id| lua_class_name(ladfile, type_id))
-        .collect();
-    fn widen(ty: LuaType, registrations: &IndexSet<String>) -> LuaType {
-        match ty {
-            LuaType::Alias(name) if registrations.contains(&name) => LuaType::Generic {
-                name,
-                args: vec![LuaType::Alias("ReflectReference".into())],
-            },
-            LuaType::Union(types) => LuaType::Union(
-                types
-                    .into_iter()
-                    .map(|ty| widen(ty, registrations))
-                    .collect(),
-            ),
-            LuaType::Array(ty) => LuaType::Array(Box::new(widen(*ty, registrations))),
-            ty => ty,
-        }
+/// Types a function returns of an unknown type, i.e. from `get_type_by_name(name)`, are types of a `ReflectReference`:
+/// `Type<ReflectReference>`, so generic functions given them return one rather than `nil`.
+/// Only returns: LuaLS doesn't match typed types against params with an argument, i.e. `X.Type` against `A | Type<ReflectReference>`.
+fn widen_types(ty: LuaType) -> LuaType {
+    match ty {
+        LuaType::Alias(name) if name == TYPE_CLASS => LuaType::Generic {
+            name,
+            args: vec![LuaType::Alias("ReflectReference".into())],
+        },
+        LuaType::Union(types) => LuaType::Union(types.into_iter().map(widen_types).collect()),
+        LuaType::Array(ty) => LuaType::Array(Box::new(widen_types(*ty))),
+        ty => ty,
     }
-    widen(ty, &registrations)
 }
 
 /// The type of the table of a type in its namespace, i.e. `transform.Transform.Type` for `Transform`, see `class_modules`.
-/// Types without a registration have no table of their own, they are their class.
+/// Types which aren't script types have no table of their own, they are their class.
 fn type_table_type(ladfile: &LadFile, type_id: &LadTypeId) -> LuaType {
     let name = lua_class_name(ladfile, type_id);
     match ladfile
         .get_reference_type(type_id)
-        .and_then(|lad_type| registration_class(ladfile, lad_type))
+        .is_some_and(is_script_type)
     {
-        Some(_) => LuaType::Alias(format!("{name}.Type")),
-        None => LuaType::Alias(name),
+        true => LuaType::Alias(format!("{name}.Type")),
+        false => LuaType::Alias(name),
     }
 }
 
@@ -542,7 +511,6 @@ fn layout_fields(ladfile: &LadFile, layout: &ladfile::LadTypeLayout) -> Vec<Clas
                             LuaType::Any
                         }
                     },
-                    scope: crate::lua_declaration_file::FieldScope::Public,
                     optional: false,
                     description: None,
                 })
@@ -562,7 +530,6 @@ fn layout_fields(ladfile: &LadFile, layout: &ladfile::LadTypeLayout) -> Vec<Clas
                             LuaType::Any
                         }
                     },
-                    scope: crate::lua_declaration_file::FieldScope::Public,
                     optional: true,
                     description: None,
                 })
@@ -647,29 +614,6 @@ pub fn lua_function_to_operator(
     }))
 }
 
-// /// some operators aren't fully supported by lua language server.
-// /// we implement those by converting to metatable entries, to signal the existence
-// pub fn lua_operator_to_special_function(op: &LuaOperator) -> Option<FunctionSignature> {
-//     Some(match op.operation {
-//         LuaOperatorKind::Eq => FunctionSignature {
-//             name: "__eq",
-//             params: ,
-//             returns: (),
-//             async_fn: (),
-//             deprecated: (),
-//             nodiscard: (),
-//             package: (),
-//             overloads: (),
-//             generics: (),
-//             documentation: (),
-//             has_self: (),
-//         },
-//         LuaOperatorKind::ToString => todo!(),
-//         LuaOperatorKind::Pairs => todo!(),
-//         _ => return None,
-//     })
-// }
-
 pub fn lad_function_to_lua_function(
     ladfile: &LadFile,
     function: &LadFunction,
@@ -698,7 +642,7 @@ pub fn lad_function_to_lua_function(
                 ))
             })
             .collect::<Result<Vec<_>, anyhow::Error>>()?;
-        let returns = widen_registrations(ladfile, kind(&function.return_type.kind)?);
+        let returns = widen_types(kind(&function.return_type.kind)?);
         Ok((params, returns))
     };
     let overload = |(params, returns): (Vec<FunctionParam>, LuaType)| FunctionSignature {
@@ -765,8 +709,8 @@ pub fn lad_function_to_lua_function(
     let (params, returns) = signature(&|kind| lad_instance_to_lua_type(ladfile, kind))?;
 
     // what a generic function takes can also be passed untyped, i.e. a handle of unknown type, which LuaLS can only
-    // express as an overload, as overloads can't be generic. Not when the type itself is passed: types are their
-    // registrations (see `registration_class`), so typed ones would match the overload too, widening what it returns
+    // express as an overload, as overloads can't be generic. Not when the type itself is passed: types are `Type`s
+    // (see `class_modules`), so typed ones would match the overload too, widening what it returns
     let takes_generics = function
         .arguments
         .iter()
@@ -783,10 +727,6 @@ pub fn lad_function_to_lua_function(
         name,
         params,
         returns: vec![returns],
-        async_fn: false,
-        deprecated: false,
-        nodiscard: false,
-        package: false,
         overloads,
         generics: function.generics.clone(),
         documentation: function.documentation.as_ref().map(|d| d.to_string()),
@@ -828,13 +768,14 @@ impl ArgumentVisitor for LuaTypeVisitor<'_> {
         Ok(LuaType::Alias(lua_class_name(self.ladfile, lad_type_id)))
     }
 
-    // a type is passed as its registration, i.e. `bms.ScriptComponentRegistration<A>` for the parameter of a generic
-    // function, and `transform.Transform.Type` for `Transform`, see `class_modules`
+    // a type is passed as itself, i.e. `Type<A>` for the parameter of a generic function, and
+    // `transform.Transform.Type` for `Transform`, see `class_modules`
     fn visit_type(&mut self, of: &LadNamedType, erased: &LadTypeKind) -> Self::Output {
         match of {
             LadNamedType::Id(type_id) => Ok(type_table_type(self.ladfile, type_id)),
-            LadNamedType::Param { param } => Ok(registration_of(self.ladfile, erased, param)
-                .unwrap_or_else(|| LuaType::Alias(param.clone()))),
+            LadNamedType::Param { param } => {
+                Ok(type_of(erased, param).unwrap_or_else(|| LuaType::Alias(param.clone())))
+            }
             LadNamedType::Generic { .. } => self.visit_named(of),
         }
     }
@@ -979,13 +920,14 @@ impl ArgumentVisitor for LuaTypeVisitor<'_> {
     }
 }
 
-/// The class scripts see for enum variants, which variant classes extend: the class of `EnumVariantRef`, i.e. `bms.EnumVariantRef`.
+/// The class scripts see for enum variants, which variant classes extend: the class of the variant primitive, with the
+/// functions of groups on variants.
 fn enum_variant_class(ladfile: &LadFile) -> String {
-    ladfile
-        .reference_types()
-        .find(|(_, lad_type)| lad_type.identifier == "EnumVariantRef")
-        .map(|(type_id, _)| lua_class_name(ladfile, type_id))
-        .unwrap_or_else(|| "EnumVariantRef".to_owned())
+    let variant = LadTypeId::new_string_id(ReflectionPrimitiveKind::Variant.to_string().into());
+    match ladfile.types.contains_key(&variant) {
+        true => lua_class_name(ladfile, &variant),
+        false => variant.to_string(),
+    }
 }
 
 fn lad_variant_name(variant: &ladfile::LadVariant) -> &str {
@@ -1129,7 +1071,6 @@ fn unknown_fields_catch_all() -> ClassField {
     ClassField {
         name: "[any]".to_string(),
         ty: LuaType::Literal("'never'".to_string()),
-        scope: crate::lua_declaration_file::FieldScope::Public,
         optional: false,
         description: None,
     }
@@ -1169,7 +1110,6 @@ fn fields_module(
             log::warn!("error converting field of {class_name}: {e}");
             LuaType::Any
         }),
-        scope: crate::lua_declaration_file::FieldScope::Public,
         optional: optional(has_default),
         description: None,
     };
@@ -1240,7 +1180,7 @@ fn no_fields_module() -> LuaModule {
 }
 
 /// The type of a field of a value. Reading a field gives primitives by value and unwraps `Option`s, but every other
-/// value is a reference (see `into_script_erased`), so containers are also a `ReflectReference`, i.e.
+/// value is a reference (see `Reprs::get`), so containers are also a `ReflectReference`, i.e.
 /// `integer[] | ReflectReference`, with the container functions of the reference (`push`, `map_get`, ...).
 fn field_type(ladfile: &LadFile, kind: &LadTypeKind) -> Result<LuaType, anyhow::Error> {
     let or_reference =
@@ -1280,7 +1220,6 @@ fn namespace_modules(ladfile: &ladfile::LadFile) -> Vec<LuaModule> {
     let field = |name: &str, ty: LuaType| ClassField {
         name: name.to_string(),
         ty,
-        scope: FieldScope::Public,
         optional: false,
         description: None,
     };
@@ -1358,7 +1297,7 @@ fn lad_fields<'a>(
     let lad_type = match ladfile.types.get(type_id)? {
         LadType::Reference(lad_type) => lad_type,
         LadType::Data(data_type) => {
-            let ladfile::LadDataShape::Fields(fields) = &data_type.shape else {
+            let ladfile::LadDataStructure::Fields(fields) = &data_type.structure else {
                 return None;
             };
             return Some(Cow::Owned(ladfile::LadVariant::Struct {
@@ -1416,9 +1355,11 @@ pub fn lad_primitive_to_lua_type(lad_primitive: &ReflectionPrimitiveKind) -> Lua
         ReflectionPrimitiveKind::ReflectReference => {
             return LuaType::Alias("ReflectReference".to_string());
         }
-        ReflectionPrimitiveKind::ScriptValue
-        | ReflectionPrimitiveKind::StaticTypeRef
-        | ReflectionPrimitiveKind::External(_) => return LuaType::Any,
+        ReflectionPrimitiveKind::Variant => return LuaType::Alias("Variant".to_string()),
+        ReflectionPrimitiveKind::Type => return LuaType::Alias(TYPE_CLASS.to_string()),
+        ReflectionPrimitiveKind::ScriptValue | ReflectionPrimitiveKind::External(_) => {
+            return LuaType::Any;
+        }
     })
 }
 
@@ -1456,7 +1397,6 @@ mod test {
             LadFunction {
                 namespace,
                 identifier: "new".into(),
-                overload_index: None,
                 arguments,
                 return_type: LadArgument {
                     kind: return_kind,
@@ -1517,13 +1457,13 @@ mod test {
         );
 
         // the generic variant constructor, documented as it is at runtime
-        let variant_ref = LadTypeId::new_string_id("EnumVariantRef".into());
+        let variant_ref = LadTypeId::new_string_id("Variant".into());
         let mut definition = file
             .get_reference_type(&type_id(&file, "UnitType"))
             .unwrap()
             .clone();
-        definition.identifier = "EnumVariantRef".into();
-        definition.path = "EnumVariantRef".into();
+        definition.identifier = "Variant".into();
+        definition.path = "Variant".into();
         definition.layout = LadTypeLayout::Opaque;
         definition.associated_functions = vec![];
         file.types.insert(variant_ref.clone(), definition.into());
@@ -1673,8 +1613,8 @@ mod test {
             };
             fields[0].type_ = kind;
             let rendered = render(&file);
-            let class = block(&rendered, "---@class ladfile_builder.PlainStructType");
-            let line = format!("---@field  int_field? {field}\n");
+            let class = block(&rendered, "---@class ladfile_builder.PlainStructType :");
+            let line = format!("---@field  int_field? {field}");
             assert!(class.contains(&line), "missing {line} in {class}");
             let fields = block(
                 &rendered,
@@ -1705,7 +1645,6 @@ mod test {
             LadFunction {
                 namespace: LadFunctionNamespace::Global,
                 identifier: "import_namespace".into(),
-                overload_index: None,
                 arguments: vec![arg(
                     "path",
                     LadTypeKind::Primitive(ReflectionPrimitiveKind::String),
@@ -1743,20 +1682,8 @@ mod test {
             assert!(rendered.contains(&line), "missing {line} in {rendered}");
         }
 
-        // types are registrations, and are found by name like in `world.get_type_by_name`
-        let registration = LadTypeId::new_string_id(
-            "bevy_mod_scripting_bindings::query::ScriptTypeRegistration".into(),
-        );
-        let mut definition = file.get_reference_type(&unit).unwrap().clone();
-        definition.identifier = "ScriptTypeRegistration".into();
-        definition.path = registration.to_string();
-        definition.namespace = "bms".into();
-        file.types.insert(registration.clone(), definition.into());
-        let plain = type_id(&file, "PlainStructType");
-        file.get_reference_type_mut(&plain)
-            .unwrap()
-            .metadata
-            .registration = Some(registration.clone());
+        // types reach scripts as themselves, and are found by name like in `world.get_type_by_name`
+        let type_primitive = || LadTypeKind::Primitive(ReflectionPrimitiveKind::Type);
         let a = LadNamedType::Param { param: "A".into() };
         let type_of = |erased: LadTypeKind| LadTypeKind::Type {
             of: a.clone(),
@@ -1767,15 +1694,12 @@ mod test {
             LadFunction {
                 namespace: LadFunctionNamespace::Global,
                 identifier: "get_type_by_name".into(),
-                overload_index: None,
                 arguments: vec![arg(
                     "type_name",
                     type_of(LadTypeKind::Primitive(ReflectionPrimitiveKind::String)),
                 )],
                 return_type: LadArgument {
-                    kind: LadTypeKind::Option(Box::new(type_of(LadTypeKind::Val(
-                        registration.clone().into(),
-                    )))),
+                    kind: LadTypeKind::Option(Box::new(type_of(type_primitive()))),
                     documentation: None,
                     name: None,
                 },
@@ -1788,17 +1712,13 @@ mod test {
                 generics: vec!["A".into()],
             },
         );
-        // generic functions take the registration of the type, i.e. `world.get_component`
+        // generic functions take the type itself, i.e. `world.get_component`
         file.functions.insert(
             LadFunctionId::new_string_id("get_value".into()),
             LadFunction {
                 namespace: LadFunctionNamespace::Global,
                 identifier: "get_value".into(),
-                overload_index: None,
-                arguments: vec![arg(
-                    "registration",
-                    type_of(LadTypeKind::Val(registration.clone().into())),
-                )],
+                arguments: vec![arg("registration", type_of(type_primitive()))],
                 return_type: LadArgument {
                     kind: LadTypeKind::Val(a.clone()),
                     documentation: None,
@@ -1815,14 +1735,13 @@ mod test {
         );
         let rendered = render(&file);
 
-        // values and the type in its namespace share the functions, the type is also its registration
+        // values and the type in its namespace share the functions, the type is also a `Type`
         for line in [
             "---@class ladfile_builder.PlainStructType.Functions\n",
             "---@class ladfile_builder.PlainStructType : ReflectReference,ladfile_builder.PlainStructType.Functions\n",
-            "---@class ladfile_builder.PlainStructType.Static : ladfile_builder.PlainStructType.Functions,bms.ScriptTypeRegistration<ladfile_builder.PlainStructType>\n",
-            "---@alias ladfile_builder.PlainStructType.Type ladfile_builder.PlainStructType.Static | bms.ScriptTypeRegistration<ladfile_builder.PlainStructType>\n",
-            "---@class bms.ScriptTypeRegistration<T> : ReflectReference\n",
-            "---@param registration bms.ScriptTypeRegistration<A>\n",
+            "---@class ladfile_builder.PlainStructType.Static : ladfile_builder.PlainStructType.Functions,Type<ladfile_builder.PlainStructType>\n",
+            "---@alias ladfile_builder.PlainStructType.Type ladfile_builder.PlainStructType.Static | Type<ladfile_builder.PlainStructType>\n",
+            "---@param registration Type<A>\n",
         ] {
             assert!(rendered.contains(line), "missing {line} in {rendered}");
         }
@@ -1838,8 +1757,8 @@ mod test {
             format!(
                 "---@overload fun(type_name: \"{path}\"): ladfile_builder.PlainStructType.Type\n"
             ),
-            // a registration of an unknown type, so generic functions given it return a reference rather than `nil`
-            "---@return bms.ScriptTypeRegistration<ReflectReference> | nil\n".into(),
+            // a type unknown here, so generic functions given it return a reference rather than `nil`
+            "---@return Type<ReflectReference> | nil\n".into(),
         ] {
             assert!(lookup.contains(&line), "missing {line} in {lookup}");
         }
@@ -1859,7 +1778,8 @@ mod test {
         set_field_defaults(&mut file, "EnumType", &[false, true, false]);
         let rendered = render(&file);
 
-        let enum_class = block(&rendered, "---@class ladfile_builder.EnumType ");
+        // variants are members of the type in its namespace
+        let enum_class = block(&rendered, "---@class ladfile_builder.EnumType.Static ");
         assert!(
             enum_class.contains("---@field  Unit ladfile_builder.EnumType.Unit"),
             "{enum_class}"
@@ -1872,7 +1792,7 @@ mod test {
         // variants without fields get a class like any other, taking no fields
         assert!(
             rendered.contains(
-                "---@class ladfile_builder.EnumType.Unit : ladfile_builder.EnumType,ladfile_builder.EnumVariantRef"
+                "---@class ladfile_builder.EnumType.Unit : ladfile_builder.EnumType,ladfile_builder.Variant"
             ),
             "{rendered}"
         );
@@ -1881,6 +1801,10 @@ mod test {
         assert!(unit.contains("---@param payload NoFields"), "{unit}");
         assert!(
             unit.contains("---@return ladfile_builder.EnumType"),
+            "{unit}"
+        );
+        assert!(
+            unit.contains("function EnumType.Unit.new(variant,payload)"),
             "{unit}"
         );
         assert!(
@@ -1929,10 +1853,7 @@ mod test {
         );
 
         // unbound, the constructor is as generic as at runtime
-        let generic = block(
-            &rendered,
-            "---@param variant ladfile_builder.EnumVariantRef",
-        );
+        let generic = block(&rendered, "---@param variant ladfile_builder.Variant");
         assert!(
             generic.contains("---@param payload table<string, any>"),
             "{generic}"
@@ -1945,7 +1866,7 @@ mod test {
         let rendered = render(&file_with_constructors());
 
         // the language server cannot narrow the fields by the `variant` given, so they are not described
-        let new = block(&rendered, "---@param payload table");
+        let new = block(&rendered, "---@param payload table\n");
         assert!(new.contains("---@return ladfile_builder.EnumType"), "{new}");
         assert!(
             !rendered.contains("ladfile_builder.EnumType.Fields"),
@@ -2017,7 +1938,7 @@ mod test {
         );
         assert!(
             rendered.contains(
-                "---@class ladfile_builder.OpaqueGenericType.Some<T> : ladfile_builder.OpaqueGenericType<T>,EnumVariantRef"
+                "---@class ladfile_builder.OpaqueGenericType.Some<T> : ladfile_builder.OpaqueGenericType<T>,Variant"
             ),
             "{rendered}"
         );
@@ -2041,7 +1962,6 @@ mod test {
                 LadFunction {
                     namespace,
                     identifier: name.into(),
-                    overload_index: None,
                     arguments: vec![arg("_self", LadTypeKind::Ref(of_plain.clone()))],
                     return_type: arg("return", ret),
                     documentation: None,
@@ -2076,7 +1996,6 @@ mod test {
             LadFunction {
                 namespace: LadFunctionNamespace::Type(plain.clone().into()),
                 identifier: "get".into(),
-                overload_index: None,
                 arguments: vec![
                     arg(
                         "registration",
@@ -2144,7 +2063,6 @@ mod test {
         for expected in [
             "---@field  Some ladfile_builder.OpaqueGenericType.PlainStructType.Some",
             "---@class ladfile_builder.OpaqueGenericType.PlainStructType.Some : ladfile_builder.OpaqueGenericType.Some<ladfile_builder.PlainStructType>,ladfile_builder.OpaqueGenericType.PlainStructType",
-            "---@param _self ladfile_builder.OpaqueGenericType.PlainStructType.Some",
             "function ladfile_builder_OpaqueGenericType_PlainStructType_Some.new(",
         ] {
             assert!(rendered.contains(expected), "{expected}\n{rendered}");

@@ -1,9 +1,5 @@
-//! # Motivation
-//!
-//! Traits and structs needed to support the creation of bindings for scripting languages.
-//! reflection gives us access to `dyn PartialReflect` objects via their type name,
-//! Scripting languages only really support `Clone` objects so if we want to support references,
-//! we need wrapper types which have owned and ref variants.
+//! The world as scripts reach it: [`WorldAccessGuard`] claims every access when it's made, since scripts can't be
+//! borrow checked.
 
 use crate::{AccessByteSet, AccessMap, ArchetypeFilter, WorldAccessRange};
 
@@ -12,10 +8,7 @@ use ::bevy_ecs::{
     entity::Entity,
     world::{World, unsafe_world_cell::UnsafeWorldCell},
 };
-use bevy_ecs::{
-    component::Component, reflect::AppTypeRegistry, resource::Resource, system::Command,
-    world::WorldId,
-};
+use bevy_ecs::{reflect::AppTypeRegistry, system::Command, world::WorldId};
 use bevy_reflect::TypeRegistryArc;
 use smallvec::SmallVec;
 use std::{
@@ -28,7 +21,7 @@ use std::{
 
 /// Prefer to directly using [`WorldAccessGuard`]. If the underlying type changes, this alias will be updated.
 pub type WorldGuard<'w> = WorldAccessGuard<'w>;
-/// Similar to [`WorldGuard`], but without the arc, use for when you don't need the outer Arc.
+/// A borrowed [`WorldGuard`], for when you don't need to clone it.
 pub type WorldGuardRef<'w> = &'w WorldAccessGuard<'w>;
 
 /// A class of errors related to accessing the world with untyped acccess information
@@ -56,7 +49,7 @@ impl DynWorldAccessError {
     }
 }
 
-/// Provides safe access to the world via [`AnyAccessMap`] permissions, which enforce aliasing rules at runtime in multi-thread environments
+/// Provides safe access to the world via [`AccessMap`] permissions, which enforce aliasing rules at runtime in multi-thread environments
 #[derive(Clone, Debug)]
 pub struct WorldAccessGuard<'w> {
     /// The guard this guard pointer represents
@@ -84,7 +77,7 @@ pub trait CachedRegistry: Any {
 }
 
 /// Aliases the type used as the registry cache for the world guard.
-pub type RegistryCache = [Rc<RefCell<dyn Any>>; 6];
+pub type RegistryCache = [Rc<RefCell<dyn Any>>; 5];
 
 /// A scope in which values converted from scripts may borrow from the world, see [`WorldAccessGuard::with_call_scope`].
 ///
@@ -93,39 +86,6 @@ pub struct CallScope<'w> {
     guard: WorldGuard<'w>,
     /// The claims made through this scope, released when it's dropped
     claims: RefCell<SmallVec<[WorldAccessRange; 4]>>,
-    /// The borrows of values outside the world made through this scope, see [`Self::borrow`], released when it's dropped
-    borrows: RefCell<SmallVec<[(*const BorrowFlag, bool); 2]>>,
-}
-
-/// Tracks the borrows of a value outside the world, i.e. one stored natively by a script language, like a `RefCell`.
-///
-/// Positive counts are shared borrows, -1 is an exclusive one. Not thread safe: script values belong to one thread.
-#[derive(Debug, Default)]
-pub struct BorrowFlag(std::cell::Cell<isize>);
-
-impl BorrowFlag {
-    fn try_borrow(&self, exclusive: bool) -> bool {
-        let current = self.0.get();
-        let next = match exclusive {
-            true if current == 0 => -1,
-            false if (0..isize::MAX).contains(&current) => current + 1,
-            _ => return false,
-        };
-        self.0.set(next);
-        true
-    }
-
-    fn release(&self, exclusive: bool) {
-        match exclusive {
-            true => self.0.set(0),
-            false => self.0.set(self.0.get() - 1),
-        }
-    }
-
-    /// Whether the value is borrowed exclusively, so it can't be read.
-    pub fn is_borrowed_mut(&self) -> bool {
-        self.0.get() < 0
-    }
 }
 
 impl<'w> CallScope<'w> {
@@ -133,24 +93,7 @@ impl<'w> CallScope<'w> {
         Self {
             guard,
             claims: Default::default(),
-            borrows: Default::default(),
         }
-    }
-
-    /// Borrows a value outside the world for as long as this scope, shared or `exclusive`.
-    ///
-    /// Returns false if the value is already borrowed in a conflicting way, i.e. passed both as `&mut` and `&` to a function.
-    ///
-    /// # Safety
-    /// The flag must stay valid until the scope is dropped.
-    pub unsafe fn borrow(&self, flag: &BorrowFlag, exclusive: bool) -> bool {
-        let borrowed = flag.try_borrow(exclusive);
-        if borrowed {
-            self.borrows
-                .borrow_mut()
-                .push((flag as *const BorrowFlag, exclusive));
-        }
-        borrowed
     }
 
     /// The world guard this scope belongs to
@@ -168,6 +111,17 @@ impl<'w> CallScope<'w> {
     #[track_caller]
     pub fn claim_write_access(&self, key: impl Into<WorldAccessRange>) -> bool {
         self.claim(key.into(), true)
+    }
+
+    /// Releases the latest claim, made for a borrow which failed before it was handed out.
+    ///
+    /// # Safety
+    /// Nothing borrows under that claim.
+    pub unsafe fn release_latest_claim(&self) {
+        if let Some(key) = self.claims.borrow_mut().pop() {
+            // Safety: the caller's guarantee
+            unsafe { self.guard.release_access(key) }
+        }
     }
 
     #[track_caller]
@@ -189,10 +143,6 @@ impl Drop for CallScope<'_> {
         for key in self.claims.get_mut().drain(..).rev() {
             // Safety: the borrows made under the claim can't outlive the scope
             unsafe { self.guard.release_access(key) }
-        }
-        for (flag, exclusive) in self.borrows.get_mut().drain(..) {
-            // Safety: `borrow`'s caller keeps the flag valid until now
-            unsafe { (*flag).release(exclusive) }
         }
     }
 }
@@ -311,22 +261,6 @@ impl<'w> WorldAccessGuard<'w> {
         self.with_access(key.into(), false, f)
     }
 
-    /// Procures and releases the given access key allowing safe read access to world resources
-    /// requiring that key within the given closure.
-    ///
-    /// This is a version of [`WorldAccessGuard::with_read_access`] which flattens errors using into implementations
-    #[track_caller]
-    pub fn with_read_access_and_then<E, F: FnOnce() -> Result<O, E>, O>(
-        &self,
-        key: impl Into<WorldAccessRange>,
-        f: F,
-    ) -> Result<O, E>
-    where
-        DynWorldAccessError: Into<E>,
-    {
-        self.with_access(key.into(), false, f).map_err(Into::into)?
-    }
-
     /// Procures and releases the given access key allowing safe write access to world resources
     /// requiring that key within the given closure
     #[track_caller]
@@ -336,22 +270,6 @@ impl<'w> WorldAccessGuard<'w> {
         f: F,
     ) -> Result<O, DynWorldAccessError> {
         self.with_access(key.into(), true, f)
-    }
-
-    /// Procures and releases the given access key allowing safe write access to world resources
-    /// requiring that key within the given closure
-    ///
-    /// This is a version of [`WorldAccessGuard::with_write_access`] which flattens errors using into implementations.
-    #[track_caller]
-    pub fn with_write_access_and_then<E, F: FnOnce() -> Result<O, E>, O>(
-        &self,
-        key: impl Into<WorldAccessRange>,
-        f: F,
-    ) -> Result<O, E>
-    where
-        DynWorldAccessError: Into<E>,
-    {
-        self.with_access(key.into(), true, f).map_err(Into::into)?
     }
 
     /// Procures and releases the given access key allowing safe read access to world resources
@@ -380,25 +298,6 @@ impl<'w> WorldAccessGuard<'w> {
             // Safety: we have exclusive access
             Ok(f(unsafe { cell.world_mut() }))
         })?
-    }
-
-    /// Procures and releases the given access key allowing safe write access to world resources
-    /// requiring that key within the given closure
-    ///
-    /// This is a version of [`WorldAccessGuard::with_world_mut_access`] which flattens errors using into implementations.
-    #[track_caller]
-    pub fn with_world_mut_access_and_then<E, F: FnOnce(&mut World) -> Result<O, E>, O>(
-        &self,
-        f: F,
-    ) -> Result<O, E>
-    where
-        DynWorldAccessError: Into<E>,
-    {
-        self.with_write_access_and_then(WorldAccessRange::Global, || {
-            let cell = self.as_unsafe_world_cell().map_err(Into::into)?;
-            // Safety: we have exclusive access
-            f(unsafe { cell.world_mut() })
-        })
     }
 
     /// Returns true if the guard is valid, false if it is invalid
@@ -453,8 +352,8 @@ impl<'w> WorldAccessGuard<'w> {
     /// The `archetype_filter` further restricts component accesses to entities in the given archetypes, see [`ArchetypeFilter`].
     ///
     /// # Safety
-    /// - The caller must ensure that the accesses in subset (narrowed by the archetype filter) are not aliased by any other access
-    /// - If an access is allowed in this subset, but alised by someone else,
+    /// The caller must ensure that the accesses in subset (narrowed by the archetype filter) are not aliased by any other access
+    /// while the guard or anything borrowed through it is used.
     pub unsafe fn new_non_exclusive(
         world: UnsafeWorldCell<'w>,
         subset: AccessByteSet,
@@ -578,20 +477,6 @@ impl<'w> WorldAccessGuard<'w> {
             }))
     }
 
-    fn resource_component_id<R: Resource>(&self) -> Result<ComponentId, DynWorldAccessError> {
-        self.as_unsafe_world_cell()?
-            .components()
-            .get_id(TypeId::of::<R>())
-            .ok_or_else(|| DynWorldAccessError::UnregisteredResource(TypeId::of::<R>()))
-    }
-
-    fn component_component_id<R: Component>(&self) -> Result<ComponentId, DynWorldAccessError> {
-        self.as_unsafe_world_cell()?
-            .components()
-            .component_id::<R>()
-            .ok_or_else(|| DynWorldAccessError::UnregisteredComponent(TypeId::of::<R>()))
-    }
-
     /// creates a new guard derived from this one, which if invalidated, will not invalidate the original
     fn scope(&self) -> Self {
         let mut new_guard = self.clone();
@@ -607,16 +492,6 @@ impl<'w> WorldAccessGuard<'w> {
         }
 
         Ok(self.inner.cell)
-    }
-
-    /// Purely debugging utility to list all accesses currently held.
-    pub fn list_accesses(&self) -> Vec<(WorldAccessRange, bool)> {
-        self.inner.accesses.list_accesses()
-    }
-
-    /// Returns the number of accesses currently held.
-    pub fn access_len(&self) -> usize {
-        self.inner.accesses.count_accesses()
     }
 }
 
@@ -652,8 +527,6 @@ pub struct ThreadWorldContainer;
 pub struct ThreadScriptContext<'l> {
     /// The world pointer
     pub world: WorldGuard<'l>,
-    // /// The currently active script attachment
-    // pub attachment: ScriptAttachment,
 }
 
 /// Restores the previous [`ThreadWorldContainer`] context when dropped, see [`ThreadWorldContainer::replace_context`].
@@ -691,7 +564,6 @@ impl ThreadWorldContainer {
             })
             .map(|v| ThreadScriptContext {
                 world: v.world.shorten_lifetime(),
-                // attachment: v.attachment,
             })
     }
 }
@@ -812,10 +684,10 @@ mod test {
                 assert!(outer.claim_read_access(key()));
                 assert!(inner.claim_read_access(key()));
             });
-            assert_eq!(guard.access_len(), 2);
+            assert_eq!(guard.inner.accesses.count_accesses(), 2);
         });
         // claims are released when their scope ends
-        assert_eq!(guard.access_len(), 0);
+        assert_eq!(guard.inner.accesses.count_accesses(), 0);
 
         // also when it panics
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -825,19 +697,19 @@ mod test {
             })
         }));
         assert!(panicked.is_err());
-        assert_eq!(guard.access_len(), 0);
+        assert_eq!(guard.inner.accesses.count_accesses(), 0);
 
         // failing closures release their claim too
         let fail = || Err::<(), _>(DynWorldAccessError::missing_world());
-        assert!(guard.with_read_access_and_then(key(), fail).is_err());
-        assert!(guard.with_write_access_and_then(key(), fail).is_err());
-        assert_eq!(guard.access_len(), 0);
+        assert!(guard.with_read_access(key(), fail).unwrap().is_err());
+        assert!(guard.with_write_access(key(), fail).unwrap().is_err());
+        assert_eq!(guard.inner.accesses.count_accesses(), 0);
 
         // and so do panicking ones, outside of a call scope
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             guard.with_write_access(key(), || panic!("in closure"))
         }));
         assert!(panicked.is_err());
-        assert_eq!(guard.access_len(), 0);
+        assert_eq!(guard.inner.accesses.count_accesses(), 0);
     }
 }

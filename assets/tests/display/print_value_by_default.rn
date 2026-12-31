@@ -25,7 +25,7 @@ fn strip_alloc_ids(s) {
 }
 
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let test_utils = import_namespace("test_utils");
     let Vec3 = import_namespace("math").Vec3;
     let vec = Vec3.new(1, 2, 3);
@@ -35,17 +35,11 @@ pub fn main() {
 
     // multiline
     let expected_vec3_debug = " ReflectReference {
-    base: ReflectBaseType {
-        type_id: TypeId(
-            \"glam::Vec3\",
-        ),
-        base_id: Owned(
-            ReflectAllocationId(*anything*),
-        ),
-    },
-    reflect_path: ReferencePath {
-        path: [],
-    },
+    base: Owned(
+        ReflectAllocationId(*anything*),
+    ),
+    root_type: \"glam::Vec3\",
+    steps: [],
 }
 ";
     test_utils.assert_str_eq(strip_alloc_ids(vec.debug()), strip_alloc_ids(expected_vec3_debug));
@@ -53,19 +47,13 @@ pub fn main() {
     let test_resource = world.get_resource(world.get_type_by_name("test_utils::test_data::TestResource"));
 
     let expected_test_resource_debug = "ReflectReference {
-    base: ReflectBaseType {
-        type_id: TypeId(
-            \"test_utils::test_data::TestResource\",
+    base: Resource(
+        ComponentId(
+            test_utils::test_data::TestResource,
         ),
-        base_id: Resource(
-            ComponentId(
-                test_utils::test_data::TestResource,
-            ),
-        ),
-    },
-    reflect_path: ReferencePath {
-        path: [],
-    },
+    ),
+    root_type: \"test_utils::test_data::TestResource\",
+    steps: [],
 }
 ";
 

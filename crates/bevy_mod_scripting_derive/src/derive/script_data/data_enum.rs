@@ -4,9 +4,10 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{DataEnum, DeriveInput, spanned::Spanned};
 
-use super::{Args, typed_through};
+use super::{Args, resolution, script_type};
 
-/// The conversions and documentation of the enum, a name for a nested `Union` of its variants' types.
+/// The conversions and documentation of the enum: the first variant whose type converts the value, a named union of
+/// its variants' types.
 pub(super) fn expand(
     derive_input: &DeriveInput,
     data: &DataEnum,
@@ -37,94 +38,62 @@ pub(super) fn expand(
 
     let bms = &args.shared_args.bms_bindings_path;
     let ident = &derive_input.ident;
-    let last = variants.len() - 1;
-
-    // the enum converts as `Union<T1, Union<T2, T3>>`, and is documented as a named union of its variants' types
-    let typed_through = typed_through(
+    let script_type = script_type(
         derive_input,
         args,
         quote! {
-            #bms::ScriptDataShape::Union(&[#( <#types as #bms::TypedThrough>::through_type_info ),*])
+            #bms::DataStructure::Union(&[#( <#types as #bms::FromArg>::script_type ),*])
         },
     );
-    let last_type = types[last];
-    let repr = types[..last].iter().rev().fold(
-        quote! { #last_type },
-        |inner, ty| quote! { #bms::Union<#ty, #inner> },
-    );
-    // `Union<T1, Union<T2, T3>>` to the variant holding its value
-    let from_repr = (0..last).rev().fold(
-        {
-            let variant = variants[last];
-            quote! { Self::#variant(rest) }
-        },
-        |inner, i| {
-            let variant = variants[i];
-            quote! {
-                match rest.into_left() {
-                    Ok(value) => Self::#variant(value),
-                    Err(rest) => #inner,
-                }
-            }
-        },
-    );
-    // the variant to `Union<T1, Union<T2, T3>>`, the left of as many rights as variants before it
-    let into_repr = variants.iter().enumerate().map(|(i, variant)| {
-        let innermost = match i == last {
-            true => quote! { value },
-            false => quote! { #bms::Union::new_left(value) },
-        };
-        let wrapped = (0..i).fold(
-            innermost,
-            |inner, _| quote! { #bms::Union::new_right(#inner) },
-        );
-        quote! { Self::#variant(value) => #wrapped }
-    });
+    let data = quote! { #bms::conversions::script_data };
+    let (read_resolution, read_given) = resolution(args, quote! { #bms::FromArg }, &types);
+    let (write_resolution, write_given) = resolution(args, quote! { #bms::IntoSink }, &types);
 
     Ok(quote! {
         #[automatically_derived]
-        impl #bms::FromScript for #ident {
-            type This<'w> = Self;
+        impl #bms::FromArg for #ident {
+            // the variants resolve with the enum, see `conversions::script_data`
+            #read_resolution
 
-            fn from_script(
-                value: #bms::ScriptValue,
-                scope: &#bms::CallScope<'_>,
+            unsafe fn from_arg(
+                arg: #bms::Arg<'_>,
+                resolved: Self::Resolved,
+                frame: &#bms::Frame<'_>,
             ) -> Result<Self, #bms::InteropError> {
-                let rest = <#repr as #bms::FromScript>::from_script(value, scope)?;
-                Ok(#from_repr)
+                let _ = resolved;
+                // the first variant which converts it, in order
+                let mut errors = ::std::vec::Vec::new();
+                #(
+                    // SAFETY: the caller's guarantee
+                    match unsafe { <#types as #bms::FromArg>::from_arg(arg, #read_given, frame) } {
+                        Ok(value) => return Ok(Self::#variants(value)),
+                        Err(error) => errors.push(error),
+                    }
+                )*
+                Err(#data::no_variant(stringify!(#ident), errors))
             }
 
-            fn could_convert(value: &#bms::ScriptValue) -> bool {
-                <#repr as #bms::FromScript>::could_convert(value)
-            }
+            #script_type
         }
 
         #[automatically_derived]
-        impl #bms::IntoScript for #ident {
-            fn into_script(
+        impl #bms::IntoSink for #ident {
+            #write_resolution
+
+            unsafe fn into_sink(
                 self,
-                world: #bms::WorldGuard,
-            ) -> Result<#bms::ScriptValue, #bms::InteropError> {
-                let repr: #repr = match self { #( #into_repr, )* };
-                #bms::IntoScript::into_script(repr, world)
+                resolved: Self::Resolved,
+                sink: &mut dyn #bms::Sink,
+                frame: &#bms::Frame<'_>,
+            ) -> Result<(), #bms::InteropError> {
+                let _ = resolved;
+                match self {
+                    // SAFETY: the caller's guarantee
+                    #( Self::#variants(value) => unsafe { <#types as #bms::IntoSink>::into_sink(value, #write_given, sink, frame) }, )*
+                }
             }
-        }
 
-        #typed_through
-
-        #[automatically_derived]
-        impl #bms::ArgMeta for #ident {}
-
-        #[automatically_derived]
-        impl #bms::GetTypeDependencies for #ident {
-            // it isn't reflected, containers of it are registered as containers of the values it converts from
-            type Underlying = #bms::ScriptValue;
-
-            fn register_type_dependencies(registry: &mut #bms::__derive::TypeRegistry) {
-                #bms::__derive::register_data_dependencies(::std::any::TypeId::of::<Self>(), || {
-                    #( <#types as #bms::GetTypeDependencies>::register_type_dependencies(registry); )*
-                });
-            }
+            #script_type
         }
     })
 }

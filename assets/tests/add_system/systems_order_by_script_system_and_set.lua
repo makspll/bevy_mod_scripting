@@ -1,7 +1,7 @@
 -- script systems order against other script systems by label, and against script and Rust sets
 local ScriptAttachment = import_namespace("bms").ScriptAttachment
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 runs = {}
 
 function on_test()
@@ -47,6 +47,13 @@ function on_test()
         bms.system_builder("custom_system_never", script_attachment)
         :after_script_system("does_not_exist", script_attachment))
     assert(not ok and tostring(err):find("does not exist", 1, true), tostring(err))
+
+    -- so does a cycle, the schedule keeps running without the system
+    ok, err = pcall(world.add_system, post_update_schedule,
+        bms.system_builder("custom_system_never", script_attachment)
+        :after_script_system("custom_system_last", script_attachment)
+        :before_script_system("custom_system_first", script_attachment))
+    assert(not ok and tostring(err):find("cyclic", 1, true), tostring(err))
     return true
 end
 

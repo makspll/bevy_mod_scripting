@@ -44,7 +44,7 @@ impl<T> CreateTypeData<T> for MarkAsCore {
 /// The namespace a type lives in, as seen by scripts.
 ///
 /// Types without this type data live in the namespace named after the crate that defines them
-/// (see [`ScriptTypeRegistration::namespace`](crate::ScriptTypeRegistration::namespace)).
+/// (see [`type_namespace`](crate::type_namespace)).
 /// Use this to override that, i.e. for types which are re-exported from a different crate than they are defined in:
 /// ```rust,ignore
 /// registry.register_type_data_with::<T, ScriptNamespace, _>("my_namespace");

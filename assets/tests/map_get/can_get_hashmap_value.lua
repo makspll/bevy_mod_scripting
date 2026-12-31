@@ -1,4 +1,4 @@
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 local Resource = world.get_type_by_name("test_utils::test_data::TestResourceWithVariousFields")
 local resource = assert(world.get_resource(Resource))
 

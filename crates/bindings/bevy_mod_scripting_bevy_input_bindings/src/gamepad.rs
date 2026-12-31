@@ -1,13 +1,11 @@
-//! Gamepads: the [`Gamepad`] component, and the `world` function which finds them (`world` is `import_namespace("bms").world`).
+//! Gamepads: the [`Gamepad`] component, and the `world` function which finds them (`world` is `import_namespace("bms.world")`).
 
 // `script_bindings` expects these in scope
 use bevy_ecs::{entity::Entity, reflect::AppTypeRegistry, world::World};
 use bevy_input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
 use bevy_math::Vec2;
 use bevy_mod_scripting_bindings::{
-    InteropError, ScriptQueryBuilder, WorldExtensions,
-    conversions::from::{R, V},
-    function::script_function::FunctionCallContext,
+    FunctionCallContext, InteropError, ScriptQueryBuilder, WorldExtensions, {R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 
@@ -61,7 +59,7 @@ impl Gamepad {
     remote,
     name = "world_input_functions",
     bms_bindings_path = "bevy_mod_scripting_bindings",
-    unregistered
+    in_namespace = "bms.world"
 )]
 impl World {
     /// The entities of the connected gamepads.

@@ -35,7 +35,7 @@ pub fn on_test() {
 
 // entity_b: calls them from its own context
 pub fn on_test_post_update() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let exports = import_namespace("script.exports");
     assert!(exports.add(40, 2) == 42, "exported function should return its result");
     assert!(exports.greet("bms") == "hello bms");

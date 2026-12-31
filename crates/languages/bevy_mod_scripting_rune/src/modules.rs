@@ -1,7 +1,7 @@
 //! The modules available to every script besides the types, see [`crate::types`].
 use std::sync::{Arc, Mutex};
 
-use bevy_mod_scripting_bindings::{InteropError, ScriptValue, builtins::builtins};
+use bevy_mod_scripting_bindings::{Callable, InteropError, ScriptValue};
 use bevy_platform::collections::HashMap;
 use rune::{
     Any, ContextError, Module,
@@ -10,23 +10,32 @@ use rune::{
 
 use crate::{
     error::vm,
-    native::RuneArg,
-    types::{ScriptFunction, call_raw, converter},
-    value::{from_rune, to_rune},
+    native::{RuneArgs, with_frame},
+    types::{RuneNamespace, call_raw, sink_for},
+    value::{from_rune, new_value, to_rune},
 };
 
 /// The values stored by a script with `state()`, kept as long as its context.
 ///
 /// Rune values can't be kept in a context, which has to be sendable, so these are plain script values.
 /// Reading from the state returns a copy, a new value has to be assigned to change it.
-pub type StateStore = Arc<Mutex<HashMap<String, ScriptValue>>>;
+pub type StateStore = Arc<Mutex<HashMap<String, StateValue>>>;
+
+/// A value in the [`StateStore`].
+#[derive(Clone)]
+pub enum StateValue {
+    /// A plain value
+    Value(ScriptValue),
+    /// An imported namespace, kept a namespace
+    Namespace(RuneNamespace),
+}
 
 /// The script's state store, see [`StateStore`].
 #[derive(Any, Clone)]
 #[rune(item = ::bms, name = State)]
 pub struct RuneState(StateStore);
 
-fn lock(state: &StateStore) -> std::sync::MutexGuard<'_, HashMap<String, ScriptValue>> {
+fn lock(state: &StateStore) -> std::sync::MutexGuard<'_, HashMap<String, StateValue>> {
     state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -35,16 +44,19 @@ pub fn register_globals(
     module: &mut Module,
     state: StateStore,
     register_callback: fn(String, Function) -> Result<(), InteropError>,
+    builtins: Vec<(&'static str, Arc<dyn Callable>)>,
 ) -> Result<(), ContextError> {
-    for (name, function) in builtins() {
-        let function = ScriptFunction::Plain(function);
-        let convert = converter(name);
+    for (name, function) in builtins {
+        let sink = sink_for(name);
         module
             .raw_function(
                 name,
                 call_raw(move |values: &[Value]| {
-                    let args = values.iter().map(RuneArg::Value).collect::<Vec<_>>();
-                    function.call(&args, convert)
+                    with_frame(|frame, _| {
+                        let mut sink = sink();
+                        function.call(frame, &RuneArgs::new(None, values), &mut sink)?;
+                        sink.into_value()
+                    })
                 }),
             )
             .build()?;
@@ -75,7 +87,8 @@ pub fn register_globals(
     // the key is borrowed, a `String` parameter would take the string out of the variable the script passed
     module.associated_function(&Protocol::INDEX_GET, |this: &RuneState, key: &str| {
         vm(match lock(&this.0).get(key) {
-            Some(value) => to_rune(value.clone()),
+            Some(StateValue::Value(value)) => to_rune(value.clone()),
+            Some(StateValue::Namespace(namespace)) => new_value(namespace.clone()),
             None => to_rune(ScriptValue::Unit),
         })
     })?;
@@ -83,7 +96,10 @@ pub fn register_globals(
         &Protocol::INDEX_SET,
         |this: &RuneState, key: &str, value: Value| {
             vm((|| {
-                let value = from_rune(&value)?;
+                let value = match value.borrow_ref::<RuneNamespace>() {
+                    Ok(namespace) => StateValue::Namespace(namespace.clone()),
+                    Err(_) => StateValue::Value(from_rune(&value)?),
+                };
                 lock(&this.0).insert(key.to_owned(), value);
                 Ok::<_, InteropError>(())
             })())

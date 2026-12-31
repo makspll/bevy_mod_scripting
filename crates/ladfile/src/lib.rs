@@ -217,12 +217,6 @@ impl Default for LadFile {
 pub struct LadInstance {
     /// The kind of the instance
     pub type_kind: LadTypeKind,
-
-    /// whether the instance is static or not
-    ///
-    /// static instances do not support method call syntax on them. I.e. only functions without a self parameter can be called on them.
-    /// They also do not support field access syntax.
-    pub is_static: bool,
 }
 
 #[derive(
@@ -252,8 +246,6 @@ pub struct LadFunction {
     pub namespace: LadFunctionNamespace,
     /// The identifier or name of the function.
     pub identifier: Cow<'static, str>,
-    /// If `Some`, signifies the function is an overload of another function
-    pub overload_index: Option<usize>,
     /// The argument information for the function.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub arguments: Vec<LadArgument>,
@@ -283,24 +275,6 @@ pub struct LadFunctionMetadata {
     pub misc: HashMap<String, String>,
 }
 
-impl LadFunction {
-    /// Checks if the function is an overload, and if so parses the overload number and the true name.
-    pub fn as_overload(&self) -> Option<(Cow<'static, str>, usize)> {
-        self.overload_index
-            .map(|index| (self.identifier.clone(), index))
-    }
-
-    /// Qualifies the identifier of this function with its overload number.
-    /// Use this instead of the identifier if you require a unique name per function.
-    pub fn identifier_with_overload(&self) -> Cow<'static, str> {
-        if let Some(index) = self.overload_index {
-            format!("{}-{index}", self.identifier).into()
-        } else {
-            self.identifier.clone()
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 /// A function namespace used in a LAD file.
@@ -316,7 +290,7 @@ pub enum LadFunctionNamespace {
     },
     /// A function on a variant of an enum, i.e. `MyEnum.Variant:new{...}`.
     ///
-    /// These are the functions on `EnumVariantRef` whose signatures depend on the variant, bound to it.
+    /// These are the functions of groups on variants, bound to it.
     Variant {
         /// The enum
         #[serde(rename = "type")]
@@ -389,7 +363,7 @@ pub enum LadTypeKind {
     },
     /// An array
     Array(Box<LadTypeKind>, usize),
-    /// A primitive type, implementing `IntoScript` and `FromScript` natively in BMS.
+    /// A primitive type, implementing `IntoSink` and `FromArg` natively in BMS.
     Primitive(ReflectionPrimitiveKind),
     /// A union of two or more types
     Union(Vec<LadTypeKind>),
@@ -419,7 +393,7 @@ pub enum LadTypeKind {
     /// One exact string, i.e. one of the names of the variants of an enum passed by name.
     Literal(Cow<'static, str>),
     /// A type itself rather than a value of it, i.e. the component type `get_component` takes,
-    /// `{ "type": { "of": { "param": "A" }, "erased": { "val": "..::ScriptComponentRegistration" } } }`.
+    /// `{ "type": { "of": { "param": "A" }, "erased": { "primitive": "type" } } }`.
     Type {
         /// The type, usually a parameter of the function, see [`LadFunction::generics`]
         of: LadNamedType,
@@ -743,59 +717,6 @@ pub trait ArgumentVisitor {
     }
 }
 
-// #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-// /// A BMS primitive definition
-// pub struct LadBMSPrimitiveType {
-//     /// The kind of primitive
-//     pub kind: ReflectionPrimitiveKind,
-//     /// The documentation describing the primitive
-//     pub documentation: Cow<'static, str>,
-// }
-
-// impl LadBMSPrimitiveType {
-//     /// Get the corresponding type id for a primitive kind.
-//     pub fn lad_type_id(kind: ReflectionPrimitiveKind) -> LadTypeId {
-//         match kind {
-//             ReflectionPrimitiveKind::Bool => LadTypeId::new_string_id("bool".into()),
-//             ReflectionPrimitiveKind::Isize => LadTypeId::new_string_id("isize".into()),
-//             ReflectionPrimitiveKind::I8 => LadTypeId::new_string_id("i8".into()),
-//             ReflectionPrimitiveKind::I16 => LadTypeId::new_string_id("i16".into()),
-//             ReflectionPrimitiveKind::I32 => LadTypeId::new_string_id("i32".into()),
-//             ReflectionPrimitiveKind::I64 => LadTypeId::new_string_id("i64".into()),
-//             ReflectionPrimitiveKind::I128 => LadTypeId::new_string_id("i128".into()),
-//             ReflectionPrimitiveKind::Usize => LadTypeId::new_string_id("usize".into()),
-//             ReflectionPrimitiveKind::U8 => LadTypeId::new_string_id("u8".into()),
-//             ReflectionPrimitiveKind::U16 => LadTypeId::new_string_id("u16".into()),
-//             ReflectionPrimitiveKind::U32 => LadTypeId::new_string_id("u32".into()),
-//             ReflectionPrimitiveKind::U64 => LadTypeId::new_string_id("u64".into()),
-//             ReflectionPrimitiveKind::U128 => LadTypeId::new_string_id("u128".into()),
-//             ReflectionPrimitiveKind::F32 => LadTypeId::new_string_id("f32".into()),
-//             ReflectionPrimitiveKind::F64 => LadTypeId::new_string_id("f64".into()),
-//             ReflectionPrimitiveKind::Char => LadTypeId::new_string_id("char".into()),
-//             ReflectionPrimitiveKind::Str => LadTypeId::new_string_id("str".into()),
-//             ReflectionPrimitiveKind::String => LadTypeId::new_string_id("String".into()),
-//             ReflectionPrimitiveKind::OsString => LadTypeId::new_string_id("OsString".into()),
-//             ReflectionPrimitiveKind::PathBuf => LadTypeId::new_string_id("PathBuf".into()),
-//             ReflectionPrimitiveKind::FunctionCallContext => {
-//                 LadTypeId::new_string_id("FunctionCallContext".into())
-//             }
-//             ReflectionPrimitiveKind::DynamicFunction => {
-//                 LadTypeId::new_string_id("DynamicFunction".into())
-//             }
-//             ReflectionPrimitiveKind::DynamicFunctionMut => {
-//                 LadTypeId::new_string_id("DynamicFunctionMut".into())
-//             }
-//             ReflectionPrimitiveKind::ReflectReference => {
-//                 LadTypeId::new_string_id("ReflectReference".into())
-//             }
-//             ReflectionPrimitiveKind::ScriptValue => LadTypeId::new_string_id("ScriptValue".into()),
-//             ReflectionPrimitiveKind::External(external) => {
-//                 LadTypeId::new_string_id(external.into())
-//             }
-//         }
-//     }
-// }
-
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -825,7 +746,7 @@ impl LadTypeId {
 #[serde(untagged)]
 pub enum LadType {
     /// Plain data, copied to and from scripts, i.e. a type deriving `ScriptData`: a map of its fields (a struct) or
-    /// any of several kinds of values (an enum), see [`LadDataShape`].
+    /// any of several kinds of values (an enum), see [`LadDataStructure`].
     ///
     /// Scripts never hold a reference to it nor import it, so it has no functions, registration or metadata.
     Data(LadDataType),
@@ -926,15 +847,15 @@ pub struct LadDataType {
 
     /// What the type is made of, serialized as its `fields` or its `union`.
     #[serde(flatten)]
-    pub shape: LadDataShape,
+    pub structure: LadDataStructure,
 }
 
 impl LadDataType {
     /// The kinds the type is made of: the types of its fields, or the members of its union.
     pub fn kinds(&self) -> Vec<&LadTypeKind> {
-        match &self.shape {
-            LadDataShape::Fields(fields) => fields.iter().map(|f| &f.type_).collect(),
-            LadDataShape::Union(kinds) => kinds.iter().collect(),
+        match &self.structure {
+            LadDataStructure::Fields(fields) => fields.iter().map(|f| &f.type_).collect(),
+            LadDataStructure::Union(kinds) => kinds.iter().collect(),
         }
     }
 }
@@ -942,7 +863,7 @@ impl LadDataType {
 /// What a [`LadDataType`] is made of.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum LadDataShape {
+pub enum LadDataStructure {
     /// A map of these fields, in order, i.e. a struct. A field with `has_default` can be left out.
     ///
     /// Functions refer to it as a [`LadTypeKind::Fields`] of the type.
@@ -1008,7 +929,7 @@ pub struct LadTypeDefinition {
 }
 
 /// Metadata either calculated from the type registry or added by plugins
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LadTypeMetadata {
     /// True if the type is a component according to the type registry
     pub is_component: bool,
@@ -1027,11 +948,6 @@ pub struct LadTypeMetadata {
 
     /// Set to a primitive kind if this type is mapped to a primitive
     pub mapped_to_primitive_kind: Option<ReflectionPrimitiveKind>,
-
-    /// The registration type scripts receive for this type, i.e. `ScriptComponentRegistration` for a component,
-    /// as given by `world.get_type_by_name`. Set if the registration type is in the file.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub registration: Option<LadTypeId>,
 
     /// Set if the type has a registered `Default` implementation.
     ///

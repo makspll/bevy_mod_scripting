@@ -9,7 +9,7 @@ use std::{
 };
 
 use bevy_mod_scripting_asset::Language;
-use bevy_mod_scripting_bindings::InteropError;
+use bevy_mod_scripting_bindings::{InteropError, LocationContext};
 
 use ::bevy_reflect::Reflect;
 use bevy_mod_scripting_display::{DebugWithTypeInfo, DisplayWithTypeInfo, WithTypeInfo};
@@ -220,39 +220,32 @@ impl ScriptError {
         }))
     }
 
-    /// Creates a new script error with a reason
-    pub fn with_script<S: ToString>(self, script: S) -> Self {
-        Self(Arc::new(ScriptErrorInner {
-            script: Some(script.to_string()),
-            context: self.0.context.clone(),
-            reason: self.0.reason.clone(),
-            language: self.0.language.clone(),
-        }))
+    /// Where in a script the function which failed was called, see [`InteropError::location`].
+    pub fn location(&self) -> Option<&LocationContext> {
+        match &self.reason {
+            Reason::WithoutTypeInfo(error) => error.downcast_ref::<InteropError>()?.location(),
+            Reason::WithTypeInfo(_) => None,
+        }
+    }
+
+    /// Sets the script on the error
+    pub fn with_script<S: ToString>(mut self, script: S) -> Self {
+        Arc::make_mut(&mut self.0).script = Some(script.to_string());
+        self
     }
 
     /// Sets the language context on the error
-    pub fn with_language(self, language: Language) -> Self {
-        Self(Arc::new(ScriptErrorInner {
-            script: self.0.script.clone(),
-            context: self.0.context.clone(),
-            reason: self.0.reason.clone(),
-            language,
-        }))
+    pub fn with_language(mut self, language: Language) -> Self {
+        Arc::make_mut(&mut self.0).language = language;
+        self
     }
 
     /// Adds string context to the error
-    pub fn with_context(self, context: impl Into<Cow<'static, str>>) -> Self {
-        let script = self.0.script.clone();
-        let reason = self.0.reason.clone();
-        let mut new_ctxt = self.0.context.clone();
-        new_ctxt.push(Context::String(context.into()));
-
-        Self(Arc::new(ScriptErrorInner {
-            language: self.language.clone(),
-            script,
-            context: new_ctxt,
-            reason,
-        }))
+    pub fn with_context(mut self, context: impl Into<Cow<'static, str>>) -> Self {
+        Arc::make_mut(&mut self.0)
+            .context
+            .push(Context::String(context.into()));
+        self
     }
 
     /// Adds context which requires type information to be printed
@@ -261,74 +254,35 @@ impl ScriptError {
         prefix: Option<impl Into<Cow<'static, str>>>,
         context: impl DisplayWithTypeInfo + Send + Sync + 'static,
     ) -> Self {
-        let script = self.0.script.clone();
-        let reason = self.0.reason.clone();
-        let mut new_ctxt = self.0.context.clone();
-        new_ctxt.push(Context::WithTypeInfo(
-            prefix.map(Into::into),
-            Arc::new(context),
-        ));
-
-        Self(Arc::new(ScriptErrorInner {
-            language: self.language.clone(),
-            script,
-            context: new_ctxt,
-            reason,
-        }))
+        self.with_type_info_context_boxed(prefix, Box::new(context))
     }
 
     /// Adds context which requires type information to be printed in boxed form.
     pub fn with_type_info_context_boxed(
-        self,
+        mut self,
         prefix: Option<impl Into<Cow<'static, str>>>,
         context: Box<dyn DisplayWithTypeInfo + Send + Sync + 'static>,
     ) -> Self {
-        let script = self.0.script.clone();
-        let reason = self.0.reason.clone();
-        let mut new_ctxt = self.0.context.clone();
-        new_ctxt.push(Context::WithTypeInfo(
-            prefix.map(Into::into),
-            Arc::from(context),
-        ));
-
-        Self(Arc::new(ScriptErrorInner {
-            language: self.language.clone(),
-            script,
-            context: new_ctxt,
-            reason,
-        }))
+        Arc::make_mut(&mut self.0)
+            .context
+            .push(Context::WithTypeInfo(
+                prefix.map(Into::into),
+                Arc::from(context),
+            ));
+        self
     }
 }
-
-#[derive(Clone, Debug, PartialEq)]
-/// An error thrown when a resource is missing
-pub struct MissingResourceError(&'static str);
-
-impl MissingResourceError {
-    /// Creates a new missing resource error
-    pub fn new<R>() -> Self {
-        Self(std::any::type_name::<R>())
-    }
-}
-
-impl Display for MissingResourceError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "Missing resource: {}. Was the plugin initialized correctly?",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for MissingResourceError {}
 
 impl From<InteropError> for ScriptError {
-    fn from(val: InteropError) -> Self {
-        let (ctxt, err) = val.unwrap_context();
-        let mut err = ScriptError::new_with_type_info(err);
-        for ctxt in ctxt {
-            err = err.with_context(ctxt);
+    fn from(mut val: InteropError) -> Self {
+        let mut contexts = Vec::new();
+        while let InteropError::WithContext { context, error } = val {
+            contexts.push(context);
+            val = *error;
+        }
+        let mut err = ScriptError::new_without_type_info(val);
+        for context in contexts.into_iter().rev() {
+            err = err.with_context(context);
         }
         err
     }
@@ -337,21 +291,5 @@ impl From<InteropError> for ScriptError {
 impl From<Utf8Error> for ScriptError {
     fn from(val: Utf8Error) -> Self {
         ScriptError::new_without_type_info(val)
-    }
-}
-
-/// Utility trait for flattening errors
-pub trait FlattenError<O, E> {
-    /// Flattens the error into a single error type
-    fn flatten_interop_error(self) -> Result<O, E>;
-}
-
-impl<O> FlattenError<O, InteropError> for Result<Result<O, InteropError>, InteropError> {
-    fn flatten_interop_error(self) -> Result<O, InteropError> {
-        match self {
-            Ok(Ok(o)) => Ok(o),
-            Ok(Err(e)) => Err(e),
-            Err(e) => Err(e),
-        }
     }
 }

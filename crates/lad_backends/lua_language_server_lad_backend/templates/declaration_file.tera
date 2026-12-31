@@ -26,22 +26,6 @@
 {# newline #}
 {# newline #}
 {{- self::multiline_description(description=function.documentation) -}}
-{%- if function.async_fn -%}
----@async
-{# newline #}
-{%- endif -%}
-{%- if function.deprecated -%}
----@deprecated
-{# newline #}
-{%- endif -%}
-{%- if function.no_discard -%}
----@nodiscard
-{# newline #}
-{%- endif -%}
-{%- if function.package -%}
----@package
-{# newline #}
-{%- endif -%}
 {%- for generic in function.generics -%}
 ---@generic {{ generic }}
 {# newline #}
@@ -76,7 +60,7 @@ function {% if module.class -%}{{module.table}}.{%- endif -%} {{ function.name }
 
 {%- macro class_field(field) -%}
 {{ self::multiline_description(description=field.description) -}}
----@field {{ field.scope }} {{ field.name }}{% if field.optional %}?{% endif %} {{ self::lua_type(ty=field.ty) }}
+---@field  {{ field.name }}{% if field.optional %}?{% endif %} {{ self::lua_type(ty=field.ty) }}
 {# newline -#}
 {%- endmacro class_field -%}
 

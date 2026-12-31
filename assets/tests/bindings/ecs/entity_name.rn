@@ -1,5 +1,5 @@
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let Entity = import_namespace("ecs").Entity;
     let Name = import_namespace("ecs").Name;
     let entity = world.spawn();

@@ -4,8 +4,7 @@
 use bevy_animation::{AnimationPlayer, graph::AnimationNodeIndex};
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{M, R},
+    InteropError, {M, R},
 };
 use bevy_mod_scripting_derive::script_bindings;
 

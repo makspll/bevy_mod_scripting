@@ -5,8 +5,7 @@ use std::time::Duration;
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{M, R, Union, V},
+    InteropError, {M, R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 use bevy_time::{Stopwatch, Timer, TimerMode};

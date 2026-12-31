@@ -9,8 +9,8 @@ use bevy_ecs::{
     world::WorldId,
 };
 use bevy_mod_scripting_bindings::{
-    AppScriptCallbackRunners, CurrentScriptAttachment, InteropError, ScriptCallbackResults,
-    ScriptValue, WorldExtensions,
+    AppScriptCallbackRunners, Args, CurrentScriptAttachment, InteropError, ScriptCallbackResults,
+    ScriptValue, ScriptValueArgs, Sink, WorldExtensions,
 };
 use bevy_mod_scripting_display::{DisplayProxy, WithTypeInfo};
 use bevy_mod_scripting_script::ScriptAttachment;
@@ -45,21 +45,45 @@ impl Drop for RestoreAttachmentOnDrop<'_, '_> {
     }
 }
 
-/// A function that handles a callback event
+/// Runs `run` as `attachment`, i.e. what it registers belongs to that script.
+pub fn with_attachment<R>(
+    world: &WorldGuard,
+    attachment: &ScriptAttachment,
+    run: impl FnOnce() -> R,
+) -> R {
+    let current = CurrentScriptAttachment(Some(attachment.clone()));
+    let _restore = RestoreAttachmentOnDrop(world, world.replace_cached_registry(current));
+    run()
+}
+
+/// A function that handles a callback event: reads `args` into the language's own values, and writes the callback's result into
+/// `result`. Writing nothing is returning nothing, i.e. if the script has no such callback.
 pub type HandlerFn<P> = fn(
-    args: Vec<ScriptValue>,
+    args: &dyn Args,
     context_key: &ScriptAttachment,
     callback: &CallbackLabel,
     context: &mut <P as IntoScriptPluginParams>::C,
     world_id: WorldId,
-) -> Result<ScriptValue, InteropError>;
+    result: &mut dyn Sink,
+) -> Result<(), InteropError>;
 
 /// A utility trait, implemented for all types implementing `IntoScriptPluginParams`.
 ///
 /// Calls the underlying handler function with the provided arguments and context.
 /// Implementations will handle the necessary thread local context emplacement and retrieval.
 pub trait ScriptingHandler<P: IntoScriptPluginParams> {
-    /// Locks the given context and calls the handler function in it with the given arguments.
+    /// Calls the handler function, or the callback the script registered, in the given context, see [`Self::run_in_context`].
+    fn handle(
+        args: &dyn Args,
+        context_key: &ScriptAttachment,
+        callback: &CallbackLabel,
+        script_ctxt: &Arc<Mutex<P::C>>,
+        script_callbacks: ScriptCallbacks<P>,
+        world: WorldGuard,
+    ) -> Result<ScriptValue, InteropError>;
+
+    /// Locks the given context and calls `run` in it, as the given script. Languages use this to call functions they kept from
+    /// a script which isn't running. `callback` is what errors call it.
     ///
     /// Callbacks can run other callbacks while their own context is locked. Re-entering a context which is already
     /// running a callback on this thread would deadlock, so this returns an error instead.
@@ -67,26 +91,63 @@ pub trait ScriptingHandler<P: IntoScriptPluginParams> {
     /// Contexts locked by other threads are waited on as usual.
     ///
     /// Once the outermost callback on this thread finishes, the callbacks queued in the meantime are run, see [`run_queued_callbacks`].
-    fn handle(
-        args: Vec<ScriptValue>,
+    fn run_in_context<R>(
         context_key: &ScriptAttachment,
         callback: &CallbackLabel,
         script_ctxt: &Arc<Mutex<P::C>>,
-        script_callbacks: ScriptCallbacks<P>,
         world: WorldGuard,
-    ) -> Result<ScriptValue, InteropError>;
+        run: impl FnOnce(&mut P::C, WorldId) -> Result<R, InteropError>,
+    ) -> Result<R, InteropError>;
 }
 
 impl<P: IntoScriptPluginParams> ScriptingHandler<P> for P {
     /// Calls the handler function while providing the necessary thread local context
     fn handle(
-        args: Vec<ScriptValue>,
+        args: &dyn Args,
         attachment: &ScriptAttachment,
         callback: &CallbackLabel,
         script_ctxt: &Arc<Mutex<P::C>>,
         script_callbacks: ScriptCallbacks<P>,
         world: WorldGuard,
     ) -> Result<ScriptValue, InteropError> {
+        Self::run_in_context(
+            attachment,
+            callback,
+            script_ctxt,
+            world,
+            |script_ctxt, world_id| {
+                let mut result = ScriptValue::Unit;
+                let callbacks = script_callbacks.callbacks.read();
+                if let Some(callback) = callbacks
+                    .get(&CallbackKeyRef(attachment, callback.as_ref()))
+                    .cloned()
+                {
+                    drop(callbacks);
+                    callback(args, script_ctxt, world_id, &mut result)?;
+                } else {
+                    drop(callbacks);
+                    let handler = Self::handler();
+                    handler(
+                        args,
+                        attachment,
+                        callback,
+                        script_ctxt,
+                        world_id,
+                        &mut result,
+                    )?;
+                }
+                Ok(result)
+            },
+        )
+    }
+
+    fn run_in_context<R>(
+        attachment: &ScriptAttachment,
+        callback: &CallbackLabel,
+        script_ctxt: &Arc<Mutex<P::C>>,
+        world: WorldGuard,
+        run: impl FnOnce(&mut P::C, WorldId) -> Result<R, InteropError>,
+    ) -> Result<R, InteropError> {
         let result = {
             let _executing = ExecutingContext::enter(script_ctxt).map_err(|reason| {
                 // the guard still carries the attachment of the callback which is running right now
@@ -97,23 +158,7 @@ impl<P: IntoScriptPluginParams> ScriptingHandler<P> for P {
             let script_ctxt = &mut *script_ctxt;
             WorldGuard::with_existing_static_guard(world.clone(), |world| {
                 // restored on drop (also on panic), so that a callback running inside another one leaves the outer callback's attachment intact
-                let _restore = RestoreAttachmentOnDrop(
-                    &world,
-                    world
-                        .replace_cached_registry(CurrentScriptAttachment(Some(attachment.clone()))),
-                );
-                let world_id = world.id();
-                let callbacks = script_callbacks.callbacks.read();
-                if let Some(callback) = callbacks
-                    .get(&CallbackKeyRef(attachment, callback.as_ref()))
-                    .cloned()
-                {
-                    drop(callbacks);
-                    callback(args, script_ctxt, world_id)
-                } else {
-                    drop(callbacks);
-                    Self::handler()(args, attachment, callback, script_ctxt, world_id)
-                }
+                with_attachment(&world, attachment, || run(script_ctxt, world.id()))
             })
         };
 
@@ -139,8 +184,7 @@ pub fn run_callback_on_recipients<P: IntoScriptPluginParams>(
     label: &str,
     args: Vec<ScriptValue>,
 ) -> Result<ScriptCallbackResults, InteropError> {
-    let label = CallbackLabel::new(label)
-        .ok_or_else(|| InteropError::string(format!("`{label}` is not a valid callback name")))?;
+    let label = CallbackLabel::from(label);
     let specific = matches!(
         recipients,
         Recipients::ScriptEntity(_, _) | Recipients::StaticScript(_)
@@ -152,7 +196,7 @@ pub fn run_callback_on_recipients<P: IntoScriptPluginParams>(
         .filter_map(|(attachment, context)| {
             let result = match context.as_loaded() {
                 Some(context) => P::handle(
-                    args.clone(),
+                    &ScriptValueArgs(&args),
                     &attachment,
                     &label,
                     context,
@@ -380,7 +424,6 @@ impl Drop for ExecutingContext {
 /// Passes events with the specified label to the script callback with the same name and runs the callback.
 ///
 /// If any of the resources required for the handler are missing, the system will log this issue and do nothing.
-#[allow(deprecated)]
 pub fn event_handler<L: IntoCallbackLabel, P: IntoScriptPluginParams>(
     world: &mut World,
     state: &mut SystemState<Local<MessageCursor<ScriptCallbackMessage>>>,
@@ -404,7 +447,6 @@ pub fn event_handler<L: IntoCallbackLabel, P: IntoScriptPluginParams>(
 }
 
 #[profiling::function]
-#[allow(deprecated)]
 pub(crate) fn event_handler_inner<P: IntoScriptPluginParams>(
     callback_label: CallbackLabel,
     mut event_cursor: Local<MessageCursor<ScriptCallbackMessage>>,
@@ -425,19 +467,17 @@ pub(crate) fn event_handler_inner<P: IntoScriptPluginParams>(
     let events = match events {
         Ok(events) => events,
         Err(err) => {
-            error!(
-                "Failed to read script callback events: {}",
-                WithTypeInfo::new_with_info(&err, &guard)
-            );
+            error!("Failed to read script callback events: {}", err);
             return;
         }
     };
 
     let mut events_to_requeue = vec![];
 
-    for event in events.into_iter().filter(|e| {
-        e.label == callback_label && e.language.as_ref().is_none_or(|l| l == &P::LANGUAGE)
-    }) {
+    for event in events
+        .into_iter()
+        .filter(|e| e.language.as_ref().is_none_or(|l| l == &P::LANGUAGE))
+    {
         let recipients = event.recipients.get_recipients(script_context.clone());
         let highly_specific = matches!(
             event.recipients,
@@ -462,7 +502,7 @@ pub(crate) fn event_handler_inner<P: IntoScriptPluginParams>(
                 continue;
             };
             let call_result = P::handle(
-                event.args.clone(),
+                &ScriptValueArgs(&event.args),
                 &attachment,
                 &callback_label,
                 ctxt,
@@ -473,7 +513,7 @@ pub(crate) fn event_handler_inner<P: IntoScriptPluginParams>(
                 ScriptError::from(e)
                     .with_script(attachment.script().display())
                     .with_context(format!("callback: {}", event.label))
-                    .with_type_info_context(Some("args: "), event.args.clone())
+                    .with_context(format!("args: {:?}", event.args))
                     .with_language(P::LANGUAGE)
             });
 
@@ -518,10 +558,7 @@ pub fn send_callback_response(world: WorldGuard, response: ScriptCallbackRespons
         });
 
     if let Err(err) = err {
-        error!(
-            "Failed to send script callback response: {}",
-            WithTypeInfo::new_with_info(&err, &world)
-        );
+        error!("Failed to send script callback response: {}", err);
     }
 }
 
@@ -540,10 +577,7 @@ pub fn send_script_errors<'e>(
     });
 
     if let Err(err) = err {
-        error!(
-            "Failed to send script error events: {}",
-            WithTypeInfo::new_with_info(&err, &world)
-        );
+        error!("Failed to send script error events: {}", err);
     }
 }
 
@@ -568,10 +602,7 @@ pub fn script_error_logger(
             }
         }
         Err(err) => {
-            error!(
-                "Script errors occured but could not be accessed:\n{}",
-                WithTypeInfo::new_with_info(&err, &guard)
-            );
+            error!("Script errors occured but could not be accessed:\n{}", err);
         }
     }
 }
@@ -622,7 +653,7 @@ mod test {
     ) {
         callbacks.callbacks.write().insert(
             (attachment.clone(), label.to_owned()),
-            Arc::new(move |_, _, _| callback()),
+            Arc::new(move |_, _, _, result| callback()?.write(result)),
         );
     }
 
@@ -642,7 +673,7 @@ mod test {
     ) -> Result<ScriptValue, InteropError> {
         with_guard(|guard| {
             TestPlugin::handle(
-                vec![],
+                &ScriptValueArgs(&[]),
                 attachment,
                 &label.into(),
                 context,
@@ -671,7 +702,7 @@ mod test {
         );
         register(&callbacks, &script, "outer", move || {
             let err = TestPlugin::handle(
-                vec![],
+                &ScriptValueArgs(&[]),
                 &inner_script,
                 &"outer".into(),
                 &inner_context,
@@ -705,7 +736,7 @@ mod test {
         let (inner_callbacks, expected_outer) = (callbacks.clone(), outer.clone());
         register(&callbacks, &outer, "outer", move || {
             let result = TestPlugin::handle(
-                vec![],
+                &ScriptValueArgs(&[]),
                 &inner,
                 &"inner".into(),
                 &inner_context,
@@ -740,7 +771,7 @@ mod test {
             (callbacks.clone(), context.clone(), attachment.clone());
         register(&callbacks, &attachment, "reenter", move || {
             TestPlugin::handle(
-                vec![],
+                &ScriptValueArgs(&[]),
                 &inner_attachment,
                 &"other".into(),
                 &inner_context,
@@ -771,7 +802,7 @@ mod test {
             (callbacks.clone(), shared_context.clone(), target.clone());
         register(&callbacks, &caller, "caller", move || {
             TestPlugin::handle(
-                vec![],
+                &ScriptValueArgs(&[]),
                 &inner_target,
                 &"target".into(),
                 &inner_context,
@@ -800,7 +831,7 @@ mod test {
             (callbacks.clone(), context_b.clone(), b.clone());
         register(&callbacks, &a, "start", move || {
             TestPlugin::handle(
-                vec![],
+                &ScriptValueArgs(&[]),
                 &inner_b,
                 &"bounce".into(),
                 &inner_context,
@@ -812,7 +843,7 @@ mod test {
             (callbacks.clone(), context_a.clone(), a.clone());
         register(&callbacks, &b, "bounce", move || {
             TestPlugin::handle(
-                vec![],
+                &ScriptValueArgs(&[]),
                 &inner_a,
                 &"start".into(),
                 &inner_context,
@@ -839,7 +870,7 @@ mod test {
         // every level runs in a fresh context, so only the depth limit can stop this
         register(&callbacks, &attachment, "recurse", move || {
             TestPlugin::handle(
-                vec![],
+                &ScriptValueArgs(&[]),
                 &inner_attachment,
                 &"recurse".into(),
                 &new_context(),
@@ -947,16 +978,6 @@ mod test {
     }
 
     #[test]
-    fn invalid_callback_label_errors() {
-        let err = run_on_recipients(Recipients::AllScripts, "not a label")
-            .expect_err("label with spaces is invalid");
-        assert!(
-            err.to_string().contains("not a valid callback name"),
-            "{err}"
-        );
-    }
-
-    #[test]
     fn plugin_registers_runner_reachable_from_world_guard() {
         let mut app = App::default();
         app.add_plugins((bevy_asset::AssetPlugin::default(), TestPlugin::default()));
@@ -1038,7 +1059,7 @@ mod test {
         let cache = WorldAccessGuard::setup_cache(world, CurrentScriptAttachment::empty());
         let guard = WorldAccessGuard::new_exclusive(world, cache);
         TestPlugin::handle(
-            vec![],
+            &ScriptValueArgs(&[]),
             &script(n),
             &label.into(),
             &context,
@@ -1173,7 +1194,7 @@ mod test {
             )
         };
         TestPlugin::handle(
-            vec![],
+            &ScriptValueArgs(&[]),
             &script(1),
             &"outer".into(),
             &context,

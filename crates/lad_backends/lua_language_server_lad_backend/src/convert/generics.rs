@@ -6,7 +6,7 @@ use ladfile::{
     LadTypeKind, ReflectionPrimitiveKind,
 };
 
-use crate::lua_declaration_file::{ClassField, FieldScope, LuaClass, LuaModule, LuaType};
+use crate::lua_declaration_file::{ClassField, LuaClass, LuaModule, LuaType};
 
 use super::{
     enum_variant_class, lad_function_to_lua_function, lad_instance_to_lua_type, lad_variant_name,
@@ -70,7 +70,6 @@ fn variant_modules(
                 name: variant_class.clone(),
                 args: params.clone(),
             },
-            scope: FieldScope::Public,
             optional: false,
             description: None,
         });
@@ -151,20 +150,14 @@ fn instantiation_modules(
             fields.push(ClassField {
                 name: variant.to_string(),
                 ty: LuaType::Alias(variant_class.clone()),
-                scope: FieldScope::Public,
                 optional: false,
                 description: None,
             });
             let functions = functions
                 .into_iter()
+                // the variant is bound, so it isn't a parameter
                 .filter_map(|function| match lad_function_to_lua_function(ladfile, function) {
-                    Ok(mut lua_function) => {
-                        // the receiver is the variant itself
-                        if let Some(receiver) = lua_function.params.first_mut() {
-                            receiver.ty = LuaType::Alias(variant_class.clone());
-                        }
-                        Some(lua_function)
-                    }
+                    Ok(lua_function) => Some(lua_function),
                     Err(err) => {
                         log::warn!(
                             "Error converting function {} for variant {variant_class}: {err}. Ignoring function.",

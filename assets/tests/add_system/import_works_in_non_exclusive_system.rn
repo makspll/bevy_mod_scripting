@@ -8,7 +8,7 @@ fn push_state(key, value) {
 pub fn on_test() {
     let bms = import_namespace("bms");
     let ScriptAttachment = bms.ScriptAttachment;
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     state()["runs"] = [];
 
     let post_update_schedule = world.get_schedule_by_name("PostUpdate");
@@ -29,6 +29,7 @@ pub fn my_importing_system() {
     let bevy_transform = import_namespace("transform");
     assert!(bevy_transform.Transform != (), "Transform should be importable from a system");
     assert!(import_namespace("bms").ScriptAttachment != ());
+    assert!(import_namespace("bms").conditions != (), "values should be importable from a system");
 
     match catch(|| import_namespace("not_a_namespace")) {
         Err(message) => assert!(message.contains("does not exist"), "{}", message),

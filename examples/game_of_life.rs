@@ -1,5 +1,3 @@
-#![allow(deprecated)]
-
 use bevy::{
     asset::RenderAssetUsages,
     image::ImageSampler,
@@ -45,9 +43,10 @@ fn run_script_cmd(
                 use_static_script,
             } => {
                 // create an entity with the script component
-                bevy::log::info!("Using game of life script game_of_life.{}", language);
+                let extension = if language == "rune" { "rn" } else { &language };
+                bevy::log::info!("Using game of life script game_of_life.{}", extension);
 
-                let script_path = format!("scripts/game_of_life.{language}");
+                let script_path = format!("scripts/game_of_life.{extension}");
                 if !use_static_script {
                     bevy::log::info!("Spawning an entity with ScriptComponent");
                     commands.spawn(ScriptComponent::new(vec![asset_server.load(script_path)]));
@@ -171,7 +170,7 @@ impl Default for Settings {
 pub fn register_script_functions(app: &mut App) -> &mut App {
     let world = app.world_mut();
     // `import_namespace("game_of_life").rand()` in the scripts
-    NamespaceBuilder::<NamespaceMembers>::in_namespace(world, "game_of_life")
+    NamespaceBuilder::<()>::in_namespace(world, "game_of_life")
         .register("rand", rand::random::<f32>);
     app
 }

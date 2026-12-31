@@ -17,6 +17,7 @@ bevy_mod_scripting_derive = { workspace = true }
 bevy_reflect = { workspace = true }
 bevy_asset = { workspace = true }
 bevy_log = { workspace = true }
+parking_lot = { workspace = true }
 serde = { workspace = true, features = ["derive", "std"] }
 [lints]
 workspace = true

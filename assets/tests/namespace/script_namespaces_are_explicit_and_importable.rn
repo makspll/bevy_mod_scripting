@@ -9,7 +9,7 @@ fn error_of(f) {
 }
 
 pub fn on_test() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
 
     // namespaces must be passed, and be script namespaces
     let err = error_of(|| world.register_new_component("game", "Enemy"));

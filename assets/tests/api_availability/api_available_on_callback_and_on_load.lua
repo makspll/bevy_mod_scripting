@@ -1,4 +1,4 @@
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 local test_utils = import_namespace("test_utils")
 assert(world ~= nil, "World was not found")
 assert(world.get_type_by_name("test_utils::test_data::TestComponent") ~= nil, "Could not find TestComponent type")

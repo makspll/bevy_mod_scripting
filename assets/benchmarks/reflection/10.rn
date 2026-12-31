@@ -10,14 +10,14 @@ fn make_path(step_keys, index) {
 
 pub fn main() {
     import_namespace("test_utils").reseed();
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     world.register_new_component("script.test", "DeepComponent");
     state()["entity"] = world.spawn();
 }
 
 pub fn pre_bench() {
     let bms = import_namespace("bms");
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     let test_utils = import_namespace("test_utils");
     let Component = world.register_new_component("script.test", "DeepComponent", true);
     let entity = state()["entity"];

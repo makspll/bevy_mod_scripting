@@ -1,11 +1,14 @@
 //! The BMS paths: each phase is a script callback run by the harness.
 
-use std::{collections::VecDeque, marker::PhantomData, path::PathBuf};
+use std::{marker::PhantomData, path::PathBuf};
 
 use bevy::prelude::*;
 use bevy_mod_scripting::{
     BMSPlugin,
-    bindings::{FunctionCallContext, InteropError, ReflectReference, V, WorldExtensions},
+    bindings::{
+        FunctionCallContext, InteropError, ReflectReference, V, WorldExtensions,
+        function::registry::ScriptSchema,
+    },
     core::{
         IntoScriptPluginParams,
         event::{CallbackLabel, IntoCallbackLabel},
@@ -66,10 +69,12 @@ fn to_script(value: &Value) -> ScriptValue {
             None => ScriptValue::Float(n.as_f64().unwrap_or_default()),
         },
         Value::String(s) => ScriptValue::String(s.clone().into()),
-        Value::Array(a) => ScriptValue::List(a.iter().map(to_script).collect::<VecDeque<_>>()),
-        Value::Object(o) => {
-            ScriptValue::Map(o.iter().map(|(k, v)| (k.clone(), to_script(v))).collect())
-        }
+        Value::Array(a) => ScriptValue::List(a.iter().map(to_script).collect()),
+        Value::Object(o) => ScriptValue::Map(
+            o.iter()
+                .map(|(k, v)| (ScriptValue::String(k.clone().into()), to_script(v)))
+                .collect(),
+        ),
     }
 }
 
@@ -80,9 +85,14 @@ fn to_json(value: &ScriptValue) -> Value {
         ScriptValue::Float(f) => json!(f),
         ScriptValue::String(s) => json!(s),
         ScriptValue::List(l) => Value::Array(l.iter().map(to_json).collect()),
-        ScriptValue::Map(m) => {
-            Value::Object(m.iter().map(|(k, v)| (k.clone(), to_json(v))).collect())
-        }
+        ScriptValue::Map(m) => Value::Object(
+            m.iter()
+                .map(|(k, v)| match k {
+                    ScriptValue::String(k) => (k.to_string(), to_json(v)),
+                    k => (format!("{k:?}"), to_json(v)),
+                })
+                .collect(),
+        ),
         other => json!(format!("{other:?}")),
     }
 }
@@ -95,7 +105,7 @@ impl<P: IntoScriptPluginParams> BenchPath for ScriptedPath<P> {
     fn setup(&mut self, app: &mut App, scenario: &Scenario) {
         app.add_plugins(BMSPlugin);
         // `import_namespace("bench").report_hit(entity, wall)`, the script -> engine call of S1
-        NamespaceBuilder::<NamespaceMembers>::in_namespace(app.world_mut(), "bench").register(
+        NamespaceBuilder::<()>::in_namespace(app.world_mut(), "bench").register(
             "report_hit",
             |ctxt: FunctionCallContext, entity: V<Entity>, wall: u8| -> Result<(), InteropError> {
                 ctxt.world()?
@@ -150,12 +160,15 @@ impl<P: IntoScriptPluginParams> BenchPath for ScriptedPath<P> {
             Phase::Callbacks => {
                 let hits = std::mem::take(&mut world.resource_mut::<Hits>().0);
                 let label = OnBounce::into_callback_label();
+                let script_schema = world.resource::<ScriptSchema>().clone();
                 for (entity, wall) in hits {
+                    let entity = ReflectReference::allocated(entity, &script_schema.schema)
+                        .expect("`Entity` is reflected");
                     self.call(
                         world,
                         label.clone(),
                         vec![
-                            ScriptValue::Reference(ReflectReference::new_allocated(entity)),
+                            ScriptValue::Reference(entity),
                             ScriptValue::Integer(wall as i64),
                         ],
                     );

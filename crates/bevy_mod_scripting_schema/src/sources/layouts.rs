@@ -18,7 +18,7 @@
 //! ```text
 //! register_overlays(&mut registry);                           // the ffi crate's own overlays, with their types
 //! registry.register_type_data::<MyType, ReflectOverlayLayout>(); // overlays made elsewhere
-//! for error in reflection::insert_registered_types(&mut schema, &registry) { error!("{error}") }
+//! for error in reflection::insert_registered_types(&mut schema, &registry, world) { error!("{error}") }
 //! ```
 
 use bevy_mod_scripting_ffi::{
@@ -217,6 +217,7 @@ fn overlaid_type_table(
         variant_tags,
         source: LayoutSource::Overlay,
     });
+    type_table.supports_tag_operations = true;
     Ok(type_table)
 }
 
@@ -247,7 +248,9 @@ fn overlay_field_of(
                 // container elements aren't fields; callers pass variant keys without their variant
                 MemberKey::Element
                 | MemberKey::VariantFieldName { .. }
-                | MemberKey::VariantFieldIndex { .. } => false,
+                | MemberKey::VariantFieldIndex { .. }
+                | MemberKey::Static(_)
+                | MemberKey::VariantStatic(_) => false,
             };
             declared_for_key.then_some(OverlayField {
                 offset_in_type: offset_in_overlay as u32,
@@ -305,7 +308,9 @@ fn access_of_overlaid_field(
 /// A member's name for errors.
 fn member_name(key: MemberKey, symbols: &SymbolInterner) -> String {
     match key {
-        MemberKey::Name(name) => symbols.name_of(name).unwrap_or_default().to_owned(),
+        MemberKey::Name(name) | MemberKey::Static(name) | MemberKey::VariantStatic(name) => {
+            symbols.name_of(name).unwrap_or_default().to_owned()
+        }
         MemberKey::Index(index) => index.to_string(),
         MemberKey::Element => "element".to_owned(),
         MemberKey::VariantFieldName { .. } | MemberKey::VariantFieldIndex { .. } => {
@@ -463,7 +468,8 @@ mod test {
         );
 
         let mut schema = Schema::default();
-        let mut errors = insert_registered_types(&mut schema, &registry);
+        let mut errors =
+            insert_registered_types(&mut schema, &registry, &mut bevy_ecs::world::World::new());
 
         // mismatched overlays are reported and not applied, the rest is
         errors.sort_by_key(|error| error.type_name);

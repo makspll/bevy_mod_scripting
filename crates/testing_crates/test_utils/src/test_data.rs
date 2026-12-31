@@ -177,8 +177,13 @@ pub struct TestResourceWithVariousFields {
     pub bool: bool,
     pub vec_usize: Vec<usize>,
     pub string_map: HashMap<String, String>,
+    pub usize_map: HashMap<usize, String>,
     pub string_set: HashSet<String>,
     pub simple_type_map: HashMap<SimpleType, String>,
+    /// No `ReflectFromPtr`: reached by reflection
+    pub mixed_tuple: (u32, String),
+    /// Given a `ReflectFromPtr` when the schema is built
+    pub string_array: [String; 2],
 }
 
 impl TestResourceWithVariousFields {
@@ -194,6 +199,7 @@ impl TestResourceWithVariousFields {
                 (String::from("foo"), String::from("bar")),
                 (String::from("zoo"), String::from("zed")),
             ]),
+            usize_map: HashMap::default(),
             string_set: HashSet::from_iter(vec![
                 String::from("foo"),
                 String::from("bar"),
@@ -214,6 +220,8 @@ impl TestResourceWithVariousFields {
                     String::from("zed"),
                 ),
             ]),
+            mixed_tuple: (1, String::from("one")),
+            string_array: [String::from("foo"), String::from("bar")],
         }
     }
 }

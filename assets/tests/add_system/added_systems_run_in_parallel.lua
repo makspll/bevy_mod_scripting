@@ -1,6 +1,6 @@
 local ScriptAttachment = import_namespace("bms").ScriptAttachment
 local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 local test_utils = import_namespace("test_utils")
 function on_test()
   local post_update_schedule = assert(world.get_schedule_by_name("PostUpdate"))

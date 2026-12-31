@@ -1,26 +1,66 @@
 //! The store of all type tables.
 
-use std::any::TypeId;
+use std::{
+    any::TypeId,
+    borrow::Cow,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 use bevy_platform::collections::HashMap;
 
-use crate::{SymbolInterner, TypeIndex, TypeTable, type_table::MemberSlots};
+use crate::{
+    FunctionId, Member, MemberKey, SymbolInterner, TypeIndex, TypeTable, type_table::MemberSlots,
+};
 
 /// Every [`TypeTable`], indexed by [`TypeIndex`], and the [`SymbolInterner`] their names come from.
 ///
-/// Append-only: a table never changes once added, so what was resolved against it (a [`Place`](crate::Place)) stays
+/// Append-only: a table never changes once final, so what was resolved against it (a [`Place`](crate::Place)) stays
 /// valid. A new version of a type (a script type declared again) is a new table, at a new index.
-///
-/// Open decision: how the hot path reaches it (a lock-free snapshot swapped on registration, a `RwLock` like the
-/// `TypeRegistry`, or owned by the world and passed in with each call).
-#[derive(Default, Debug)]
+/// Built once when the app starts, then shared behind an `Arc`, so calls read it without a lock.
+#[derive(Debug)]
 pub struct Schema {
+    id: SchemaId,
     type_tables: Vec<TypeTable>,
-    /// Tables from this index on are still being built by a [source](crate::sources), which makes them final before it
-    /// returns
+    /// Tables from this index on are still being built (by a [source](crate::sources), then methods added), until
+    /// [`Schema::finalize_tables`]
     final_table_count: usize,
     type_index_by_type_id: HashMap<TypeId, TypeIndex>,
     symbols: SymbolInterner,
+}
+
+/// Which [`Schema`] something was resolved against: unique per schema in the process, so a [`Place`](crate::Place)
+/// is never walked with another schema's tables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SchemaId(u32);
+
+impl SchemaId {
+    /// Given to every schema once the ids ran out, rather than reusing one; never [`SchemaId::matches`]
+    const EXHAUSTED: Self = Self(u32::MAX);
+
+    /// Whether this and `other` are the same schema's id.
+    #[inline]
+    pub fn matches(self, other: SchemaId) -> bool {
+        self == other && self != Self::EXHAUSTED
+    }
+}
+
+impl Default for Schema {
+    fn default() -> Self {
+        /// The next id, stopping at [`SchemaId::EXHAUSTED`] instead of wrapping around
+        static NEXT_ID: AtomicU32 = AtomicU32::new(0);
+        let id = NEXT_ID
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+                (id != SchemaId::EXHAUSTED.0).then(|| id + 1)
+            })
+            .unwrap_or(SchemaId::EXHAUSTED.0);
+        Self {
+            id: SchemaId(id),
+            type_tables: Vec::new(),
+            final_table_count: 0,
+            type_index_by_type_id: HashMap::default(),
+            symbols: SymbolInterner::default(),
+        }
+    }
 }
 
 /// Why a table can't be added.
@@ -43,7 +83,14 @@ impl core::fmt::Display for SchemaError {
 impl core::error::Error for SchemaError {}
 
 impl Schema {
+    /// This schema's id
+    #[inline]
+    pub fn id(&self) -> SchemaId {
+        self.id
+    }
+
     /// The table of `type_index`
+    #[inline]
     pub fn type_table(&self, type_index: TypeIndex) -> Option<&TypeTable> {
         self.type_tables.get(type_index.0 as usize)
     }
@@ -106,8 +153,54 @@ impl Schema {
         self.type_tables.get_mut(type_index.0 as usize)
     }
 
-    /// Makes every pending table final, building its member lookup.
-    pub(crate) fn finalize_tables(&mut self) {
+    /// Adds `function` to the pending table of `type_index` as the [`Member::Method`] `name`, in place of a field or
+    /// variant of that name: scripts reach both through one key (`v.length`, `v:length()`), methods win. `false` if
+    /// the table is final or missing.
+    pub fn insert_method(
+        &mut self,
+        type_index: TypeIndex,
+        name: impl Into<Cow<'static, str>>,
+        function: FunctionId,
+    ) -> bool {
+        let key = MemberKey::Name(self.symbols.intern(name));
+        let Some(type_table) = self.pending_table_mut(type_index) else {
+            return false;
+        };
+        let mut members = std::mem::take(&mut type_table.members).into_vec();
+        match members.binary_search_by_key(&key, |(member_key, _)| *member_key) {
+            Ok(position) => members[position].1 = Member::Method(function),
+            Err(position) => members.insert(position, (key, Member::Method(function))),
+        }
+        type_table.members = members.into();
+        true
+    }
+
+    /// Adds `member` under `key` to the pending table of `type_index`, unless the key is taken: a type's own members
+    /// keep their keys. `false` if taken, or if the table is final or missing.
+    pub fn insert_vacant(&mut self, type_index: TypeIndex, key: MemberKey, member: Member) -> bool {
+        let Some(type_table) = self.pending_table_mut(type_index) else {
+            return false;
+        };
+        let Err(position) = type_table
+            .members
+            .binary_search_by_key(&key, |(member_key, _)| *member_key)
+        else {
+            return false;
+        };
+        let mut members = std::mem::take(&mut type_table.members).into_vec();
+        members.insert(position, (key, member));
+        type_table.members = members.into();
+        true
+    }
+
+    /// Every table, by index.
+    pub fn type_tables(&self) -> &[TypeTable] {
+        &self.type_tables
+    }
+
+    /// Makes every pending table final, building its member lookup. Sources leave their tables pending so methods
+    /// can be added ([`Schema::insert_method`]); lookups in pending tables search instead of hashing.
+    pub fn finalize_tables(&mut self) {
         for type_table in &mut self.type_tables[self.final_table_count..] {
             type_table.member_slots =
                 MemberSlots::new(type_table.members.iter().map(|(member_key, _)| *member_key));

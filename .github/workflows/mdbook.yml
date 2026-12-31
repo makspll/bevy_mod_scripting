@@ -4,12 +4,16 @@ on:
   push:
     branches:
       - main
-      - staging
     paths:
       - 'docs/**'
       - 'xtask/**'
       - '.github/workflows/mdbook.yml'
       - 'crates/bevy_mod_scripting_functions/**'
+      - 'crates/bevy_mod_scripting_bindings/**'
+      - 'crates/bindings/**'
+      - 'crates/ladfile/**'
+      - 'crates/ladfile_builder/**'
+      - 'crates/lad_backends/mdbook_lad_preprocessor/**'
   pull_request:
     branches:
       - "**"
@@ -18,6 +22,11 @@ on:
       - 'xtask/**'
       - '.github/workflows/mdbook.yml'
       - 'crates/bevy_mod_scripting_functions/**'
+      - 'crates/bevy_mod_scripting_bindings/**'
+      - 'crates/bindings/**'
+      - 'crates/ladfile/**'
+      - 'crates/ladfile_builder/**'
+      - 'crates/lad_backends/mdbook_lad_preprocessor/**'
 
 jobs:
 
@@ -53,7 +62,7 @@ jobs:
       run: xvfb-run cargo xtask docs --no-rust-docs
 
     - name: Deploy to GitHub Pages
-      if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging'
+      if: github.ref == 'refs/heads/main'
       uses: peaceiris/actions-gh-pages@v3
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}

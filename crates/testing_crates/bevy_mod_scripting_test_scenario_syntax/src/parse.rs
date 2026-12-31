@@ -221,6 +221,8 @@ pub enum ScenarioContextState {
     /// Maps to equivalent in BMS domain
     Loading,
     /// Maps to equivalent in BMS domain
+    LoadFailed,
+    /// Maps to equivalent in BMS domain
     Reloading,
     /// Maps to equivalent in BMS domain[]
     Unloading,

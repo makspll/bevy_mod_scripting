@@ -2,13 +2,9 @@
 //!
 //! The button states are read from their resources, so `KeyCode.just_pressed(KeyCode.Space)` works without holding any reference.
 
-use std::{any::TypeId, sync::Arc};
-
 use bevy_app::{App, Plugin};
 use bevy_ecs::{component::Component, resource::Resource};
-use bevy_mod_scripting_bindings::{
-    InteropError, ScriptComponentRegistration, ScriptTypeRegistration, WorldExtensions, WorldGuard,
-};
+use bevy_mod_scripting_bindings::{ComponentType, InteropError, WorldExtensions, WorldGuard};
 
 mod button;
 mod focus;
@@ -75,22 +71,12 @@ pub(crate) fn with_resource_or<Res: Resource, O>(
 ) -> Result<O, InteropError> {
     match world.with_resource(f) {
         Ok(value) => Ok(value),
-        Err(
-            InteropError::MissingResource { .. }
-            | InteropError::UnregisteredComponentOrResourceType { .. },
-        ) => Ok(default),
+        Err(InteropError::MissingResource { .. }) => Ok(default),
         Err(error) => Err(error),
     }
 }
 
 /// The script registration of the component `C`, or nil if the component is not registered.
-pub(crate) fn component_registration<C: Component>(
-    world: &WorldGuard,
-) -> Option<ScriptComponentRegistration> {
-    let registry = world.type_registry();
-    let registration = registry.read().get(TypeId::of::<C>()).cloned()?;
-    world
-        .get_component_type(ScriptTypeRegistration::new(Arc::new(registration)))
-        .ok()?
-        .ok()
+pub(crate) fn component_registration<C: Component>(world: &WorldGuard) -> Option<ComponentType> {
+    ComponentType::of_type::<C>(&world.script_schema().ok()?.schema).ok()
 }

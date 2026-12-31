@@ -5,8 +5,7 @@ use std::time::{Duration, Instant};
 // `script_bindings` expects these in scope
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{R, V},
+    InteropError, {R, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 

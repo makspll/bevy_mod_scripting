@@ -104,12 +104,6 @@ local ScriptValue = {}
 
 
 
----@class StaticTypeRef
---- A type itself, used to reach its static members, i.e. `Vec3` in `Vec3.new{}`. Functions on it are shared by all types
-local StaticTypeRef = {}
-
-
-
 ---@class Str
 --- A string slice
 local Str = {}
@@ -119,6 +113,12 @@ local Str = {}
 ---@class String
 --- A heap allocated string
 local String = {}
+
+
+
+---@class Type<T>
+--- A type itself, used to reach its static members, i.e. `Vec3` in `Vec3.new{}`. Functions on it are shared by all types
+local Type = {}
 
 
 
@@ -155,6 +155,12 @@ local U8 = {}
 ---@class Usize
 --- An unsigned pointer-sized integer
 local Usize = {}
+
+
+
+---@class Variant
+--- A variant of an enum itself, i.e. `Shape.Rect`. Functions on it are shared by all variants
+local Variant = {}
 
 
 

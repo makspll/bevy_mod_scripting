@@ -1,6 +1,6 @@
 //! Everything necessary to support scripts registering their own components
 
-use super::{InteropError, ScriptComponentRegistration, ScriptEventRegistration, ScriptValue};
+use super::{ComponentType, InteropError, ScriptEventType, ScriptValue};
 use crate::ScriptNamespaceAppExt;
 use ::{
     bevy_app::{App, Plugin},
@@ -122,8 +122,8 @@ pub struct DynamicComponentInfo {
     pub name: String,
     /// The script namespace the component was registered in
     pub namespace: String,
-    /// The type registration for the component
-    pub registration: ScriptComponentRegistration,
+    /// The component, as scripts pass it
+    pub component: ComponentType,
 }
 
 impl DynamicComponentInfo {
@@ -159,19 +159,41 @@ impl AppScriptComponentRegistry {
 /// A registry of dynamically registered script components, events, exports and system sets
 pub struct ScriptComponentRegistry {
     components: HashMap<String, DynamicComponentInfo>,
-    events: HashMap<String, ScriptEventRegistration>,
+    events: HashMap<String, ScriptEventType>,
     exports: HashMap<String, ScriptExport>,
     /// The scripts which registered each system set, by its full path, see [`crate::ScriptNamedSet`]
     system_sets: HashMap<String, ScriptAttachment>,
-    generation: u64,
 }
 
 #[profiling::all_functions]
 impl ScriptComponentRegistry {
+    /// Fails if a component, event, system set or export has the path, they share one set of names.
+    pub fn check_path_unused(&self, path: &str) -> Result<(), InteropError> {
+        let kind = if self.components.contains_key(path) {
+            "component"
+        } else if self.events.contains_key(path) {
+            "event"
+        } else if self.system_sets.contains_key(path) {
+            "system set"
+        } else if self.exports.contains_key(path) {
+            return Err(InteropError::unsupported_operation(
+                None,
+                None,
+                format!("a function named '{path}' is already exported"),
+            ));
+        } else {
+            return Ok(());
+        };
+        Err(InteropError::unsupported_operation(
+            None,
+            None,
+            format!("a script registered {kind} named '{path}' already exists"),
+        ))
+    }
+
     /// Registers a dynamic script component, possibly overwriting an existing one
     pub fn register(&mut self, info: DynamicComponentInfo) {
         self.components.insert(info.path(), info);
-        self.generation += 1;
     }
 
     /// Gets a dynamic script component by its full path, i.e. `script.game.Enemy`
@@ -179,31 +201,24 @@ impl ScriptComponentRegistry {
         self.components.get(path)
     }
 
-    /// Gets a dynamic script component by its full path (i.e. `script.game.Enemy`).
-    pub fn find(&self, path: &str) -> Option<&DynamicComponentInfo> {
-        self.components.get(path)
-    }
-
-    /// A counter which changes whenever a component is registered.
-    ///
-    /// Lookups of existing registrations do not change it.
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    /// Iterates over all registered script components
-    pub fn iter_components(&self) -> impl Iterator<Item = &DynamicComponentInfo> {
-        self.components.values()
+    /// Iterates over the script components of the given namespace
+    pub fn iter_components_in<'a>(
+        &'a self,
+        namespace: &'a str,
+    ) -> impl Iterator<Item = &'a DynamicComponentInfo> {
+        self.components
+            .values()
+            .filter(move |info| info.namespace == namespace)
     }
 
     /// Registers a script event, possibly overwriting an existing one
-    pub fn register_event(&mut self, registration: ScriptEventRegistration) {
+    pub fn register_event(&mut self, registration: ScriptEventType) {
         self.events
             .insert(registration.name.to_string(), registration);
     }
 
     /// Gets a script event by its full path
-    pub fn get_event(&self, name: &str) -> Option<&ScriptEventRegistration> {
+    pub fn get_event(&self, name: &str) -> Option<&ScriptEventType> {
         self.events.get(name)
     }
 
@@ -213,21 +228,15 @@ impl ScriptComponentRegistry {
     /// exporting a path another script exported, or one used by a component or event, is an error.
     pub fn register_export(&mut self, export: ScriptExport) -> Result<(), InteropError> {
         let path = export.path();
-        if let Some(existing) = self.exports.get(&path)
-            && existing.owner != export.owner
-        {
-            return Err(InteropError::string(format!(
-                "`{path}` is already exported by script {}, exports have to be unique",
-                existing.owner
-            )));
-        }
-        if self.components.contains_key(&path)
-            || self.events.contains_key(&path)
-            || self.system_sets.contains_key(&path)
-        {
-            return Err(InteropError::string(format!(
-                "cannot export `{path}`: a script registered component, event or system set has that path"
-            )));
+        match self.exports.get(&path) {
+            Some(existing) if existing.owner != export.owner => {
+                return Err(InteropError::string(format!(
+                    "`{path}` is already exported by script {}, exports have to be unique",
+                    existing.owner
+                )));
+            }
+            Some(_) => {}
+            None => self.check_path_unused(&path)?,
         }
         self.exports.insert(path, export);
         Ok(())
@@ -259,7 +268,7 @@ impl ScriptComponentRegistry {
     pub fn iter_events_in<'a>(
         &'a self,
         namespace: &'a str,
-    ) -> impl Iterator<Item = (&'a str, &'a ScriptEventRegistration)> {
+    ) -> impl Iterator<Item = (&'a str, &'a ScriptEventType)> {
         self.events.iter().filter_map(move |(path, event)| {
             // names cannot contain dots, so the namespace is everything before the last one
             let (event_namespace, name) = path.rsplit_once('.')?;
@@ -267,14 +276,19 @@ impl ScriptComponentRegistry {
         })
     }
 
-    /// The namespaces with at least one export, event or system set, in no particular order, possibly repeated
-    pub fn export_and_event_namespaces(&self) -> impl Iterator<Item = &str> {
-        self.exports.values().map(|e| e.namespace.as_str()).chain(
-            self.events
-                .keys()
-                .chain(self.system_sets.keys())
-                .filter_map(|p| Some(p.rsplit_once('.')?.0)),
-        )
+    /// The namespaces with at least one component, export, event or system set, in no particular order, possibly
+    /// repeated
+    pub fn namespaces(&self) -> impl Iterator<Item = &str> {
+        self.components
+            .values()
+            .map(|c| c.namespace.as_str())
+            .chain(self.exports.values().map(|e| e.namespace.as_str()))
+            .chain(
+                self.events
+                    .keys()
+                    .chain(self.system_sets.keys())
+                    .filter_map(|p| Some(p.rsplit_once('.')?.0)),
+            )
     }
 
     /// Registers a system set of a script by its full path, i.e. `script.game.ai`, possibly replacing its owner
@@ -332,6 +346,12 @@ mod test {
     fn test_script_component() {
         let mut world = World::new();
         world.init_resource::<AppScriptComponentRegistry>();
+        world.init_resource::<bevy_ecs::reflect::AppTypeRegistry>();
+        world
+            .resource::<bevy_ecs::reflect::AppTypeRegistry>()
+            .write()
+            .register::<DynamicComponent>();
+        crate::ScriptSchema::freeze(&mut world);
         let cache = WorldGuard::setup_cache(&world, CurrentScriptAttachment::empty());
         let registration = {
             let guard = WorldAccessGuard::new_exclusive(&mut world, cache);
@@ -345,14 +365,14 @@ mod test {
 
         let registry = registry.read();
         let info = registry.get("script.test.ScriptTest").unwrap();
-        assert_eq!(info.registration.component_id, registration.component_id);
+        assert_eq!(info.component.component_id(), registration.component_id());
         assert_eq!(info.name, "ScriptTest");
-        assert_eq!(info.registration.namespace(), "script.test");
+        assert_eq!(info.component.script_path(), Some("script.test.ScriptTest"));
 
         // can get the component through the world
         let component = world
             .components()
-            .get_info(info.registration.component_id)
+            .get_info(info.component.component_id())
             .unwrap();
 
         assert_eq!(component.name(), "script.test.ScriptTest".into());

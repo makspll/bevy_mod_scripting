@@ -4,8 +4,7 @@
 use bevy_ecs::{reflect::AppTypeRegistry, world::World};
 use bevy_math::{DVec2, DVec3, IVec2, IVec3, UVec2, UVec3, Vec2, Vec3, Vec3A, Vec4};
 use bevy_mod_scripting_bindings::{
-    InteropError,
-    conversions::from::{R, Union, V},
+    InteropError, {R, Union, V},
 };
 use bevy_mod_scripting_derive::script_bindings;
 

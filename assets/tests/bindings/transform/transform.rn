@@ -13,7 +13,7 @@ fn errors(f) {
 }
 
 pub fn main() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let Mat4 = import_namespace("math").Mat4;
     let Quat = import_namespace("math").Quat;
     let Transform = import_namespace("transform").Transform;

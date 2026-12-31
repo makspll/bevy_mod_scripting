@@ -18,25 +18,26 @@ use crate::{
     script::{ScriptComponentsChangeCache, script_component_changed_handler},
     script_system::{ScriptSystems, apply_script_system_changes},
 };
-use bevy_app::{App, First, Last, Plugin, PostUpdate, PreUpdate};
+use bevy_app::{App, First, Last, MainScheduleOrder, Plugin, PostUpdate, PreUpdate};
 use bevy_asset::{AssetApp, Handle};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::{
     reflect::{AppTypeRegistry, ReflectComponent},
-    schedule::SystemSet,
+    resource::Resource,
+    schedule::{ScheduleLabel, SystemSet},
 };
 use bevy_log::error;
 use bevy_mod_scripting_asset::{Language, LanguageExtensions, ScriptAsset, ScriptAssetLoader};
 use bevy_mod_scripting_display::DisplayProxy;
 
 use bevy_mod_scripting_bindings::{
-    AppScheduleRegistry, AppScriptCallbackRunners, AppScriptFunctionRegistry,
-    DynamicScriptComponentPlugin, MarkAsCore, ReflectReference, ScriptObserverPlugin,
-    ScriptTypeRegistration, ScriptValue,
+    AppReprRegistry, AppScheduleRegistry, AppScriptCallbackRunners, AppScriptFunctionRegistry,
+    DynamicScriptComponentPlugin, MarkAsCore, ScriptObserverPlugin, ScriptSchema, ScriptValue,
 };
 use context::{Context, ContextInitializer, ContextPreHandlingInitializer};
 use event::{ScriptCallbackMessage, ScriptCallbackResponseMessage};
 use handler::HandlerFn;
+use parking_lot::RwLock;
 use runtime::{Runtime, RuntimeInitializer};
 use script::{ContextPolicy, ScriptComponent, ScriptContexts};
 
@@ -44,8 +45,6 @@ pub mod callbacks;
 pub mod commands;
 pub mod config;
 pub mod context;
-#[cfg(test)]
-mod derive_tests;
 
 pub mod error;
 pub mod event;
@@ -63,7 +62,35 @@ pub enum ScriptingSystemSet {
     /// Systems in [`Last`] running script callbacks which were queued but could not run as soon as the callback queueing them finished,
     /// see [`handler::run_queued_callbacks_system`]
     RunQueuedCallbacks,
+
+    /// The system in [`FreezeScriptSchema`] freezing the [`ScriptSchema`]
+    FreezeSchema,
 }
+
+/// The startup schedule freezing the [`ScriptSchema`]. Runs once, before every other startup schedule, including the
+/// `OnEnter` of initial states, so all of them can use the schema.
+///
+/// Types and functions are normally registered while the app is built. Those which can't be, are registered before
+/// [`ScriptingSystemSet::FreezeSchema`]:
+///
+/// ```
+/// # use bevy_app::App;
+/// # use bevy_ecs::prelude::*;
+/// # use bevy_mod_scripting_core::{BMSScriptingInfrastructurePlugin, FreezeScriptSchema, ScriptingSystemSet};
+/// fn register_functions(world: &mut World) { /* NamespaceBuilder::<MyType>::new(world).. */ }
+///
+/// # let mut app = App::new();
+/// # app.add_plugins((bevy_asset::AssetPlugin::default(), BMSScriptingInfrastructurePlugin));
+/// app.add_systems(
+///     FreezeScriptSchema,
+///     register_functions.before(ScriptingSystemSet::FreezeSchema),
+/// );
+/// ```
+///
+/// Whole schedules are ordered against it with [`MainScheduleOrder::insert_startup_before`] and
+/// [`MainScheduleOrder::insert_startup_after`], once the scripting plugins are added.
+#[derive(ScheduleLabel, Hash, Debug, Eq, PartialEq, Clone, Default)]
+pub struct FreezeScriptSchema;
 
 /// Types which act like scripting plugins, by selecting a context and runtime
 /// Each individual combination of context and runtime has specific infrastructure built for it and does not interact with other scripting plugins
@@ -100,9 +127,6 @@ pub struct ScriptingPlugin<P: IntoScriptPluginParams> {
     /// The strategy used to assign contexts to scripts
     pub context_policy: ContextPolicy,
 
-    /// The language this plugin declares
-    pub language: Language,
-
     /// Declares the file extensions this plugin supports
     pub supported_extensions: Vec<&'static str>,
 
@@ -126,7 +150,7 @@ where
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ScriptingPlugin")
             .field("context_policy", &self.context_policy)
-            .field("language", &self.language)
+            .field("language", &P::LANGUAGE)
             .field("context_initializers", &self.context_initializers)
             .field(
                 "context_pre_handling_initializers",
@@ -142,7 +166,6 @@ impl<P: IntoScriptPluginParams> Default for ScriptingPlugin<P> {
         Self {
             runtime_initializers: Default::default(),
             context_policy: ContextPolicy::default(),
-            language: Default::default(),
             supported_extensions: Default::default(),
             context_initializers: Default::default(),
             context_pre_handling_initializers: Default::default(),
@@ -155,8 +178,6 @@ impl<P: IntoScriptPluginParams> Default for ScriptingPlugin<P> {
 #[profiling::all_functions]
 impl<P: IntoScriptPluginParams> Plugin for ScriptingPlugin<P> {
     fn build(&self, app: &mut App) {
-        // initialize thread local configs
-
         let runtime = P::build_runtime();
         for initializer in &self.runtime_initializers {
             if let Err(e) = initializer(&runtime) {
@@ -181,7 +202,15 @@ impl<P: IntoScriptPluginParams> Plugin for ScriptingPlugin<P> {
         app.insert_resource(ScriptContexts::<P>::new(self.context_policy.clone()));
         register_callback_runner::<P>(app);
         app.init_resource::<ScriptComponentsChangeCache>();
-        app.register_asset_loader(ScriptAssetLoader::new(config.language_extensions));
+        let all_extensions = app
+            .world_mut()
+            .get_resource_or_init::<AllLanguageExtensions>()
+            .0
+            .clone();
+        app.register_asset_loader(ScriptAssetLoader::new(
+            config.language_extensions,
+            all_extensions,
+        ));
 
         app.add_plugins((
             self.processing_pipeline_plugin.clone(),
@@ -189,6 +218,16 @@ impl<P: IntoScriptPluginParams> Plugin for ScriptingPlugin<P> {
         ));
 
         register_types(app);
+    }
+}
+
+/// The file extensions of every scripting plugin, shared by their [`ScriptAssetLoader`]s.
+#[derive(Resource)]
+struct AllLanguageExtensions(Arc<RwLock<LanguageExtensions>>);
+
+impl Default for AllLanguageExtensions {
+    fn default() -> Self {
+        Self(Arc::new(RwLock::new(LanguageExtensions::new([]))))
     }
 }
 
@@ -356,14 +395,7 @@ fn pre_register_components(app: &mut App) {
 /// A plugin defining shared settings between various scripting plugins
 /// It is necessary to register this plugin for any of them to work
 #[derive(Default)]
-pub struct BMSScriptingInfrastructurePlugin {
-    /// If set to true will not log all ScriptErrorMessages using bevy_log::error.
-    ///
-    /// you can opt out of this behavior if you want to log the errors in a different way.
-    ///
-    /// see the [`crate::handler::script_error_logger`] system.
-    dont_log_script_event_errors: bool,
-}
+pub struct BMSScriptingInfrastructurePlugin;
 
 impl Plugin for BMSScriptingInfrastructurePlugin {
     fn build(&self, app: &mut App) {
@@ -372,6 +404,7 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
             .add_message::<ScriptCallbackResponseMessage>()
             .init_asset::<ScriptAsset>()
             .init_resource::<AppScriptFunctionRegistry>()
+            .init_resource::<AppReprRegistry>()
             .init_resource::<AppScriptCallbackRunners>()
             .insert_resource(AppScheduleRegistry::new());
 
@@ -379,7 +412,6 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
         app.register_type::<Handle<ScriptAsset>>();
         // lets scripts read script assets through their handles, i.e. `ScriptAsset.get_asset(handle)`
         app.register_asset_reflect::<ScriptAsset>();
-        app.register_type::<ReflectReference>();
         app.register_type_data::<Handle<ScriptAsset>, MarkAsCore>();
 
         app.add_systems(
@@ -395,15 +427,23 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
         // changes to script systems in running schedules are applied in between schedules, twice so that
         // changes to `Last` itself are applied too
         app.init_resource::<ScriptSystems>()
+            .add_systems(
+                FreezeScriptSchema,
+                freeze_script_schema.in_set(ScriptingSystemSet::FreezeSchema),
+            )
             .add_systems(First, apply_script_system_changes)
             .add_systems(
                 Last,
                 apply_script_system_changes.after(ScriptingSystemSet::RunQueuedCallbacks),
             );
 
-        if !self.dont_log_script_event_errors {
-            app.add_systems(PostUpdate, script_error_logger);
-        }
+        // first, so that it's also before the `OnEnter` of initial states, which run before `PreStartup`
+        app.world_mut()
+            .get_resource_or_init::<MainScheduleOrder>()
+            .startup_labels
+            .insert(0, FreezeScriptSchema.intern());
+
+        app.add_systems(PostUpdate, script_error_logger);
 
         // errors of script observer callbacks are reported like those of other callbacks
         app.world()
@@ -427,11 +467,17 @@ impl Plugin for BMSScriptingInfrastructurePlugin {
     }
 }
 
+/// Freezes the [`ScriptSchema`] when the app starts, after every plugin is built and finished: types and functions are
+/// registered until then, see [`ScriptSchema::register_function`].
+fn freeze_script_schema(world: &mut bevy_ecs::world::World) {
+    for error in ScriptSchema::freeze(world) {
+        error!("scripting: {error}");
+    }
+}
+
 /// Register all types that need to be accessed via reflection
 fn register_types(app: &mut App) {
     app.register_type::<ScriptValue>();
-    app.register_type::<ScriptTypeRegistration>();
-    app.register_type::<ReflectReference>();
     app.register_type::<ScriptComponent>();
     app.register_type::<Language>();
     // lets scripts omit the optional `language` of callback events when constructing them
@@ -466,9 +512,113 @@ mod test {
 
         assert!(app.world_mut().component_id::<Comp>().is_none());
 
-        BMSScriptingInfrastructurePlugin::default().finish(&mut app);
+        BMSScriptingInfrastructurePlugin.finish(&mut app);
 
         assert!(app.world_mut().component_id::<Comp>().is_some());
+    }
+
+    #[test]
+    fn schema_is_frozen_before_other_startup_schedules() {
+        #[derive(ScheduleLabel, Hash, Debug, Eq, PartialEq, Clone)]
+        struct InitialStates;
+
+        #[derive(Resource, Default)]
+        struct Frozen(Vec<bool>);
+
+        fn is_frozen(schema: Option<Res<ScriptSchema>>, mut frozen: ResMut<Frozen>) {
+            frozen.0.push(schema.is_some());
+        }
+
+        // like `StatesPlugin`, which can be added before or after the scripting plugins
+        fn add_initial_states(app: &mut App) {
+            app.world_mut()
+                .resource_mut::<MainScheduleOrder>()
+                .insert_startup_before(bevy_app::PreStartup, InitialStates);
+        }
+
+        for states_first in [true, false] {
+            let mut app = App::new();
+            app.add_plugins((bevy_app::TaskPoolPlugin::default(), AssetPlugin::default()));
+            if states_first {
+                add_initial_states(&mut app);
+            }
+            app.add_plugins(BMSScriptingInfrastructurePlugin);
+            if !states_first {
+                add_initial_states(&mut app);
+            }
+            app.init_resource::<Frozen>()
+                // added by the plugins of languages
+                .init_resource::<ScriptComponentsChangeCache>()
+                .add_message::<event::ScriptLifecycleMessage>()
+                .add_systems(
+                    FreezeScriptSchema,
+                    is_frozen.before(ScriptingSystemSet::FreezeSchema),
+                )
+                .add_systems(InitialStates, is_frozen)
+                .add_systems(bevy_app::PreStartup, is_frozen);
+
+            app.world_mut().run_schedule(bevy_app::Main);
+
+            assert_eq!(app.world().resource::<Frozen>().0, [false, true, true]);
+        }
+    }
+
+    /// Bevy finds the loader of assets with a `.meta` by its type name, which every language's loader shares
+    #[test]
+    fn scripts_with_meta_files_keep_their_language() {
+        use bevy_asset::{
+            AssetServer, Assets,
+            io::{
+                AssetSourceBuilder, AssetSourceId,
+                memory::{Dir, MemoryAssetReader},
+            },
+        };
+
+        let root = Dir::default();
+        for path in ["script.lua", "script.rn"] {
+            let path = std::path::Path::new(path);
+            root.insert_asset_text(path, "");
+            root.insert_meta_text(
+                path,
+                r#"(
+                    meta_format_version: "1.0",
+                    asset: Load(
+                        loader: "bevy_mod_scripting_asset::loader::ScriptAssetLoader",
+                        settings: (language: None),
+                    ),
+                )"#,
+            );
+        }
+
+        let mut app = App::new();
+        app.register_asset_source(
+            AssetSourceId::Default,
+            AssetSourceBuilder::new(move || Box::new(MemoryAssetReader { root: root.clone() })),
+        )
+        .add_plugins((bevy_app::TaskPoolPlugin::default(), AssetPlugin::default()))
+        .init_asset::<ScriptAsset>();
+        let languages = [("lua", Language::Lua), ("rn", Language::Rune)];
+        let all_extensions = AllLanguageExtensions::default().0;
+        for language in languages.clone() {
+            app.register_asset_loader(ScriptAssetLoader::new(
+                Box::leak(Box::new(LanguageExtensions::new([language]))),
+                all_extensions.clone(),
+            ));
+        }
+
+        for (extension, language) in languages {
+            let handle: Handle<ScriptAsset> = app
+                .world()
+                .resource::<AssetServer>()
+                .load(format!("script.{extension}"));
+            let loaded = (0..1000).find_map(|_| {
+                app.update();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                let assets = app.world().resource::<Assets<ScriptAsset>>();
+                assets.get(&handle).map(|script| script.language.clone())
+            });
+            assert_eq!(loaded, Some(language));
+        }
     }
 
     #[test]

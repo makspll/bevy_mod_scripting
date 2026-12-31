@@ -1,20 +1,15 @@
 //! Generic parameters, which reflection can only see through the types they are instantiated with.
 
-use std::{any::TypeId, marker::PhantomData, ops::Deref};
+use std::{any::TypeId, marker::PhantomData};
 
 use bevy_app::App;
 use bevy_asset::Asset;
 use bevy_ecs::resource::Resource;
-use bevy_mod_scripting_world::{CallScope, WorldGuard};
-use bevy_reflect::{CreateTypeData, Reflect, TypeInfo, TypeRegistry, Typed};
+use bevy_mod_scripting_call::ScriptTypeDescriptor;
+use bevy_mod_scripting_reference::ReflectReference;
 
-use crate::{
-    ReflectReference, ScriptValue,
-    conversions::{from::FromScript, into::IntoScript},
-    docgen::{TypedThrough, typed_through::ThroughTypeInfo},
-    error::InteropError,
-    function::{arg_meta::ArgMeta, type_dependencies::GetTypeDependencies},
-};
+use crate::function::documented::{DescribeArg, DescribeReturn, Documented};
+use bevy_reflect::{CreateTypeData, Reflect, TypeInfo, TypeRegistry, Typed};
 
 /// Stands in for the generic parameter of a generic type, so the type's definition can be reflected.
 ///
@@ -83,7 +78,7 @@ generic_marker! {
 /// A type passed to a generic script function, converted as `R`, i.e. the component type `get_component` takes:
 ///
 /// ```rust,ignore
-/// fn get_component(entity: V<Entity>, registration: TypeOf<V<ScriptComponentRegistration>, A>)
+/// fn get_component(entity: V<Entity>, registration: TypeOf<ComponentType, A>)
 ///     -> Result<Option<ValueOf<A>>, InteropError>
 /// ```
 ///
@@ -91,77 +86,20 @@ generic_marker! {
 /// It only changes how the function is documented.
 ///
 /// A type passed as a `String` is named by its path, i.e. `get_type_by_name("bevy_transform::components::transform::Transform")`.
-pub struct TypeOf<R, M>(pub R, PhantomData<fn() -> M>);
+pub type TypeOf<R, M> = Documented<R, TypeOfDoc<M>>;
 
-impl<R, M> TypeOf<R, M> {
-    /// Wrap the value the type is passed as.
-    pub fn new(inner: R) -> Self {
-        TypeOf(inner, PhantomData)
-    }
+/// Documents [`TypeOf`].
+pub struct TypeOfDoc<M>(PhantomData<fn() -> M>);
 
-    /// Unwrap the value the type is passed as.
-    pub fn into_inner(self) -> R {
-        self.0
+impl<M: Typed> DescribeArg for TypeOfDoc<M> {
+    fn script_type(inner: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::TypeOf(M::type_info(), Box::new(inner))
     }
 }
 
-impl<R, M> Deref for TypeOf<R, M> {
-    type Target = R;
-
-    fn deref(&self) -> &R {
-        &self.0
-    }
-}
-
-impl<R: FromScript, M> FromScript for TypeOf<R, M> {
-    type This<'w> = TypeOf<R::This<'w>, M>;
-
-    fn from_script<'s>(
-        value: ScriptValue,
-        scope: &'s CallScope<'_>,
-    ) -> Result<Self::This<'s>, InteropError> {
-        R::from_script(value, scope).map(|inner| TypeOf(inner, PhantomData))
-    }
-
-    fn could_convert(value: &ScriptValue) -> bool {
-        R::could_convert(value)
-    }
-}
-
-impl<R: IntoScript, M> IntoScript for TypeOf<R, M> {
-    fn into_script(self, world: WorldGuard) -> Result<ScriptValue, InteropError> {
-        self.0.into_script(world)
-    }
-
-    fn into_ret(
-        self,
-        ret: &mut dyn crate::native::ReturnSink,
-        world: WorldGuard,
-    ) -> Result<(), InteropError> {
-        self.0.into_ret(ret, world)
-    }
-}
-
-impl<R: ArgMeta, M> ArgMeta for TypeOf<R, M> {
-    fn default_value() -> Option<ScriptValue> {
-        R::default_value()
-    }
-}
-
-impl<R: GetTypeDependencies, M> GetTypeDependencies for TypeOf<R, M> {
-    type Underlying = R::Underlying;
-
-    fn register_type_dependencies(registry: &mut TypeRegistry) {
-        R::register_type_dependencies(registry)
-    }
-}
-
-impl<R: TypedThrough, M: Typed> TypedThrough for TypeOf<R, M> {
-    fn through_type_info() -> ThroughTypeInfo {
-        ThroughTypeInfo::TypeOf {
-            of: M::type_info(),
-            erased: Box::new(R::through_type_info()),
-        }
+impl<M: Typed> DescribeReturn for TypeOfDoc<M> {
+    fn script_type(inner: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
+        <Self as DescribeArg>::script_type(inner)
     }
 }
 
@@ -169,74 +107,20 @@ impl<R: TypedThrough, M: Typed> TypedThrough for TypeOf<R, M> {
 /// or of a parameter of the function, i.e. `fn signal(initial: ValueOf<A, ScriptValue>) -> V<Signal<A>>`.
 ///
 /// It converts as `R`, a reference unless given, and only changes how the function is documented.
-pub struct ValueOf<M, R = ReflectReference>(pub R, PhantomData<fn() -> M>);
+pub type ValueOf<M, R = ReflectReference> = Documented<R, ValueOfDoc<M>>;
 
-impl<M, R> ValueOf<M, R> {
-    /// Wrap the value.
-    pub fn new(inner: R) -> Self {
-        ValueOf(inner, PhantomData)
-    }
+/// Documents [`ValueOf`].
+pub struct ValueOfDoc<M>(PhantomData<fn() -> M>);
 
-    /// Unwrap the value.
-    pub fn into_inner(self) -> R {
-        self.0
+impl<M: Typed> DescribeArg for ValueOfDoc<M> {
+    fn script_type(_: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
+        ScriptTypeDescriptor::Val(M::type_info())
     }
 }
 
-impl<M, R> Deref for ValueOf<M, R> {
-    type Target = R;
-
-    fn deref(&self) -> &R {
-        &self.0
-    }
-}
-
-impl<M, R: FromScript> FromScript for ValueOf<M, R> {
-    type This<'w> = ValueOf<M, R::This<'w>>;
-
-    fn from_script<'s>(
-        value: ScriptValue,
-        scope: &'s CallScope<'_>,
-    ) -> Result<Self::This<'s>, InteropError> {
-        R::from_script(value, scope).map(ValueOf::new)
-    }
-
-    fn could_convert(value: &ScriptValue) -> bool {
-        R::could_convert(value)
-    }
-}
-
-impl<M, R: IntoScript> IntoScript for ValueOf<M, R> {
-    fn into_script(self, world: WorldGuard) -> Result<ScriptValue, InteropError> {
-        self.0.into_script(world)
-    }
-
-    fn into_ret(
-        self,
-        ret: &mut dyn crate::native::ReturnSink,
-        world: WorldGuard,
-    ) -> Result<(), InteropError> {
-        self.0.into_ret(ret, world)
-    }
-}
-
-impl<M, R: ArgMeta> ArgMeta for ValueOf<M, R> {
-    fn default_value() -> Option<ScriptValue> {
-        R::default_value()
-    }
-}
-
-impl<M, R: GetTypeDependencies> GetTypeDependencies for ValueOf<M, R> {
-    type Underlying = R::Underlying;
-
-    fn register_type_dependencies(registry: &mut TypeRegistry) {
-        R::register_type_dependencies(registry)
-    }
-}
-
-impl<M: Typed, R> TypedThrough for ValueOf<M, R> {
-    fn through_type_info() -> ThroughTypeInfo {
-        ThroughTypeInfo::Val(M::type_info())
+impl<M: Typed> DescribeReturn for ValueOfDoc<M> {
+    fn script_type(inner: ScriptTypeDescriptor) -> ScriptTypeDescriptor {
+        <Self as DescribeArg>::script_type(inner)
     }
 }
 

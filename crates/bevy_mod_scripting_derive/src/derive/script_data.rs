@@ -38,9 +38,9 @@ impl Args {
     }
 }
 
-/// The `TypedThrough` of a data type: a named, documented [`ScriptDataInfo`] whose parts, given by `shape`, are
-/// described lazily, so a type holding itself is described without recursing.
-fn typed_through(derive_input: &DeriveInput, args: &Args, shape: TokenStream) -> TokenStream {
+/// The `script_type` of a data type, for both `FromArg` and `IntoSink`: a named, documented `DataInfo` whose parts,
+/// given by `structure`, are described by functions, called when the type is described.
+fn script_type(derive_input: &DeriveInput, args: &Args, structure: TokenStream) -> TokenStream {
     let bms = &args.shared_args.bms_bindings_path;
     let ident = &derive_input.ident;
     let namespace = match &args.namespace {
@@ -52,21 +52,81 @@ fn typed_through(derive_input: &DeriveInput, args: &Args, shape: TokenStream) ->
         None => quote! { None },
     };
     quote! {
-        #[automatically_derived]
-        impl #bms::TypedThrough for #ident {
-            fn through_type_info() -> #bms::ThroughTypeInfo {
-                static INFO: #bms::ScriptDataInfo = #bms::ScriptDataInfo {
-                    type_id: || ::std::any::TypeId::of::<#ident>(),
-                    path: concat!(module_path!(), "::", stringify!(#ident)),
-                    identifier: stringify!(#ident),
-                    namespace: #namespace,
-                    docs: #docs,
-                    shape: #shape,
-                };
-                #bms::ThroughTypeInfo::Data(&INFO)
-            }
+        fn script_type() -> #bms::ScriptTypeDescriptor {
+            static INFO: #bms::DataInfo = #bms::DataInfo {
+                type_id: || ::std::any::TypeId::of::<#ident>(),
+                path: concat!(module_path!(), "::", stringify!(#ident)),
+                identifier: stringify!(#ident),
+                namespace: #namespace,
+                docs: #docs,
+                structure: #structure,
+            };
+            #bms::ScriptTypeDescriptor::Data(&INFO)
         }
     }
+}
+
+/// How the `parts` of a data type resolve for `conversion` (`FromArg` or `IntoSink`): the type's `Resolved`, the
+/// tuple of its parts', and its `resolve`, then for each part what it's given, `resolved.N` from the tuple bound as
+/// `resolved`.
+fn resolution(
+    args: &Args,
+    conversion: TokenStream,
+    parts: &[&syn::Type],
+) -> (TokenStream, Vec<TokenStream>) {
+    let bms = &args.shared_args.bms_bindings_path;
+    let given = (0..parts.len())
+        .map(|index| {
+            let index = syn::Index::from(index);
+            quote! { resolved.#index }
+        })
+        .collect();
+    let items = quote! {
+        type Resolved = (#( <#parts as #conversion>::Resolved, )*);
+
+        unsafe fn resolve(schema: &#bms::Schema) -> Result<Self::Resolved, #bms::InteropError> {
+            let _ = schema;
+            // SAFETY: the caller's guarantee, for each part
+            Ok((#( unsafe { <#parts as #conversion>::resolve(schema) }?, )*))
+        }
+    };
+    (items, given)
+}
+
+/// Fails on a part naming the type itself (`Vec<Tree>` in `Tree`): a data type is copied whole, it can't hold itself.
+fn check_not_recursive(derive_input: &DeriveInput) -> syn::Result<()> {
+    let parts: Vec<&syn::Type> = match &derive_input.data {
+        syn::Data::Struct(data) => data.fields.iter().map(|field| &field.ty).collect(),
+        syn::Data::Enum(data) => data
+            .variants
+            .iter()
+            .flat_map(|variant| variant.fields.iter().map(|field| &field.ty))
+            .collect(),
+        syn::Data::Union(_) => Vec::new(),
+    };
+    match parts
+        .into_iter()
+        .find(|part| names_type(quote! { #part }, &derive_input.ident))
+    {
+        Some(part) => Err(syn::Error::new(
+            part.span(),
+            format!(
+                "`{}` holds itself: data types are copied whole, so they can't be recursive. Use a reflected type \
+                 (passed by reference) or `ScriptValue`",
+                derive_input.ident
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Whether `tokens` (a type) name `ident` or `Self`.
+fn names_type(tokens: TokenStream, ident: &syn::Ident) -> bool {
+    tokens.into_iter().any(|tree| match tree {
+        proc_macro2::TokenTree::Ident(name) => name == *ident || name == "Self",
+        proc_macro2::TokenTree::Group(group) => names_type(group.stream(), ident),
+        _ => false,
+    })
 }
 
 /// A struct with named fields is a map of its fields, an enum whose variants hold one value each is any of those values.
@@ -85,6 +145,9 @@ pub fn script_data(input: TokenStream) -> TokenStream {
             "ScriptData can't be derived for generic types",
         )
         .to_compile_error();
+    }
+    if let Err(error) = check_not_recursive(&derive_input) {
+        return error.to_compile_error();
     }
     let result = match &derive_input.data {
         syn::Data::Struct(syn::DataStruct {

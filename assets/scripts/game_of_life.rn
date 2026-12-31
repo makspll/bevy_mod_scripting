@@ -21,7 +21,7 @@ pub fn main() {
 
 pub fn on_script_loaded() {
     let bms = import_namespace("bms");
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     bms.log_warn("Rune: Hello! I am initiating the game of life simulation state with randomness!");
     bms.log_warn("Rune: Click on the screen to set cells alive after running the `gol start` command");
 
@@ -39,7 +39,7 @@ pub fn on_script_loaded() {
 
 pub fn on_click(x, y) {
     let bms = import_namespace("bms");
-    let world = bms.world;
+    let world = import_namespace("bms.world");
     bms.log_warn(format!("Rune: Clicked at x: {} y: {}", x, y));
     let life_state = fetch_life_state(world);
     let cells = life_state.cells;
@@ -92,7 +92,7 @@ fn at(state, index) {
 }
 
 pub fn on_update() {
-    let world = import_namespace("bms").world;
+    let world = import_namespace("bms.world");
     let cells = fetch_life_state(world).cells;
     let settings = world.get_resource(settings_type(world));
     let dimensions = settings.physical_grid_dimensions;
@@ -134,7 +134,7 @@ pub fn on_script_unloaded() {
     bms.log_warn("Rune: I am being unloaded, goodbye!");
 
     // set state to 0's
-    let cells = fetch_life_state(bms.world).cells;
+    let cells = fetch_life_state(import_namespace("bms.world")).cells;
     for i in 0..cells.len() {
         cells[i] = 0;
     }

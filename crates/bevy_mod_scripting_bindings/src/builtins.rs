@@ -1,30 +1,28 @@
 //! The builtins, the only globals of scripts: `import_namespace`, `export_namespace` and `register_callback`.
 //!
-//! They are not registered anywhere. Languages bind [`builtins`] into every context, and implement `register_callback` themselves.
-//! Everything else is imported from a namespace, i.e. `import_namespace("bms").world`.
-
-use std::collections::VecDeque;
+//! Languages bind the registered [`builtins`] into every context, and implement `register_callback` themselves.
+//! Everything else is imported from a namespace, i.e. `import_namespace("bms.world")`.
 
 use bevy_ecs::schedule::SystemSet;
 use bevy_platform::collections::HashMap;
 use bevy_system_reflection::ReflectSystemSet;
 
 use crate::{
-    AppScriptNamespaceMembers, DynamicScriptFunction, FunctionCallContext, FunctionInfo,
-    FunctionScope, GetFunctionInfo, InteropError, ScriptNamedSet, ScriptTypeCatalogue, ScriptValue,
-    WorldExtensions, WorldGuard, conversions::from::V, conversions::into::IntoScript,
-    function::script_function::documented_function, script_path,
+    FunctionCallContext, FunctionScope, InteropError, IntoCallable, Rest, Schema, ScriptNamedSet,
+    ScriptValue, V, WorldExtensions, WorldGuard, script_path, similar_namespaces,
 };
+use bevy_mod_scripting_call::RegisteredFunction;
 
 const IMPORT_NAMESPACE_DOCS: &str = r#"Imports a namespace, returning a table of the types, functions, values, events, system sets and exports in it by name.
 
 Bevy types with bindings live in a namespace per category (`math`, `ecs`, `transform`, `ui`, ...), BMS' own types and functions in `bms`,
-any other type in the namespace named after the crate defining it. Namespaces defined by scripts start with `script.`.
+the world's functions in `bms.world`, any other type in the namespace named after the crate defining it. Namespaces defined by scripts
+start with `script.`.
 
 ```lua
-local bms = import_namespace("bms")
+local world = import_namespace("bms.world")
 local Vec3 = import_namespace("math").Vec3
-bms.world.spawn()
+world.spawn()
 ```
 
 Fails with a list of similar namespaces if the namespace does not exist.
@@ -64,62 +62,78 @@ Arguments:
 * `function`: the function handling the callback."#;
 
 /// Imports a namespace, see the docs of the builtin.
-pub fn import_namespace(world: WorldGuard, path: &str) -> Result<ScriptValue, InteropError> {
+pub fn import_namespace(
+    ctxt: FunctionCallContext,
+    path: &str,
+) -> Result<ScriptValue, InteropError> {
     profiling::function_scope!("import_namespace");
-    let catalogue = world.type_catalogue().clone().get(world.clone())?;
-    let types = catalogue.namespace_view(path);
-    let (exports, events, system_sets) = {
+    let world = ctxt.world()?;
+    let mut table = HashMap::<String, ScriptValue>::default();
+    let members = {
+        let script_schema = world.script_schema()?;
+        let functions = &script_schema.functions;
+        for (name, id) in functions.in_scope(&FunctionScope::Namespace(path.to_owned().into())) {
+            if let Some(function) = functions.get(id) {
+                table.insert(
+                    name.to_string(),
+                    ScriptValue::Function(function.callable.clone()),
+                );
+            }
+        }
+        for (name, type_index) in script_schema.types.types_in(path) {
+            table.insert(name.to_owned(), ScriptValue::Type(type_index));
+        }
+        script_schema.namespace_members.read().get(path).cloned()
+    };
+    for (name, value) in members.iter().flat_map(|m| &m.values) {
+        table.insert(name.to_string(), (value.maker)(ctxt)?);
+    }
+    // what scripts registered, which changes while the app runs
+    let (components, events, system_sets, exports) = {
         let registry = world.component_registry();
         let registry = registry.read();
-        let exports = registry
-            .iter_exports_in(path)
-            .map(|e| e.name.clone())
-            .collect::<Vec<_>>();
-        let events = registry
-            .iter_events_in(path)
-            .map(|(name, event)| (name.to_owned(), event.clone()))
-            .collect::<Vec<_>>();
-        let system_sets = registry
-            .iter_system_sets_in(path)
-            .map(|(set_path, name)| (name.to_owned(), set_path.to_owned()))
-            .collect::<Vec<_>>();
-        (exports, events, system_sets)
+        (
+            registry
+                .iter_components_in(path)
+                .map(|info| (info.name.clone(), info.component.clone()))
+                .collect::<Vec<_>>(),
+            registry
+                .iter_events_in(path)
+                .map(|(name, event)| (name.to_owned(), event.clone()))
+                .collect::<Vec<_>>(),
+            registry
+                .iter_system_sets_in(path)
+                .map(|(set_path, name)| (name.to_owned(), set_path.to_owned()))
+                .collect::<Vec<_>>(),
+            registry
+                .iter_exports_in(path)
+                .map(|e| e.name.clone())
+                .collect::<Vec<_>>(),
+        )
     };
-    let members = world
-        .with_resource(|members: &AppScriptNamespaceMembers| members.read().get(path).cloned())
-        .ok()
-        .flatten();
-    if types.is_none()
-        && exports.is_empty()
-        && events.is_empty()
-        && system_sets.is_empty()
-        && members.is_none()
-    {
-        return Err(namespace_not_found(&catalogue, &world, path));
-    }
-
-    let mut table = HashMap::default();
-    for (name, function) in members.iter().flat_map(|m| &m.functions) {
-        table.insert(name.to_string(), ScriptValue::Function(function.clone()));
-    }
-    for (name, value) in members.iter().flat_map(|m| &m.values) {
-        table.insert(name.to_string(), (value.maker)(world.clone())?);
-    }
-    for (name, registration) in types.into_iter().flatten() {
-        table.insert(name, registration.into_script(world.clone())?);
+    for (name, component) in components {
+        table.insert(name, ctxt.to_script_value(V(component))?);
     }
     for (name, event) in events {
-        table.insert(name, V(event).into_script(world.clone())?);
+        table.insert(name, ctxt.to_script_value(V(event))?);
     }
     for (name, set_path) in system_sets {
         let set = ReflectSystemSet::from_interned(ScriptNamedSet(set_path).intern());
-        table.insert(name, V(set).into_script(world.clone())?);
+        table.insert(name, ctxt.to_script_value(V(set))?);
     }
     for name in exports {
-        let function = exported_function(script_path(path, &name));
+        let function = exported_function(script_path(path, &name), ctxt.schema()?)?;
         table.insert(name, ScriptValue::Function(function));
     }
-    Ok(ScriptValue::Map(table))
+    if table.is_empty() {
+        return Err(namespace_not_found(&world, path));
+    }
+    Ok(ScriptValue::Map(
+        table
+            .into_iter()
+            .map(|(name, value)| (ScriptValue::String(name.into()), value))
+            .collect(),
+    ))
 }
 
 /// Exports a callback of the running script, see the docs of the builtin.
@@ -138,69 +152,58 @@ pub fn export_namespace(
     world.register_script_export(namespace, name, callback, owner)
 }
 
-/// The builtins languages bind into every context, besides their own `register_callback`.
-pub fn builtins() -> [(&'static str, DynamicScriptFunction); 2] {
+/// The builtins languages bind into every context (the [`FunctionScope::Builtin`] functions), besides their own
+/// `register_callback`.
+pub fn builtins() -> [RegisteredFunction; 2] {
     [
-        (
+        RegisteredFunction::new(
+            FunctionScope::Builtin,
             "import_namespace",
-            documented_function(
-                FunctionScope::Builtin,
-                "import_namespace".into(),
-                |ctxt: FunctionCallContext, path: String| import_namespace(ctxt.world()?, &path),
-                Some(IMPORT_NAMESPACE_DOCS),
-                Some(&["path"]),
-            ),
-        ),
-        (
+            |ctxt: FunctionCallContext, path: String| import_namespace(ctxt, &path),
+        )
+        .with_docs(IMPORT_NAMESPACE_DOCS)
+        .with_arg_names(&["ctxt", "path"]),
+        RegisteredFunction::new(
+            FunctionScope::Builtin,
             "export_namespace",
-            documented_function(
-                FunctionScope::Builtin,
-                "export_namespace".into(),
-                |ctxt: FunctionCallContext, namespace: String, name: String, callback: String| {
-                    export_namespace(ctxt.world()?, &namespace, &name, callback)
-                },
-                Some(EXPORT_NAMESPACE_DOCS),
-                Some(&["namespace", "name", "callback"]),
-            ),
-        ),
+            |ctxt: FunctionCallContext, namespace: String, name: String, callback: String| {
+                export_namespace(ctxt.world()?, &namespace, &name, callback)
+            },
+        )
+        .with_docs(EXPORT_NAMESPACE_DOCS)
+        .with_arg_names(&["ctxt", "namespace", "name", "callback"]),
     ]
 }
 
 /// The signatures and docs of all builtins, including `register_callback`, which languages implement.
-pub fn builtin_docs() -> Vec<FunctionInfo> {
-    let register_callback = (|_: String, _: DynamicScriptFunction| {})
-        .get_function_info("register_callback".into(), FunctionScope::Builtin)
-        .with_docs(REGISTER_CALLBACK_DOCS)
-        .with_arg_names(&["callback", "function"]);
-    builtins()
-        .into_iter()
-        .map(|(_, function)| (*function.info).clone())
-        .chain([register_callback])
-        .collect()
+pub fn builtin_docs() -> Vec<RegisteredFunction> {
+    let register_callback = RegisteredFunction::new(
+        FunctionScope::Builtin,
+        "register_callback",
+        |_: String, _: std::sync::Arc<dyn bevy_mod_scripting_call::Callable>| {},
+    )
+    .with_docs(REGISTER_CALLBACK_DOCS)
+    .with_arg_names(&["callback", "function"]);
+    builtins().into_iter().chain([register_callback]).collect()
 }
 
 /// A function calling the function with the given full path exported by a script, in the script that exported it.
 ///
 /// The export is looked up on every call, so it picks up replacements, and fails clearly if the export is gone.
-fn exported_function(path: String) -> DynamicScriptFunction {
-    (move |ctxt: FunctionCallContext, args: VecDeque<ScriptValue>| -> ScriptValue {
-        match ctxt
-            .world()
-            .and_then(|world| world.call_script_export(&path, Vec::from(args)))
-        {
-            Ok(value) => value,
-            Err(error) => ScriptValue::Error(error),
-        }
+fn exported_function(
+    path: String,
+    schema: &Schema,
+) -> Result<std::sync::Arc<dyn bevy_mod_scripting_call::Callable>, InteropError> {
+    let function = (move |ctxt: FunctionCallContext, args: Rest<ScriptValue>| {
+        ctxt.world()?.call_script_export(&path, args.0)
     })
-    .into()
+    .into_callable();
+    function.resolve(schema)?;
+    Ok(function)
 }
 
 /// Builds the error for importing a namespace which does not exist.
-fn namespace_not_found(
-    catalogue: &ScriptTypeCatalogue,
-    world: &WorldGuard,
-    path: &str,
-) -> InteropError {
+fn namespace_not_found(world: &WorldGuard, path: &str) -> InteropError {
     let mut message = format!("namespace \"{path}\" does not exist.");
     if path.starts_with("script.") {
         message.push_str(
@@ -216,19 +219,21 @@ fn namespace_not_found(
     let mut namespaces = world
         .component_registry()
         .read()
-        .export_and_event_namespaces()
+        .namespaces()
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    if let Ok(members) = world.with_resource(|members: &AppScriptNamespaceMembers| {
-        members
-            .read()
-            .iter()
-            .map(|(namespace, _)| namespace.to_string())
-            .collect::<Vec<_>>()
-    }) {
-        namespaces.extend(members);
+    if let Ok(script_schema) = world.script_schema() {
+        let members = script_schema.namespace_members.read();
+        namespaces.extend(members.iter().map(|(namespace, _)| namespace.to_string()));
+        namespaces.extend(script_schema.types.namespaces().map(str::to_owned));
+        namespaces.extend(script_schema.functions.iter().filter_map(|(_, function)| {
+            match &function.scope {
+                FunctionScope::Namespace(namespace) => Some(namespace.to_string()),
+                _ => None,
+            }
+        }));
     }
-    let similar = catalogue.similar_namespaces_with(path, &namespaces);
+    let similar = similar_namespaces(path, namespaces.iter().map(String::as_str));
     if !similar.is_empty() {
         message.push_str(&format!(" Did you mean: {}?", similar.join(", ")));
     }

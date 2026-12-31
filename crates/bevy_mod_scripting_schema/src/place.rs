@@ -13,25 +13,29 @@
 //! is reached under its variant, `result.Ok[0]`: the variant is checked at walk, its field's type is fixed.
 
 use core::{any::Any, ptr::NonNull};
+use std::sync::Arc;
 
 use bevy_ptr::{Ptr, PtrMut};
 use bevy_reflect::{PartialReflect, ReflectMut, ReflectRef, TypeInfo};
 use smallvec::SmallVec;
 
-use crate::{Backing, Member, MemberKey, Schema, TypeIndex, TypeLayout, TypeTable};
+use crate::{Backing, Member, MemberKey, Schema, SchemaId, TypeIndex, TypeLayout, TypeTable};
 
 /// A path from a value of a root type to a value inside it. See the [module docs](self).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Place {
+    schema: SchemaId,
     root_type: TypeIndex,
     end_type: TypeIndex,
-    segments: SmallVec<[Segment; 3]>,
+    /// One is kept inline: most places are a root or a field reached by offset, and more make references larger than the
+    /// 128 bytes moved without calling `memcpy`
+    segments: SmallVec<[Segment; 1]>,
     readable: bool,
     writable: bool,
 }
 
 /// One step of a [`Place`], and the type it leads to.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Segment {
     /// How to take the step
     pub step: Step,
@@ -40,7 +44,7 @@ pub struct Segment {
 }
 
 /// See [`Segment`].
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Step {
     /// Bytes to add to a pointer to a concrete value: consecutive field steps with offsets fold into one
     Offset(u32),
@@ -62,12 +66,12 @@ pub enum Step {
 }
 
 /// Which element of a container a [`Step::Element`] reaches.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum ElementKey {
     /// For lists and arrays, 0-based
     Position(usize),
-    /// For maps and sets, a value of the key type
-    Key(Box<dyn PartialReflect>),
+    /// For maps and sets, a value of the key type. Shared, so places clone cheaply: keys are never changed
+    Key(Arc<dyn PartialReflect>),
 }
 
 /// Why a [`Place`] can't be built or walked.
@@ -116,6 +120,8 @@ pub enum PlaceError {
     NotConcrete(TypeIndex),
     /// The type isn't [`Backing::Rust`], so a value of it reached by offset can't go on by reflection
     NoReflectFromPtr(TypeIndex),
+    /// The place was built against another schema, whose type indices mean other types
+    OtherSchema,
 }
 
 impl core::fmt::Display for PlaceError {
@@ -127,15 +133,43 @@ impl core::fmt::Display for PlaceError {
 impl core::error::Error for PlaceError {}
 
 impl Place {
-    /// The place of a whole value of `root_type`.
+    /// The place of a whole value of `root_type`, in `schema`.
     #[inline]
-    pub fn root(root_type: TypeIndex) -> Self {
+    pub fn root(schema: &Schema, root_type: TypeIndex) -> Self {
         Self {
+            schema: schema.id(),
             root_type,
             end_type: root_type,
             segments: SmallVec::new(),
             readable: true,
             writable: true,
+        }
+    }
+
+    /// The place of the whole root value this place goes on from.
+    #[inline]
+    pub fn to_root(&self) -> Self {
+        Self {
+            schema: self.schema,
+            root_type: self.root_type,
+            end_type: self.root_type,
+            segments: SmallVec::new(),
+            readable: true,
+            writable: true,
+        }
+    }
+
+    /// The schema the place was built against, the only one it walks with.
+    pub fn schema(&self) -> SchemaId {
+        self.schema
+    }
+
+    /// [`PlaceError::OtherSchema`] unless `schema` is the place's.
+    #[inline]
+    fn check_schema(&self, schema: &Schema) -> Result<(), PlaceError> {
+        match self.schema.matches(schema.id()) {
+            true => Ok(()),
+            false => Err(PlaceError::OtherSchema),
         }
     }
 
@@ -167,6 +201,7 @@ impl Place {
     /// Steps into the field `key` of the value here.
     #[inline]
     pub fn field(&mut self, schema: &Schema, key: MemberKey) -> Result<(), PlaceError> {
+        self.check_schema(schema)?;
         let type_table = type_table(schema, self.end_type)?;
         let member_position = type_table.member_position(key);
         match member_position.and_then(|position| type_table.members.get(position)) {
@@ -183,13 +218,13 @@ impl Place {
                 self.end_type = field.field_type;
                 Ok(())
             }
-            _ => self.non_field(type_table, key, member_position),
+            _ => self.variant_or_its_field(type_table, key, member_position),
         }
     }
 
-    /// [`Place::field`] for members other than struct fields: variants, variant fields, or an error.
+    /// [`Place::field`] for members other than struct fields, currently: variants, variant fields, or an error.
     #[inline(never)]
-    fn non_field(
+    fn variant_or_its_field(
         &mut self,
         type_table: &TypeTable,
         key: MemberKey,
@@ -212,15 +247,11 @@ impl Place {
             .and_then(|position| u32::try_from(position).ok())
             .ok_or_else(no_such_field)?;
         match member_position.and_then(|position| type_table.members.get(position)) {
-            Some((_, Member::Variant { variant_index })) => {
-                let by_tag = type_table
-                    .layout
-                    .as_ref()
-                    .is_some_and(|layout| layout.variant_tags.len() > *variant_index as usize);
+            Some((_, Member::Variant { .. })) => {
                 self.segments.push(Segment {
                     step: Step::VariantField {
                         member_position: member_position_u32,
-                        by_tag,
+                        by_tag: type_table.supports_tag_operations(),
                     },
                     type_after: type_index,
                 });
@@ -231,14 +262,13 @@ impl Place {
                 for access in accesses.iter() {
                     self.restrict(access.readable, access.writable);
                 }
-                let by_tag = type_table.layout.is_some()
-                    && accesses
-                        .iter()
-                        .all(|access| access.offset_in_type.is_some());
                 let segment = Segment {
                     step: Step::VariantField {
                         member_position: member_position_u32,
-                        by_tag,
+                        by_tag: type_table.supports_tag_operations()
+                            && accesses
+                                .iter()
+                                .all(|access| access.offset_in_type.is_some()),
                     },
                     type_after: field_type,
                 };
@@ -265,7 +295,7 @@ impl Place {
                 type_after,
             } if *type_after == type_table.type_index => {
                 match type_table.members.get(*member_position as usize)? {
-                    (_, Member::Variant { variant_index }) => Some(*variant_index),
+                    (_, Member::Variant { variant_index, .. }) => Some(*variant_index),
                     _ => None,
                 }
             }
@@ -276,6 +306,7 @@ impl Place {
     /// Steps into the element `key` of the container here. Array positions are checked now, and reached by offset when
     /// the element type has a layout.
     pub fn element(&mut self, schema: &Schema, key: ElementKey) -> Result<(), PlaceError> {
+        self.check_schema(schema)?;
         let type_index = self.end_type;
         let Some(Member::Element(element)) =
             type_table(schema, type_index)?.member(MemberKey::Element)
@@ -329,9 +360,15 @@ impl Place {
     /// Walks from `root` to a pointer to the place's value, of type [`Place::end_type`], for reading.
     ///
     /// # Safety
-    /// `root` points to a value of [`Place::root_type`], valid for `'w` and not written during `'w`.
+    /// `root` points to a value of [`Place::root_type`] (in the place's schema, checked to be `schema`), valid for `'w`
+    /// and not written during `'w`.
     #[inline]
-    pub unsafe fn walk<'w>(&self, schema: &Schema, root: Ptr<'w>) -> Result<Ptr<'w>, PlaceError> {
+    pub unsafe fn walk_to_pointer<'w>(
+        &self,
+        schema: &Schema,
+        root: Ptr<'w>,
+    ) -> Result<Ptr<'w>, PlaceError> {
+        self.check_schema(schema)?;
         if !self.readable {
             return Err(PlaceError::NotReadable);
         }
@@ -352,23 +389,60 @@ impl Place {
                         type_after,
                     },
                     rest @ ..,
-                ] => Self::walk_steps(schema, root.byte_add(*offset as usize), *type_after, rest),
-                segments => Self::walk_steps(schema, root, self.root_type, segments),
+                ] => Self::walk_steps(
+                    schema,
+                    root.byte_add(*offset as usize),
+                    *type_after,
+                    rest,
+                    Cursor::into_pointer,
+                ),
+                segments => {
+                    Self::walk_steps(schema, root, self.root_type, segments, Cursor::into_pointer)
+                }
             }
         }
     }
 
-    /// [`Place::walk`] through `segments`, from `root`, a value of `root_type`; access checked.
+    /// Walks from `root` to the place's value as reflection, for reading. Unlike a cast of [`Place::walk_to_pointer`]'s
+    /// pointer, also reaches types without a `ReflectFromPtr` (tuples, arrays) inside a type which has one.
     ///
     /// # Safety
-    /// As for [`Place::walk`], for `root` of `root_type`.
+    /// As for [`Place::walk_to_pointer`].
+    pub unsafe fn walk_to_reflected<'w>(
+        &self,
+        schema: &Schema,
+        root: Ptr<'w>,
+    ) -> Result<&'w dyn PartialReflect, PlaceError> {
+        self.check_schema(schema)?;
+        if !self.readable {
+            return Err(PlaceError::NotReadable);
+        }
+        // SAFETY: the caller's
+        unsafe {
+            Self::walk_steps(
+                schema,
+                root,
+                self.root_type,
+                &self.segments,
+                Cursor::into_reflected,
+            )
+        }
+    }
+
+    /// Walks `segments` from `root`, a value of `root_type`, then `finish`es with the cursor and its type; access
+    /// checked. Generic, so compiled in the calling crate: what it calls has to be `#[inline]` (walks are about 40% slower
+    /// otherwise).
+    ///
+    /// # Safety
+    /// As for [`Place::walk_to_pointer`], for `root` of `root_type`.
     #[inline(never)]
-    unsafe fn walk_steps<'w>(
+    unsafe fn walk_steps<'w, T>(
         schema: &Schema,
         root: Ptr<'w>,
         root_type: TypeIndex,
         segments: &[Segment],
-    ) -> Result<Ptr<'w>, PlaceError> {
+        finish: impl FnOnce(Cursor<'w>, &Schema, TypeIndex) -> Result<T, PlaceError>,
+    ) -> Result<T, PlaceError> {
         let mut cursor = Cursor::Pointer(root);
         let mut current_type = root_type;
         for segment in segments {
@@ -462,23 +536,25 @@ impl Place {
             };
             current_type = segment.type_after;
         }
-        cursor.into_pointer(schema, current_type)
+        finish(cursor, schema, current_type)
     }
 
     /// Walks from `root` to a pointer to the place's value, of type [`Place::end_type`], for writing.
     ///
     /// # Safety
-    /// `root` points to a value of [`Place::root_type`], valid for `'w` and not accessed otherwise during `'w`.
+    /// `root` points to a value of [`Place::root_type`] (in the place's schema, checked to be `schema`), valid for `'w`
+    /// and not accessed otherwise during `'w`.
     #[inline]
-    pub unsafe fn walk_mut<'w>(
+    pub unsafe fn walk_to_pointer_mut<'w>(
         &self,
         schema: &Schema,
         root: PtrMut<'w>,
     ) -> Result<PtrMut<'w>, PlaceError> {
+        self.check_schema(schema)?;
         if !self.writable {
             return Err(PlaceError::NotWritable);
         }
-        // SAFETY: as for `walk`
+        // SAFETY: as for `walk_to_pointer`
         unsafe {
             match self.segments.as_slice() {
                 [
@@ -493,25 +569,61 @@ impl Place {
                         type_after,
                     },
                     rest @ ..,
-                ] => {
-                    Self::walk_mut_steps(schema, root.byte_add(*offset as usize), *type_after, rest)
-                }
-                segments => Self::walk_mut_steps(schema, root, self.root_type, segments),
+                ] => Self::walk_steps_mut(
+                    schema,
+                    root.byte_add(*offset as usize),
+                    *type_after,
+                    rest,
+                    CursorMut::into_pointer,
+                ),
+                segments => Self::walk_steps_mut(
+                    schema,
+                    root,
+                    self.root_type,
+                    segments,
+                    CursorMut::into_pointer,
+                ),
             }
         }
     }
 
-    /// [`Place::walk_mut`] through `segments`, from `root`, a value of `root_type`; access checked.
+    /// [`Place::walk_to_reflected`], for writing.
     ///
     /// # Safety
-    /// As for [`Place::walk_mut`], for `root` of `root_type`.
+    /// As for [`Place::walk_to_pointer_mut`].
+    pub unsafe fn walk_to_reflected_mut<'w>(
+        &self,
+        schema: &Schema,
+        root: PtrMut<'w>,
+    ) -> Result<&'w mut dyn PartialReflect, PlaceError> {
+        self.check_schema(schema)?;
+        if !self.writable {
+            return Err(PlaceError::NotWritable);
+        }
+        // SAFETY: the caller's
+        unsafe {
+            Self::walk_steps_mut(
+                schema,
+                root,
+                self.root_type,
+                &self.segments,
+                CursorMut::into_reflected,
+            )
+        }
+    }
+
+    /// [`Place::walk_steps`], for writing.
+    ///
+    /// # Safety
+    /// As for [`Place::walk_to_pointer_mut`], for `root` of `root_type`.
     #[inline(never)]
-    unsafe fn walk_mut_steps<'w>(
+    unsafe fn walk_steps_mut<'w, T>(
         schema: &Schema,
         root: PtrMut<'w>,
         root_type: TypeIndex,
         segments: &[Segment],
-    ) -> Result<PtrMut<'w>, PlaceError> {
+        finish: impl FnOnce(CursorMut<'w>, &Schema, TypeIndex) -> Result<T, PlaceError>,
+    ) -> Result<T, PlaceError> {
         let mut cursor = CursorMut::Pointer(root);
         let mut current_type = root_type;
         for segment in segments {
@@ -605,37 +717,13 @@ impl Place {
             };
             current_type = segment.type_after;
         }
-        cursor.into_pointer(schema, current_type)
+        finish(cursor, schema, current_type)
     }
 
     #[inline]
     fn restrict(&mut self, readable: bool, writable: bool) {
         self.readable &= readable;
         self.writable &= writable;
-    }
-
-    /// A copy of the place, `None` if it has an element step (map keys can't be cloned).
-    pub fn try_clone(&self) -> Option<Self> {
-        let mut segments = SmallVec::new();
-        for segment in &self.segments {
-            let step = match &segment.step {
-                Step::Offset(offset) => Step::Offset(*offset),
-                Step::Field(field_index) => Step::Field(*field_index),
-                Step::VariantField {
-                    member_position,
-                    by_tag,
-                } => Step::VariantField {
-                    member_position: *member_position,
-                    by_tag: *by_tag,
-                },
-                Step::Element(_) => return None,
-            };
-            segments.push(Segment {
-                step,
-                type_after: segment.type_after,
-            });
-        }
-        Some(Self { segments, ..*self })
     }
 
     #[inline]
@@ -666,6 +754,7 @@ enum Cursor<'w> {
 }
 
 impl<'w> Cursor<'w> {
+    #[inline]
     fn into_pointer(self, schema: &Schema, type_index: TypeIndex) -> Result<Ptr<'w>, PlaceError> {
         match self {
             Cursor::Pointer(pointer) => Ok(pointer),
@@ -682,6 +771,7 @@ impl<'w> Cursor<'w> {
         }
     }
 
+    #[inline]
     fn into_reflected(
         self,
         schema: &Schema,
@@ -709,6 +799,7 @@ enum CursorMut<'w> {
 }
 
 impl<'w> CursorMut<'w> {
+    #[inline]
     fn into_pointer(
         self,
         schema: &Schema,
@@ -729,6 +820,7 @@ impl<'w> CursorMut<'w> {
         }
     }
 
+    #[inline]
     fn into_reflected(
         self,
         schema: &Schema,
@@ -747,12 +839,14 @@ impl<'w> CursorMut<'w> {
     }
 }
 
+#[inline]
 fn type_table(schema: &Schema, type_index: TypeIndex) -> Result<&TypeTable, PlaceError> {
     schema
         .type_table(type_index)
         .ok_or(PlaceError::NotInSchema(type_index))
 }
 
+#[inline]
 fn reflect_from_ptr(
     schema: &Schema,
     type_index: TypeIndex,
@@ -768,6 +862,7 @@ fn reflect_from_ptr(
 }
 
 /// `any` if it is of the concrete type of `type_index`'s table.
+#[inline]
 fn concrete_any<'a>(
     any: Option<&'a dyn Any>,
     schema: &Schema,
@@ -787,6 +882,7 @@ enum VariantMember<'s> {
 }
 
 /// The enum's layout and the member at `member_position` in `type_index`'s table, with its key: an index, no lookup.
+#[inline]
 fn variant_member(
     schema: &Schema,
     type_index: TypeIndex,
@@ -795,7 +891,7 @@ fn variant_member(
     let type_table = type_table(schema, type_index)?;
     let (key, member) = match type_table.members.get(member_position as usize) {
         Some((key, Member::VariantFields(accesses))) => (key, VariantMember::Fields(accesses)),
-        Some((key, Member::Variant { variant_index })) => {
+        Some((key, Member::Variant { variant_index, .. })) => {
             (key, VariantMember::Check(*variant_index))
         }
         // a place built on another schema
@@ -806,6 +902,7 @@ fn variant_member(
 
 /// The offset of the field in the active variant, read from the enum's tag bytes at `enum_bytes`. Checks only the
 /// variants that have the field (usually one), not every variant.
+#[inline]
 fn offset_of_active_variant_field(
     layout: &TypeLayout,
     type_index: TypeIndex,
@@ -847,6 +944,7 @@ fn variant_is_active(layout: &TypeLayout, variant_index: u32, enum_bytes: *const
 }
 
 /// Whether `variant_index` is the active variant of the reflected enum.
+#[inline]
 fn is_active_variant(value: &dyn PartialReflect, variant_index: u32) -> bool {
     matches!(value.reflect_ref(), ReflectRef::Enum(value) if value.variant_index() == variant_index as usize)
 }
@@ -952,11 +1050,15 @@ mod test {
         registry.register::<Result<Vec3, Rect>>();
         register_overlays(&mut registry);
         let mut schema = Schema::default();
-        assert!(insert_registered_types(&mut schema, &registry).is_empty());
+        assert!(
+            insert_registered_types(&mut schema, &registry, &mut bevy_ecs::world::World::new())
+                .is_empty()
+        );
+        schema.finalize_tables();
 
         let type_index_of = |type_id: TypeId| schema.type_index_of(type_id).unwrap();
         let place_from = |root_type: TypeIndex, path: Vec<Path>| {
-            let mut place = Place::root(root_type);
+            let mut place = Place::root(&schema, root_type);
             for step in path {
                 match step {
                     Path::Name(name) => {
@@ -989,7 +1091,7 @@ mod test {
         let write = |place: &Place, holder: &mut Holder, value: f32| {
             assert_eq!(place.end_type(), type_index_of(TypeId::of::<f32>()));
             // SAFETY: the place's root is a `Holder`, borrowed mutably for the walk
-            let pointer = unsafe { place.walk_mut(&schema, PtrMut::from(holder)) }?;
+            let pointer = unsafe { place.walk_to_pointer_mut(&schema, PtrMut::from(holder)) }?;
             // SAFETY: the place ends at an f32
             unsafe { *pointer.deref_mut::<f32>() = value };
             Ok::<_, PlaceError>(())
@@ -1052,17 +1154,15 @@ mod test {
         write(&list_z, &mut holder, 6.0).unwrap();
         assert_eq!(holder.list[1].z, 6.0);
 
-        // array elements of a type with a layout are offsets, checked against the length when built
+        // arrays have no `ReflectFromPtr`, so they're reached by reflection. Their elements of a type with a layout are
+        // offsets, checked against the length when built
         let array_x = place(vec![
             Path::Name("array"),
             Path::Element(ElementKey::Position(1)),
             Path::Name("x"),
         ])
         .unwrap();
-        assert_eq!(
-            steps(&array_x),
-            [offset_in_holder(offset_of!(Holder, array), 12)]
-        );
+        assert_eq!(steps(&array_x), ["Field(2)", "Offset(12)"]);
         write(&array_x, &mut holder, 7.0).unwrap();
         assert_eq!(holder.array[1].x, 7.0);
         assert!(matches!(
@@ -1077,7 +1177,7 @@ mod test {
         let map_y = |key: u32| {
             place(vec![
                 Path::Name("map"),
-                Path::Element(ElementKey::Key(Box::new(key))),
+                Path::Element(ElementKey::Key(Arc::new(key))),
                 Path::Name("y"),
             ])
             .unwrap()
@@ -1091,14 +1191,14 @@ mod test {
         assert!(matches!(
             place(vec![
                 Path::Name("map"),
-                Path::Element(ElementKey::Key(Box::new(7u64)))
+                Path::Element(ElementKey::Key(Arc::new(7u64)))
             ]),
             Err(PlaceError::KeyTypeDiffers(_))
         ));
         assert!(matches!(
             place(vec![
                 Path::Name("list"),
-                Path::Element(ElementKey::Key(Box::new(7u32)))
+                Path::Element(ElementKey::Key(Arc::new(7u32)))
             ]),
             Err(PlaceError::ElementKeyKind(_))
         ));
@@ -1127,13 +1227,14 @@ mod test {
         );
         let mut option = Some(Vec3::ZERO);
         // SAFETY: the place's root is an `Option<Vec3>`, borrowed mutably for the walk
-        let pointer = unsafe { option_y.walk_mut(&schema, PtrMut::from(&mut option)) }.unwrap();
+        let pointer =
+            unsafe { option_y.walk_to_pointer_mut(&schema, PtrMut::from(&mut option)) }.unwrap();
         // SAFETY: the place ends at an f32
         unsafe { *pointer.deref_mut::<f32>() = 10.0 };
         assert_eq!(option, Some(Vec3::new(0.0, 10.0, 0.0)));
         let mut option = None::<Vec3>;
         // SAFETY: as above
-        let walked = unsafe { option_y.walk_mut(&schema, PtrMut::from(&mut option)) };
+        let walked = unsafe { option_y.walk_to_pointer_mut(&schema, PtrMut::from(&mut option)) };
         assert!(matches!(walked, Err(PlaceError::VariantNotActive { .. })));
         // the same field in its variant: one access, from the tag bytes
         let option_some_y = place_from(
@@ -1151,7 +1252,8 @@ mod test {
         let mut option = Some(Vec3::ZERO);
         // SAFETY: as above
         let pointer =
-            unsafe { option_some_y.walk_mut(&schema, PtrMut::from(&mut option)) }.unwrap();
+            unsafe { option_some_y.walk_to_pointer_mut(&schema, PtrMut::from(&mut option)) }
+                .unwrap();
         // SAFETY: the place ends at an f32
         unsafe { *pointer.deref_mut::<f32>() = 11.0 };
         assert_eq!(option, Some(Vec3::new(0.0, 11.0, 0.0)));
@@ -1163,12 +1265,12 @@ mod test {
         .unwrap();
         let niche = Some(NonZeroU32::MIN);
         // SAFETY: the place's root is an `Option<NonZeroU32>`, borrowed for the walk; it ends at a `NonZeroU32`
-        let pointer = unsafe { niche_value.walk(&schema, Ptr::from(&niche)) }.unwrap();
+        let pointer = unsafe { niche_value.walk_to_pointer(&schema, Ptr::from(&niche)) }.unwrap();
         // SAFETY: as above
         assert_eq!(unsafe { *pointer.deref::<NonZeroU32>() }, NonZeroU32::MIN);
         let niche = None::<NonZeroU32>;
         // SAFETY: as above
-        let walked = unsafe { niche_value.walk(&schema, Ptr::from(&niche)) };
+        let walked = unsafe { niche_value.walk_to_pointer(&schema, Ptr::from(&niche)) };
         assert!(matches!(walked, Err(PlaceError::VariantNotActive { .. })));
         // a variant alone, checked from the tag bytes
         let niche_some = place_from(
@@ -1184,11 +1286,11 @@ mod test {
             }]
         ));
         // SAFETY: as above
-        let walked = unsafe { niche_some.walk(&schema, Ptr::from(&niche)) };
+        let walked = unsafe { niche_some.walk_to_pointer(&schema, Ptr::from(&niche)) };
         assert!(matches!(walked, Err(PlaceError::VariantNotActive { .. })));
         let niche = Some(NonZeroU32::MIN);
         // SAFETY: as above
-        assert!(unsafe { niche_some.walk(&schema, Ptr::from(&niche)) }.is_ok());
+        assert!(unsafe { niche_some.walk_to_pointer(&schema, Ptr::from(&niche)) }.is_ok());
         // `0` is a `Vec3` in `Ok`, a `Rect` in `Err`: not a bare key, only under its variant, where its type is fixed
         let result_type = type_index_of(TypeId::of::<Result<Vec3, Rect>>());
         assert!(matches!(
@@ -1203,13 +1305,14 @@ mod test {
         assert_eq!(result_x.end_type(), type_index_of(TypeId::of::<f32>()));
         let mut result = Ok::<Vec3, Rect>(Vec3::ZERO);
         // SAFETY: the place's root is a `Result<Vec3, Rect>`, borrowed mutably for the walk; it ends at an f32
-        let pointer = unsafe { result_x.walk_mut(&schema, PtrMut::from(&mut result)) }.unwrap();
+        let pointer =
+            unsafe { result_x.walk_to_pointer_mut(&schema, PtrMut::from(&mut result)) }.unwrap();
         // SAFETY: as above
         unsafe { *pointer.deref_mut::<f32>() = 3.0 };
         assert_eq!(result, Ok(Vec3::new(3.0, 0.0, 0.0)));
         let mut result = Err::<Vec3, Rect>(Rect::new(0.0, 0.0, 1.0, 1.0));
         // SAFETY: as above
-        let walked = unsafe { result_x.walk_mut(&schema, PtrMut::from(&mut result)) };
+        let walked = unsafe { result_x.walk_to_pointer_mut(&schema, PtrMut::from(&mut result)) };
         assert!(matches!(walked, Err(PlaceError::VariantNotActive { .. })));
         let error_value = place_from(result_type, vec![Path::Name("Err"), Path::Index(0)]).unwrap();
         assert_eq!(error_value.end_type(), type_index_of(TypeId::of::<Rect>()));
@@ -1217,11 +1320,12 @@ mod test {
         let error_variant = place_from(result_type, vec![Path::Name("Err")]).unwrap();
         assert_eq!(error_variant.end_type(), result_type);
         // SAFETY: the place's root is a `Result<Vec3, Rect>`, borrowed for the walk
-        let pointer = unsafe { error_variant.walk(&schema, Ptr::from(&result)) }.unwrap();
+        let pointer =
+            unsafe { error_variant.walk_to_pointer(&schema, Ptr::from(&result)) }.unwrap();
         assert_eq!(pointer.as_ptr(), (&raw const result).cast());
         let result = Ok::<Vec3, Rect>(Vec3::ZERO);
         // SAFETY: as above
-        let walked = unsafe { error_variant.walk(&schema, Ptr::from(&result)) };
+        let walked = unsafe { error_variant.walk_to_pointer(&schema, Ptr::from(&result)) };
         assert!(matches!(walked, Err(PlaceError::VariantNotActive { .. })));
 
         // `Dir3`'s vector is `const` in its overlay: readable, not writable, nor is anything inside it
@@ -1237,7 +1341,7 @@ mod test {
             Err(PlaceError::NotWritable)
         ));
         // SAFETY: the place's root is a `Holder`, borrowed for the walk
-        let pointer = unsafe { direction_x.walk(&schema, Ptr::from(&holder)) }.unwrap();
+        let pointer = unsafe { direction_x.walk_to_pointer(&schema, Ptr::from(&holder)) }.unwrap();
         // SAFETY: the place ends at an f32
         assert_eq!(unsafe { *pointer.deref::<f32>() }, 1.0);
 
