@@ -1560,6 +1560,8 @@ impl Xtasks {
             .args(["--branches", Self::BENCHER_MAIN_BRANCH])
             .args(["--benchmarks", uuid])
             .args(["--measures", Self::BENCHER_LATENCY_MEASURE])
+            // bencher only looks at the last 4 weeks by default
+            .args(["--start-time", "0"])
             .args(["--token", token]);
         for (_, testbed) in Self::BENCHER_TESTBEDS {
             cmd.args(["--testbeds", testbed]);
