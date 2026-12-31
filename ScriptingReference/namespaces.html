@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -192,7 +192,8 @@
 </thead>
 <tbody>
 <tr><td>bevy types covered by the bevy bindings, grouped by category</td><td><code>math</code>, <code>ecs</code>, <code>time</code>, <code>transform</code>, <code>color</code>, <code>input</code>, <code>window</code>, <code>asset</code>, <code>camera</code>, <code>render</code>, <code>sprite</code>, <code>text</code>, <code>ui</code>, <code>gizmos</code>, <code>animation</code>, <code>audio</code>, <code>state</code></td></tr>
-<tr><td>BMS’ own types (<code>ScriptAttachment</code>, <code>ReflectReference</code>, …)</td><td><code>bms</code></td></tr>
+<tr><td>BMS’ own types (<code>ScriptAttachment</code>, <code>ScriptQueryBuilder</code>, …)</td><td><code>bms</code></td></tr>
+<tr><td>the world’s functions (<code>spawn</code>, <code>query</code>, …)</td><td><code>bms.world</code></td></tr>
 <tr><td>any other type</td><td>the name of the crate defining it, i.e. <code>my_game</code></td></tr>
 <tr><td>primitives like <code>i32</code></td><td>the root namespace, <code>""</code></td></tr>
 </tbody>
@@ -203,7 +204,7 @@
 <h2 id="importing-a-namespace"><a class="header" href="#importing-a-namespace">Importing a namespace</a></h2>
 <p><code>import_namespace(namespace)</code> returns a table of the namespace’s types (and, for script namespaces, events and exported functions) by short name. Each type can be used to call its static functions, to access its enum variants, and wherever a type is expected:</p>
 <pre><code class="language-lua">local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 local Vec3 = import_namespace("math").Vec3
 local transform = import_namespace("transform")
 
@@ -212,6 +213,7 @@ world.add_default_component(bms.current_entity(), transform.Transform)
 </code></pre>
 <p>Import once at the top of a script, and keep the types you use in locals. In Lua, don’t name the table of the <code>math</code> namespace <code>math</code>: that would hide Lua’s own <code>math</code> library.</p>
 <ul>
+<li>The entries are the types themselves, with <code>type_name()</code>, <code>short_name()</code> and <code>namespace()</code>, i.e. <code>transform.Transform.short_name()</code>. Components registered by scripts are <code>ComponentType</code> values with the same functions.</li>
 <li>If two types in a namespace share a short name, the first one registered wins.</li>
 <li>Each call reads the shared type catalogue, so the result is always up to date. A table imported earlier does not pick up later registrations: import again.</li>
 <li>A namespace which does not exist is an error, with suggestions: <code>namespace "transfrom" does not exist. ... Did you mean: transform?</code></li>
@@ -228,7 +230,7 @@ registry.register_type_data_with::&lt;MyType, ScriptNamespace, _&gt;("my_namespa
 <h2 id="namespaces-defined-by-scripts"><a class="header" href="#namespaces-defined-by-scripts">Namespaces defined by scripts</a></h2>
 <p>Scripts register components and events into namespaces they pass explicitly. These start with <code>script.</code>, followed by dot-separated segments of letters, digits and underscores:</p>
 <pre><code class="language-lua">local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 local Enemy = world.register_new_component("script.game.ai", "Enemy")
 local Hit = world.register_new_event("script.game.ai", "Hit")
 
@@ -239,13 +241,13 @@ world.trigger_event(ai.Hit, { damage = 3 })
 </code></pre>
 <ul>
 <li>Names are unique within a namespace, across components, events and exports: <code>script.game.ai.Enemy</code> and <code>script.game.ui.Enemy</code> are different components.</li>
-<li>Registering a taken name is an error. <code>allow_existing</code> returns the existing registration instead, which is useful for scripts which run again.</li>
+<li>Registering a taken name is an error. <code>allow_existing</code> returns the existing one instead, which is useful for scripts which run again.</li>
 <li>A script namespace exists once something is registered or exported into it.</li>
 <li>Components and events stay registered when their script unloads, as Bevy cannot unregister components.</li>
 </ul>
 <p>Values of script components are <code>DynamicComponent</code>s, holding any value in <code>data</code>. Tables read from <code>data</code> are copies: assign a new table to change them.</p>
 <pre><code class="language-lua">local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 local DynamicComponent = bms.DynamicComponent
 world.insert_component(bms.current_entity(), Enemy, DynamicComponent.new({ data = { hp = 5 } }))
 local enemy = world.get_component(bms.current_entity(), Enemy)
@@ -254,7 +256,7 @@ enemy.data = { hp = enemy.data.hp - 1 } -- `enemy.data.hp = 4` would not write t
 <h2 id="exporting-functions"><a class="header" href="#exporting-functions">Exporting functions</a></h2>
 <p><code>export_namespace(namespace, name, callback)</code> makes a callback of the calling script callable by other scripts, in any language:</p>
 <pre><code class="language-lua">-- script A
-local world = import_namespace("bms").world
+local world = import_namespace("bms.world")
 register_callback("spawn_enemy_impl", function(health)
     return world.spawn()
 end)
@@ -267,6 +269,7 @@ local enemy = import_namespace("script.game").spawn_enemy(5)
 <li><code>callback</code> is a function registered with <code>register_callback</code>, or a top level function of that name. Only functions can be exported.</li>
 <li>Calls run in the exporting script’s context, like <code>bms.run_script_callback</code> (see <a href="./calling-other-scripts.html">Calling Other Scripts</a>), and return the callback’s result.</li>
 <li>A script cannot call its own exports, or those of scripts sharing its context, from one of its callbacks: its context is busy. Call the function directly instead.</li>
+<li>Script systems which aren’t <code>exclusive</code> cannot call exports, see <a href="./calling-other-scripts.html#script-systems">Script systems</a>.</li>
 <li>Exports are looked up on every call, so replaced exports are picked up and removed ones fail with an error.</li>
 <li>A path can only be exported by one script. Exporting it again from the same script replaces it. Exports can’t share a path with a component.</li>
 <li><code>export_namespace</code> only works inside a script callback.</li>

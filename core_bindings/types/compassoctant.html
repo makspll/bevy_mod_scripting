@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -222,10 +222,21 @@ W (West) ┼─────► E (East)
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
@@ -239,6 +250,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -246,55 +271,151 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#easteq"><code>East.eq</code></a></td><td></td></tr>
 <tr><td><a href="#eastnew"><code>East.new</code></a></td><td></td></tr>
+<tr><td><a href="#eastvariant_name"><code>East.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#northeq"><code>North.eq</code></a></td><td></td></tr>
 <tr><td><a href="#northnew"><code>North.new</code></a></td><td></td></tr>
+<tr><td><a href="#northvariant_name"><code>North.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#northeasteq"><code>NorthEast.eq</code></a></td><td></td></tr>
 <tr><td><a href="#northeastnew"><code>NorthEast.new</code></a></td><td></td></tr>
+<tr><td><a href="#northeastvariant_name"><code>NorthEast.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#northwesteq"><code>NorthWest.eq</code></a></td><td></td></tr>
 <tr><td><a href="#northwestnew"><code>NorthWest.new</code></a></td><td></td></tr>
+<tr><td><a href="#northwestvariant_name"><code>NorthWest.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#southeq"><code>South.eq</code></a></td><td></td></tr>
 <tr><td><a href="#southnew"><code>South.new</code></a></td><td></td></tr>
+<tr><td><a href="#southvariant_name"><code>South.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#southeasteq"><code>SouthEast.eq</code></a></td><td></td></tr>
 <tr><td><a href="#southeastnew"><code>SouthEast.new</code></a></td><td></td></tr>
+<tr><td><a href="#southeastvariant_name"><code>SouthEast.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#southwesteq"><code>SouthWest.eq</code></a></td><td></td></tr>
 <tr><td><a href="#southwestnew"><code>SouthWest.new</code></a></td><td></td></tr>
+<tr><td><a href="#southwestvariant_name"><code>SouthWest.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#westeq"><code>West.eq</code></a></td><td></td></tr>
 <tr><td><a href="#westnew"><code>West.new</code></a></td><td></td></tr>
+<tr><td><a href="#westvariant_name"><code>West.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="easteq" class="lad-function"><a class="header" href="#easteq"><code>East.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="eastnew" class="lad-function"><a class="header" href="#eastnew"><code>East.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::East&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::East&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+</div>
+
+<h3 id="eastvariant_name" class="lad-function"><a class="header" href="#eastvariant_name"><code>East.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="northeq" class="lad-function"><a class="header" href="#northeq"><code>North.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="northnew" class="lad-function"><a class="header" href="#northnew"><code>North.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::North&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::North&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+</div>
+
+<h3 id="northvariant_name" class="lad-function"><a class="header" href="#northvariant_name"><code>North.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="northeasteq" class="lad-function"><a class="header" href="#northeasteq"><code>NorthEast.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="northeastnew" class="lad-function"><a class="header" href="#northeastnew"><code>NorthEast.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::NorthEast&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::NorthEast&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+</div>
+
+<h3 id="northeastvariant_name" class="lad-function"><a class="header" href="#northeastvariant_name"><code>NorthEast.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="northwesteq" class="lad-function"><a class="header" href="#northwesteq"><code>NorthWest.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="northwestnew" class="lad-function"><a class="header" href="#northwestnew"><code>NorthWest.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::NorthWest&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::NorthWest&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+</div>
+
+<h3 id="northwestvariant_name" class="lad-function"><a class="header" href="#northwestvariant_name"><code>NorthWest.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="southeq" class="lad-function"><a class="header" href="#southeq"><code>South.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="southnew" class="lad-function"><a class="header" href="#southnew"><code>South.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::South&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::South&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+</div>
+
+<h3 id="southvariant_name" class="lad-function"><a class="header" href="#southvariant_name"><code>South.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="southeasteq" class="lad-function"><a class="header" href="#southeasteq"><code>SouthEast.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="southeastnew" class="lad-function"><a class="header" href="#southeastnew"><code>SouthEast.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::SouthEast&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::SouthEast&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+</div>
+
+<h3 id="southeastvariant_name" class="lad-function"><a class="header" href="#southeastvariant_name"><code>SouthEast.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="southwesteq" class="lad-function"><a class="header" href="#southwesteq"><code>SouthWest.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="southwestnew" class="lad-function"><a class="header" href="#southwestnew"><code>SouthWest.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::SouthWest&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::SouthWest&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+</div>
+
+<h3 id="southwestvariant_name" class="lad-function"><a class="header" href="#southwestvariant_name"><code>SouthWest.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="westeq" class="lad-function"><a class="header" href="#westeq"><code>West.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="westnew" class="lad-function"><a class="header" href="#westnew"><code>West.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::West&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./compassoctant.html">CompassOctant</a>::West&gt;) -&gt; <a href="./compassoctant.html">CompassOctant</a></p>
+</div>
+
+<h3 id="westvariant_name" class="lad-function"><a class="header" href="#westvariant_name"><code>West.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

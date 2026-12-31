@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -198,14 +198,13 @@
 <tbody>
 <tr><td><a href="#clear"><code>clear</code></a></td><td>Clears the container, if the reference is an appropriate container type.</td></tr>
 <tr><td><a href="#clone"><code>clone</code></a></td><td>Creates an independent copy of the value, so that changing one doesn’t change the other.</td></tr>
-<tr><td><a href="#functions"><code>functions</code></a></td><td>Lists the functions available on the reference.</td></tr>
+<tr><td><a href="#functions"><code>functions</code></a></td><td>Lists the functions available on the reference, with their signatures.</td></tr>
 <tr><td><a href="#insert"><code>insert</code></a></td><td>Inserts the value into the reference at the specified index, if the reference is an appropriate container type.</td></tr>
 <tr><td><a href="#map_get"><code>map_get</code></a></td><td>Gets and clones the value under the specified key if the underlying type is a map type.</td></tr>
-<tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 <tr><td><a href="#pop"><code>pop</code></a></td><td>Pops the value from the reference, if the reference is an appropriate container type.</td></tr>
 <tr><td><a href="#push"><code>push</code></a></td><td>Pushes the value into the reference, if the reference is an appropriate container type.</td></tr>
 <tr><td><a href="#remove"><code>remove</code></a></td><td>Removes the value at the specified key from the reference, if the reference is an appropriate container type.</td></tr>
-<tr><td><a href="#variant"><code>variant</code></a></td><td>If this is an enum, returns a reference to the variant it is currently in.</td></tr>
+<tr><td><a href="#variant"><code>variant</code></a></td><td>The variant the value is in, if it’s an enum.</td></tr>
 <tr><td><a href="#variant_name"><code>variant_name</code></a></td><td>If this type is an enum, will return the name of the variant it represents on the type.</td></tr>
 </tbody>
 </table>
@@ -234,10 +233,10 @@
 <p><strong>Returns</strong>: The copy.</p>
 <h3 id="functions" class="lad-function"><a class="header" href="#functions"><code>functions</code></a></h3>
 <div class="lad-signature">
-<p><strong>functions</strong>(reference: <a href="./reflectreference.html">ReflectReference</a>) -&gt; Vec&lt;<a href="./functioninfo.html">FunctionInfo</a>&gt;</p>
+<p><strong>functions</strong>(reference: <a href="./reflectreference.html">ReflectReference</a>) -&gt; Vec&lt;Fields&lt;<a href="./functionsummary.html">FunctionSummary</a>&gt;&gt;</p>
 </div>
 
-<p>Lists the functions available on the reference.</p>
+<p>Lists the functions available on the reference, with their signatures.</p>
 <p><strong>Arguments</strong></p>
 <ul>
 <li><code>reference</code>: The reference to list the functions of.</li>
@@ -268,19 +267,6 @@
 <li><code>key</code>: The key to index with.</li>
 </ul>
 <p><strong>Returns</strong>: The value at the key, if the reference is a map.</p>
-<h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
-<div class="lad-signature">
-<p><strong>new</strong>(payload: Fields&lt;<a href="./reflectreference.html">ReflectReference</a>&gt;) -&gt; <a href="./reflectreference.html">ReflectReference</a></p>
-</div>
-
-<p>Constructs a new instance of the type from a table of its fields.
-Missing fields are filled in from the type’s default, then from the defaults of the fields’ types.
-For enums use the <code>variant</code> key, or construct from a variant directly.</p>
-<p><strong>Arguments</strong></p>
-<ul>
-<li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
-</ul>
-<p><strong>Returns</strong>: The constructed value.</p>
 <h3 id="pop" class="lad-function"><a class="header" href="#pop"><code>pop</code></a></h3>
 <div class="lad-signature">
 <p><strong>pop</strong>(reference: <a href="./reflectreference.html">ReflectReference</a>) -&gt; <a href="./scriptvalue.html">ScriptValue</a></p>
@@ -306,7 +292,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p><strong>Returns</strong>: Nothing if the value was pushed successfully.</p>
 <h3 id="remove" class="lad-function"><a class="header" href="#remove"><code>remove</code></a></h3>
 <div class="lad-signature">
-<p><strong>remove</strong>(reference: <a href="./reflectreference.html">ReflectReference</a>, key: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./scriptvalue.html">ScriptValue</a></p>
+<p><strong>remove</strong>(reference: <a href="./reflectreference.html">ReflectReference</a>, key: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; Optional&lt;<a href="./scriptvalue.html">ScriptValue</a>&gt;</p>
 </div>
 
 <p>Removes the value at the specified key from the reference, if the reference is an appropriate container type.</p>
@@ -318,16 +304,16 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <p><strong>Returns</strong>: The removed value if any</p>
 <h3 id="variant" class="lad-function"><a class="header" href="#variant"><code>variant</code></a></h3>
 <div class="lad-signature">
-<p><strong>variant</strong>(reference: <a href="./reflectreference.html">ReflectReference</a>) -&gt; Optional&lt;<a href="./enumvariantref.html">EnumVariantRef</a>&gt;</p>
+<p><strong>variant</strong>(reference: <a href="./reflectreference.html">ReflectReference</a>) -&gt; Optional&lt;<a href="./variant.html">Variant</a>&gt;</p>
 </div>
 
-<p>If this is an enum, returns a reference to the variant it is currently in.</p>
+<p>The variant the value is in, if it’s an enum.</p>
 <p>This can be compared to <code>MyEnum.Variant</code> to check which variant a value is in.</p>
 <p><strong>Arguments</strong></p>
 <ul>
-<li><code>reference</code>: The reference to get the variant of.</li>
+<li><code>reference</code>: The value.</li>
 </ul>
-<p><strong>Returns</strong>: The variant, if the reference is an enum.</p>
+<p><strong>Returns</strong>: The variant it’s in, if the value is an enum.</p>
 <h3 id="variant_name" class="lad-function"><a class="header" href="#variant_name"><code>variant_name</code></a></h3>
 <div class="lad-signature">
 <p><strong>variant_name</strong>(reference: <a href="./reflectreference.html">ReflectReference</a>) -&gt; Optional&lt;<a href="./string.html">String</a>&gt;</p>
@@ -395,11 +381,12 @@ An enum value is equal to an enum variant, i.e. <code>MyEnum.Variant</code>, if 
 <p><strong>Returns</strong>: Whether the values are equal.</p>
 <h3 id="iter" class="lad-function"><a class="header" href="#iter"><code>iter</code></a></h3>
 <div class="lad-signature">
-<p><strong>iter</strong>(reference: <a href="./reflectreference.html">ReflectReference</a>) -&gt; <a href="./dynamicfunctionmut.html">DynamicFunctionMut</a></p>
+<p><strong>iter</strong>(reference: <a href="./reflectreference.html">ReflectReference</a>) -&gt; <a href="./dynamicfunction.html">DynamicFunction</a></p>
 </div>
 
 <p>Iterates over the reference, if the reference is an appropriate container type.</p>
-<p>Returns an “next” iterator function.</p>
+<p>Returns an “next” iterator function, returning a reference to each element of lists and sets, and the key
+and a reference to the value of each entry of maps.</p>
 <p>The iterator function should be called until it returns <code>nil</code> to signal the end of the iteration.</p>
 <p><strong>Arguments</strong></p>
 <ul>

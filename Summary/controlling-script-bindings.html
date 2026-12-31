@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -188,28 +188,28 @@
 <p>Functions are registered on a type or a namespace, see <a href="#where-functions-can-live">where functions can live</a>. Scripts reach them through <a href="../ScriptingReference/namespaces.html">namespaces</a>.</p>
 <h2 id="dynamic-functions"><a class="header" href="#dynamic-functions">Dynamic Functions</a></h2>
 <p>Everything callable by scripts must first be registered in the dynamic function registry. Notably we do not make use of the normal bevy function registry to improve performance and usability. This means you cannot call just any function.</p>
-<p>In order for a function to be callable by a script it must adhere to a few requirements:</p>
-<ul>
-<li>Each argument must implement <code>FromScript</code>.</li>
-<li>Each return type must implement <code>IntoScript</code>.</li>
-<li>Each argument must also implement <code>GetTypeDependencies</code></li>
-<li>Each return type must also implement <code>GetTypeDependencies</code></li>
-</ul>
-<p>The into/from requirements allow us to convert these types to <code>ScriptValue</code>’s, and each supported scripting language can then marshall these into the script.</p>
+<p>Register functions and types while building the app. They’re frozen into the <code>ScriptSchema</code> in the <code>FreezeScriptSchema</code> schedule, before every other startup schedule. For anything only known by then, add a system to that schedule:</p>
+<pre><code class="language-rust ignore">app.add_systems(
+    FreezeScriptSchema,
+    register_functions.before(ScriptingSystemSet::FreezeSchema),
+);</code></pre>
+<p>In order for a function to be callable by a script, each argument must implement <code>FromArg</code> (or be a <code>CallParam</code>, i.e. <code>R&lt;T&gt;</code>, <code>M&lt;T&gt;</code>, <code>Union&lt;..&gt;</code>, <code>FunctionCallContext</code>), and each return type <code>IntoSink</code>.</p>
 <p>These traits are implemented for primitives, but if you want to interact with one of your <code>Reflect</code> implementing types, you will need to use one of <code>R&lt;T&gt;</code>, <code>M&lt;T&gt;</code> or <code>V&lt;T&gt;</code> wrappers in place of <code>&amp;T</code>, <code>&amp;mut T</code> and <code>T</code> respectively.</p>
-<p>These wrappers enable us to safely interact with bevy, and claim any necessary mutex’es on <code>Resources</code>, <code>Components</code> or <code>Allocations</code>.</p>
-<p>The <code>GetTypeDependencies</code>, trait is simply a local trait alias for <code>GetTypeRegistration</code> with less strict type requirements. It allows us to register all the types necessary for the function calls, so that you don’t have to register anything manually. If your type implements <code>GetTypeRegistration</code> you should not face any issues on this front.</p>
+<p>These wrappers enable us to safely interact with bevy, and claim any necessary access on <code>Resources</code>, <code>Components</code> or <code>Allocations</code>. The types a function uses are resolved against the schema once, when the function registry is frozen, so there is nothing to register by hand.</p>
 <h2 id="registering-script-functions"><a class="header" href="#registering-script-functions">Registering Script Functions</a></h2>
 <p>Registering functions can be done via the <code>NamespaceBuilder</code> like below:</p>
-<pre><code class="language-rust ignore">    NamespaceBuilder::&lt;ReflectReference&gt;::new(&amp;mut world)
+<pre><code class="language-rust ignore">    NamespaceBuilder::&lt;MyType&gt;::new(&amp;mut world)
         .register(
             "hello_world",
-            |_self: ReflectReference, s: String| {
+            |_self: R&lt;MyType&gt;, s: String| {
                 println!("{s}")
             },
         );
 
-    NamespaceBuilder::in_namespace(&amp;mut world, "my_game")
+    // names the functions, see "where functions can live"
+    pub enum MyGameFunctions {}
+
+    NamespaceBuilder::&lt;MyGameFunctions&gt;::in_namespace(&amp;mut world, "my_game")
         .register(
             "hello_world2",
             |s: String| {
@@ -217,10 +217,10 @@
             },
         );</code></pre>
 <p>This will allow you to call this function within Lua like so:</p>
-<pre><code class="language-lua">some_value:hello_world("hi from method!")
+<pre><code class="language-lua">my_type:hello_world("hi from method!")
 import_namespace("my_game").hello_world2("hi from my_game!")
 </code></pre>
-<p><code>new</code> also registers the type in the type registry. Functions on <code>ReflectReference</code> are available on every value, and receive it as their first argument, see <a href="#where-functions-can-live">where functions can live</a>.</p>
+<p><code>new</code> also registers the type in the type registry. Functions can also be shared by many types, see <a href="#function-groups">function groups</a>.</p>
 <h2 id="macros"><a class="header" href="#macros">Macros</a></h2>
 <p>The above is a bit tedious, so instead you can use the <code>script_bindings</code> macro, which applies to impl blocks like so:</p>
 <pre><code class="language-rust ignore">#[script_bindings(name = "test_fn")]
@@ -241,9 +241,8 @@ pub fn main() {
     register_test_fn(app.world_mut())
 }</code></pre>
 <p>Note the documentation will automatically be picked up and stored for the purposes of reflection and documentation generation, including argument/return type specific docs.</p>
-<h2 id="deriving-fromscript-and-intoscript"><a class="header" href="#deriving-fromscript-and-intoscript">Deriving FromScript and IntoScript</a></h2>
-<p>Generally all reflect types are wrapped in: <code>R&lt;T&gt;</code> <code>V&lt;T&gt;</code> or <code>M&lt;T&gt;</code> when writing script bindings. However some types may opt in to implement <code>FromScript</code> or <code>IntoScript</code> directly.</p>
-<p>Doing this requires implementing a set of other traits which tell the runtime how to manage your type in conversion and function dispatch.</p>
+<h2 id="deriving-scripttype"><a class="header" href="#deriving-scripttype">Deriving ScriptType</a></h2>
+<p>Generally all reflect types are wrapped in: <code>R&lt;T&gt;</code> <code>V&lt;T&gt;</code> or <code>M&lt;T&gt;</code> when writing script bindings. However some types may opt in to implement <code>FromArg</code> or <code>IntoSink</code> directly.</p>
 <p>The most trivial way to allow your type to be used directly in bindings is to apply derive macros like so:</p>
 <pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
@@ -259,27 +258,28 @@ impl MyThing {
     }
 }
 <span class="boring">}</span></code></pre>
-<p><code>ScriptType</code> implements <code>FromScript</code>, <code>IntoScript</code>, <code>ArgMeta</code>, <code>GetTypeDependencies</code> and <code>TypedThrough</code> at once, converting through <code>V&lt;Self&gt;</code>.</p>
-<p>If you wish to customize one of the conversions, write that impl by hand and use <code>#[script_type(from = custom)]</code> or <code>#[script_type(into = custom)]</code>. This skips the generated impl and documents the type as opaque in generated docs. See <a href="https://github.com/makspll/bevy_mod_scripting/blob/main/examples/custom_conversions.rs">the custom conversions example</a> for more information.</p>
+<p><code>ScriptType</code> implements <code>FromArg</code> and <code>IntoSink</code> by forwarding to <code>V&lt;Self&gt;</code>, so the type converts and is documented exactly like <code>V&lt;Self&gt;</code>.</p>
+<p>If you wish to customize one of the conversions, write that impl by hand and use <code>#[script_type(from = custom)]</code> or <code>#[script_type(into = custom)]</code>. This skips the generated impl.</p>
+<p>Plain data which isn’t reflected, i.e. the options of a function, derives <code>ScriptData</code> instead, and is passed as a table of its fields. See <a href="https://github.com/makspll/bevy_mod_scripting/blob/main/examples/custom_conversions.rs">the custom conversions example</a> for more information.</p>
 <h2 id="context-arguments"><a class="header" href="#context-arguments">Context Arguments</a></h2>
 <p>Each script function call always receives an additional context argument: <code>FunctionCallContext</code>.
 You can opt-in to receive this argument in your own function definitions by adding it as the first argument.</p>
 <p>The context contains requests from the caller to your function, such as “I am calling you from a 1-indexed array system, please convert the index first”, This argument is only relevant if you’re targeting multiple languages.</p>
 <p>It also allows you to retrieve the world via <code>FunctionCallContext::world()</code>.</p>
 <p>You can use this as follows:</p>
-<pre><code class="language-rust ignore">    NamespaceBuilder::&lt;ReflectReference&gt;::new(&amp;mut world)
+<pre><code class="language-rust ignore">    NamespaceBuilder::&lt;MyType&gt;::new(&amp;mut world)
         .register(
             "hello_world",
-            |ctx: FunctionCallContext, _self: ReflectReference, s: String| {
+            |ctx: FunctionCallContext, _self: R&lt;MyType&gt;, s: String| {
                 let world = ctx.world()?;
                 let should_use_0_indexing = ctx.convert_to_0_indexed();
                 println!("{should_use_0_indexing} {s}");
-                Ok(())
+                Ok::&lt;_, InteropError&gt;(())
             },
         );</code></pre>
 <h2 id="dynamic-arguments"><a class="header" href="#dynamic-arguments">Dynamic Arguments</a></h2>
 <p>To accept any kind of value, i.e. numbers or strings alike, take <code>ScriptValue</code> arguments:</p>
-<pre><code class="language-rust ignore">    NamespaceBuilder::&lt;ReflectReference&gt;::new(&amp;mut world)
+<pre><code class="language-rust ignore">    NamespaceBuilder::&lt;MyGameFunctions&gt;::in_namespace(&amp;mut world, "my_game")
         .register(
             "is_integer",
             |s: ScriptValue| {
@@ -298,7 +298,7 @@ You can opt-in to receive this argument in your own function definitions by addi
 struct SpawnOptions {
     name: String,
     speed: Option&lt;Speed&gt;,                                   // optional
-    on_death: Option&lt;FunctionOf&lt;fn(V&lt;Entity&gt;) -&gt; ()&gt;&gt;,
+    on_death: Option&lt;FunctionOf&lt;(V&lt;Entity&gt;,)&gt;&gt;,
 }
 
 #[derive(ScriptData)]
@@ -308,8 +308,8 @@ enum Speed {
     Exact(f32),              // 2.5
 }
 
-#[script_bindings(remote, namespace = "game")]
-impl NamespaceMembers {
+#[script_bindings(in_namespace = "game")]
+impl GameFunctions {
     fn spawn(ctxt: FunctionCallContext, options: SpawnOptions) -&gt; Result&lt;V&lt;Entity&gt;, InteropError&gt; { .. }
 }</code></pre>
 <pre><code class="language-lua">game.spawn({ name = "goblin", speed = "Fast", on_death = function(entity) end })   -- `entity` is an ecs.Entity
@@ -321,7 +321,7 @@ game.spawn({ name = "goblin", sped = 2 })      -- flagged by the language server
 <tr><th></th><th>scripts pass</th><th>documented as</th></tr>
 </thead>
 <tbody>
-<tr><td><code>FunctionOf&lt;fn(A, B) -&gt; R&gt;</code></td><td>a function, which is a <code>DynamicScriptFunction</code> in Rust</td><td><code>fun(arg1: A, arg2: B): R</code></td></tr>
+<tr><td><code>FunctionOf&lt;(A, B), R&gt;</code></td><td>a function, which is an <code>Arc&lt;dyn Callable&gt;</code> in Rust</td><td><code>fun(arg1: A, arg2: B): R</code></td></tr>
 <tr><td><code>ByName&lt;E&gt;</code></td><td>a unit variant of the reflected enum <code>E</code> by its name as in Rust, or a reference to an <code>E</code></td><td><code>"Slow" | "Fast"</code></td></tr>
 <tr><td><code>#[derive(ScriptData)]</code> struct</td><td>a map of its fields: a table in Lua, an object in Rune</td><td>the class of its fields, a data type in the book</td></tr>
 <tr><td><code>#[derive(ScriptData)]</code> enum</td><td>the value of any variant, each holding one value: the first variant whose type converts it</td><td>an alias of the union of the variants’ types (<code>game.Speed</code>), a data type in the book</td></tr>
@@ -331,7 +331,7 @@ game.spawn({ name = "goblin", sped = 2 })      -- flagged by the language server
 <p><code>ScriptData</code> is plain data, <strong>copied</strong> across: a struct is read from the map when passed and written to a new map when returned, so changing one doesn’t change the other. Use it for what crosses once (options, properties, events, results). Use a reflected type for what scripts hold a handle to, or Rust keeps as state. A type is one or the other: deriving both <code>Reflect</code> and <code>ScriptData</code> doesn’t compile.</p>
 <p>Each field converts like a function argument of its type. A missing field takes its type’s default, so <code>Option&lt;T&gt;</code> fields can be left out. Unknown fields, missing fields without a default and mistyped fields are errors naming the field.</p>
 <p>An enum’s variants are tried in order, so put the more specific of two types taking the same kind of value first, i.e. <code>ByName</code> before <code>String</code>.</p>
-<p>Unions only try the types which could convert a value, as told by <code>FromScript::could_convert</code>. When implementing <code>FromScript</code> by hand, override it to rule out the kinds of values your type never converts.</p>
+<p><code>Union&lt;A, B&gt;</code> tries its types in order too. It is a whole parameter, so it may borrow: <code>Union&lt;R&lt;Quat&gt;, R&lt;Vec3&gt;&gt;</code>. Inside other types and in return values use <code>UnionV&lt;A, B&gt;</code>, which holds values.</p>
 <h2 id="generics"><a class="header" href="#generics">Generics</a></h2>
 <p>Reflection only knows concrete types (<code>Handle&lt;Image&gt;</code>, <code>Time&lt;Virtual&gt;</code>), so generic signatures and types use <strong>markers</strong> standing for their parameters: <code>A</code>, <code>B</code> and <code>C</code>, from <code>bevy_mod_scripting::bindings::function::generics</code>. Markers only change the documentation and the Lua language server files, the values are references at runtime.</p>
 <blockquote class="blockquote-tag blockquote-tag-note">
@@ -342,18 +342,33 @@ game.spawn({ name = "goblin", sped = 2 })      -- flagged by the language server
 <p>Two wrappers carry the markers in signatures:</p>
 <ul>
 <li><code>ValueOf&lt;T, R&gt;</code>: a value converted as <code>R</code>, a <code>ReflectReference</code> unless given, documented as a <code>T</code>.</li>
-<li><code>TypeOf&lt;R, A&gt;</code>: a type argument passed as <code>R</code>, i.e. a registration, documented as the parameter <code>A</code>.</li>
+<li><code>TypeOf&lt;R, A&gt;</code>: a type argument converted as <code>R</code>, documented as the parameter <code>A</code>.</li>
 </ul>
+<p>Scripts pass types as themselves (<code>Transform</code>, as <code>import_namespace</code> gives it). Take them as:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Param</th><th>Accepts</th></tr>
+</thead>
+<tbody>
+<tr><td><code>TypeIndex</code></td><td>any type</td></tr>
+<tr><td><code>ComponentType</code></td><td>a component: a Rust one, or one registered by a script (<code>register_new_component</code> returns it)</td></tr>
+<tr><td><code>ResourceType</code></td><td>a resource</td></tr>
+<tr><td><code>BundleType</code></td><td>a type with <code>#[reflect(Bundle)]</code></td></tr>
+</tbody>
+</table>
+</div>
 <p>Using the same marker ties them together, so <code>get_component</code> returns a value of the type it is given:</p>
 <pre><code class="language-rust ignore">fn get_component(
     ctxt: FunctionCallContext,
     entity: V&lt;Entity&gt;,
-    registration: TypeOf&lt;V&lt;ScriptComponentRegistration&gt;, A&gt;,
+    registration: TypeOf&lt;ComponentType, A&gt;,
 ) -&gt; Result&lt;Option&lt;ValueOf&lt;A&gt;&gt;, InteropError&gt;</code></pre>
 <pre><code class="language-lua">local bms = import_namespace("bms")
+local world = import_namespace("bms.world")
 local Transform = import_namespace("transform").Transform
 
-local transform = bms.world.get_component(assert(bms.current_entity()), Transform) -- typed as a Transform
+local transform = world.get_component(assert(bms.current_entity()), Transform) -- typed as a Transform
 print(transform)
 </code></pre>
 <p>A marker can also stand inside a type, i.e. <code>ValueOf&lt;Handle&lt;A&gt;&gt;</code> accepts the handle of any asset type, see <a href="../ScriptingReference/references.html#references-in-rust">References</a>.</p>
@@ -375,11 +390,8 @@ impl MyMaterial for M {}
 app.register_type::&lt;M&gt;()
     .register_generic_type::&lt;MyMaterialHolder&lt;M&gt;&gt;("my_crate", &amp;["M"], "...");</code></pre>
 <h2 id="fallible-functions"><a class="header" href="#fallible-functions">Fallible functions</a></h2>
-<p>Your script functions can return errors either by:</p>
-<ul>
-<li>Returning <code>Result&lt;T: IntoScript, InteropError&gt;</code></li>
-<li>Returning <code>ScriptValue</code> and manually creating the <code>ScriptValue::Error(into_interop_error.into())</code> variant.</li>
-</ul>
+<p>Functions return <code>Result&lt;T, InteropError&gt;</code> to raise an error in the script. <code>InteropError::str</code> and <code>InteropError::string</code> make one from a message, <code>InteropError::external</code> wraps any other error.</p>
+<p>If the script doesn’t catch it, the error reaches Rust again as it was, and <code>location()</code> of the <code>InteropError</code> or <code>ScriptError</code> says where the script called the function (Lua only). Scripts which catch it get its text with <code>tostring(err)</code>.</p>
 <h2 id="reserved-functions"><a class="header" href="#reserved-functions">Reserved Functions</a></h2>
 <p>There are a few reserved functions that you can override by registering them on a specific type:</p>
 <div class="table-wrapper">
@@ -407,58 +419,64 @@ app.register_type::&lt;M&gt;()
 </table>
 </div>
 <p>* - You can register an instance of <code>ReflectDisplayWithTypeInfo</code> type data on <code>Reflect</code> implementing types to override their printing behavior</p>
-<p>In this context <code>overridable</code> indicates whether language implementations will look for a specific function on your type before looking at the generic <code>ReflectReference</code> namespace. You can still remove the existing registration for these functions on the <code>ReflectReference</code> namespace if you want to replace them with your own implementation.</p>
-<p>Note the <code>ReflectReference</code> namespace is special, in that functions defined on it, act like a fallback and hence apply to ALL references.</p>
+<p>In this context <code>overridable</code> indicates whether language implementations will look for a specific function on your type before the ones of the value groups below.</p>
 <h3 id="where-functions-can-live"><a class="header" href="#where-functions-can-live">Where functions can live</a></h3>
 <p>The type in the <code>impl</code> block you apply <code>script_bindings</code> to (or the one passed to <code>NamespaceBuilder</code>) decides where the functions are available:</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th><code>impl</code> target</th><th>Available on</th><th>Receives</th></tr>
+<tr><th><code>script_bindings</code> on</th><th>Available on</th><th>Receives</th></tr>
 </thead>
 <tbody>
-<tr><td><code>MyType</code></td><td><code>MyType</code> values and the <code>MyType</code> type, as imported from its namespace</td><td>whatever you declare</td></tr>
-<tr><td><code>ReflectReference</code></td><td>every value, after <code>MyType</code>’s own functions</td><td>the value</td></tr>
-<tr><td><code>StaticTypeRef</code></td><td>every type, after <code>MyType</code>’s own functions</td><td>the type, filled in automatically</td></tr>
-<tr><td><code>NamespaceMembers</code></td><td>the namespace given by <code>namespace = "..."</code> (or <code>NamespaceBuilder::in_namespace</code>), i.e. <code>import_namespace("my_game")</code></td><td>whatever you declare</td></tr>
+<tr><td><code>impl MyType</code></td><td><code>MyType</code> values and the <code>MyType</code> type, as imported from its namespace</td><td>whatever you declare</td></tr>
+<tr><td><code>impl Marker</code>, <code>in_namespace = "my_game"</code></td><td>the namespace, i.e. <code>import_namespace("my_game")</code></td><td>whatever you declare</td></tr>
+<tr><td><code>impl Marker</code>, <code>on_values</code></td><td>every value of the types the group applies to, after their own functions</td><td>the value (<code>ReflectReference</code>)</td></tr>
+<tr><td><code>impl Marker</code>, <code>on_types</code></td><td>every type the group applies to, after its own functions and variants</td><td>the type (<code>TypeIndex</code>), filled in automatically</td></tr>
+<tr><td><code>impl Marker</code>, <code>on_variants</code></td><td>every variant of the enums the group applies to</td><td>the variant (<code>EnumVariantRef</code>), filled in automatically</td></tr>
 </tbody>
 </table>
 </div>
-<p>When the same name exists in more than one place, the most specific one wins.
-These types are defined by BMS, so <code>script_bindings</code> blocks on <code>ReflectReference</code>, <code>StaticTypeRef</code> or <code>NamespaceMembers</code> in your crate need the <code>remote</code> attribute.</p>
-<h3 id="functions-available-on-every-type"><a class="header" href="#functions-available-on-every-type">Functions available on every type</a></h3>
-<p>The <code>StaticTypeRef</code> namespace is the equivalent for types, i.e. <code>Vec3</code> in <code>Vec3.new(..)</code>.
-Functions registered on it are available on every type, and receive the type as their first argument, which is filled in automatically:</p>
-<pre><code class="language-rust ignore">NamespaceBuilder::&lt;StaticTypeRef&gt;::new(app.world_mut()).register(
-    "describe",
-    |ctxt: FunctionCallContext, type_ref: V&lt;StaticTypeRef&gt;| -&gt; Result&lt;String, InteropError&gt; {
-        Ok(type_ref.type_info(&amp;ctxt.world()?)?.type_path().to_string())
-    },
-);</code></pre>
-<pre><code class="language-lua">local Vec3 = import_namespace("math").Vec3
-print(Vec3.describe()) -- "glam::Vec3"
+<p>The marker is any type of yours naming the functions, i.e. <code>pub enum AssetFunctions {}</code>; it never becomes a script type.</p>
+<h3 id="function-groups"><a class="header" href="#function-groups">Function groups</a></h3>
+<p>A group is a set of functions shared by many types. Which types is up to the group: all of them, those with some type data, or a predicate of yours:</p>
+<pre><code class="language-rust ignore">pub enum AssetFunctions {}
+
+#[script_bindings(on_types(applies_to = ReflectAsset))]
+impl AssetFunctions {
+    fn load(ctxt: FunctionCallContext, asset_type: TypeOf&lt;TypeIndex, A&gt;, path: String) -&gt; Result&lt;ValueOf&lt;Handle&lt;A&gt;&gt;, InteropError&gt; { .. }
+}
+
+fn is_list(registration: &amp;TypeRegistration) -&gt; bool { .. }
+
+#[script_bindings(on_values(applies_if = is_list))]
+impl ListFunctions {
+    fn push(ctxt: FunctionCallContext, list: ReflectReference, value: ScriptValue) -&gt; Result&lt;(), InteropError&gt; { .. }
+}</code></pre>
+<pre><code class="language-lua">local Image = import_namespace("image").Image
+local handle = Image.load("icon.png")
 </code></pre>
-<p>A function registered on the type itself always takes priority over one on <code>StaticTypeRef</code>.
-The <code>new</code> constructor is implemented this way, see <a href="../ScriptingReference/constructing-arbitrary-types.html">Constructing Arbitrary Types</a>.</p>
-<p>Types scripts don’t make or use this way, such as handles the runtime gives out, opt out with <code>#[reflect(NoTypeFunctions)]</code> (<code>ReflectNoTypeFunctions</code>): only their own functions remain, in scripts and in the generated docs.</p>
+<p>The functions of groups are put into each type’s table when the functions are frozen, so a call finds them as fast as the type’s own.
+A function registered on the type itself always takes priority, i.e. a custom <code>new</code>. Two groups giving one type the same name is an error at freeze.</p>
+<p>The <code>new</code> constructor is a group, see <a href="../ScriptingReference/constructing-arbitrary-types.html">Constructing Arbitrary Types</a>. Types scripts don’t make, such as handles the runtime gives out, opt out with <code>#[reflect(NoConstructor)]</code> (<code>ReflectNoConstructor</code>).</p>
 <h4 id="signatures-which-depend-on-the-type"><a class="header" href="#signatures-which-depend-on-the-type">Signatures which depend on the type</a></h4>
-<p>A shared function’s signature can refer to the type it is bound to, using the placeholder types <code>BoundValue</code> (a value of the type), <code>BoundFields</code> (a table of the type’s fields) and <code>BoundHandle</code> (a handle to an asset of the type).
-Wherever the function is bound to a type, these are replaced with the type, so the documentation and the Lua language server files show, for example, <code>MyStruct.new(payload: MyStruct.Fields): MyStruct</code> rather than a generic table and reference, or <code>Image.load(path: string): Handle&lt;Image&gt;</code>.
-Functions using <code>BoundHandle</code> are only documented on asset types, i.e. types registered with <code>register_asset_reflect</code>.
-The same placeholders work for functions on <code>EnumVariantRef</code>, which are bound to each variant of each enum when the LAD file is built (as functions in the <code>Variant</code> namespace). Placeholders left unbound are documented as what they are at runtime, a <code>ReflectReference</code> and a table.</p>
-<p>The enum variants of a type are also available on the type, i.e. <code>MyEnum.Variant</code>, after the functions.</p>
+<p>A group function’s signature can refer to the type it is bound to, using the placeholder types <code>BoundValue</code> (a value of the type) and <code>BoundFields</code> (a table of the type’s fields).
+Wherever the function is bound to a type, these are replaced with the type, so the documentation and the Lua language server files show, for example, <code>MyStruct.new(payload: MyStruct.Fields): MyStruct</code> rather than a generic table and reference.
+The same placeholders work for groups on variants, which are bound to each variant of each enum when the LAD file is built (as functions in the <code>Variant</code> namespace). Placeholders left unbound are documented as what they are at runtime, a <code>ReflectReference</code> and a table.</p>
+<p>The enum variants of a type are also available on the type, i.e. <code>MyEnum.Variant</code>, after its own functions.</p>
 <h2 id="namespace-members"><a class="header" href="#namespace-members">Namespace members</a></h2>
 <p>Each type registered with the type registry is an entry in the table <code>import_namespace</code> returns for its <a href="../ScriptingReference/namespaces.html">namespace</a>, i.e. <code>import_namespace("math").Vec3</code>.</p>
-<p>Functions which don’t belong to a type are members of a namespace, declared on <code>impl NamespaceMembers</code>:</p>
-<pre><code class="language-rust ignore">#[script_bindings(remote, namespace = "my_game")]
-impl NamespaceMembers {
+<p>Functions which don’t belong to a type are members of a namespace, declared on a marker of yours with <code>in_namespace</code>:</p>
+<pre><code class="language-rust ignore">pub enum MyGameFunctions {}
+
+#[script_bindings(in_namespace = "my_game")]
+impl MyGameFunctions {
     fn spawn_enemy(health: f32) { /* ... */ }
 }</code></pre>
 <pre><code class="language-lua">local my_game = import_namespace("my_game")
 my_game.spawn_enemy(5.0)
 </code></pre>
 <p>Values are registered per namespace with <code>AppScriptNamespaceMembers::register_value</code>, and are made each time the namespace is imported.</p>
-<p>The only globals are the builtins: <code>import_namespace</code>, <code>export_namespace</code> and <code>register_callback</code>. <code>world</code> is in the <code>bms</code> namespace: <code>import_namespace("bms").world</code>.</p>
+<p>The only globals are the builtins: <code>import_namespace</code>, <code>export_namespace</code> and <code>register_callback</code>. The world’s functions are a namespace: <code>import_namespace("bms.world")</code>.</p>
 <p>Types are not globals, which keeps types with the same name from shadowing each other. Use the <code>filter</code> of <code>CoreScriptGlobalsPlugin</code> to choose which types scripts can look up by name.</p>
 
                     </main>

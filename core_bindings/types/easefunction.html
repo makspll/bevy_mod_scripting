@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -263,10 +263,21 @@ assert_eq!(f.sample_clamped(2.0), 1.0);</code></pre>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
@@ -280,6 +291,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="methods"><a class="header" href="#methods">Methods</a></h2>
 <div class="table-wrapper">
 <table>
@@ -304,241 +329,709 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#backineq"><code>BackIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#backinnew"><code>BackIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#backinvariant_name"><code>BackIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#backinouteq"><code>BackInOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#backinoutnew"><code>BackInOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#backinoutvariant_name"><code>BackInOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#backouteq"><code>BackOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#backoutnew"><code>BackOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#backoutvariant_name"><code>BackOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#bounceineq"><code>BounceIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#bounceinnew"><code>BounceIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#bounceinvariant_name"><code>BounceIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#bounceinouteq"><code>BounceInOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#bounceinoutnew"><code>BounceInOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#bounceinoutvariant_name"><code>BounceInOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#bounceouteq"><code>BounceOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#bounceoutnew"><code>BounceOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#bounceoutvariant_name"><code>BounceOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#circularineq"><code>CircularIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#circularinnew"><code>CircularIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#circularinvariant_name"><code>CircularIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#circularinouteq"><code>CircularInOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#circularinoutnew"><code>CircularInOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#circularinoutvariant_name"><code>CircularInOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#circularouteq"><code>CircularOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#circularoutnew"><code>CircularOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#circularoutvariant_name"><code>CircularOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#cubicineq"><code>CubicIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#cubicinnew"><code>CubicIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#cubicinvariant_name"><code>CubicIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#cubicinouteq"><code>CubicInOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#cubicinoutnew"><code>CubicInOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#cubicinoutvariant_name"><code>CubicInOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#cubicouteq"><code>CubicOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#cubicoutnew"><code>CubicOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#cubicoutvariant_name"><code>CubicOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#elasticeq"><code>Elastic.eq</code></a></td><td></td></tr>
 <tr><td><a href="#elasticnew"><code>Elastic.new</code></a></td><td></td></tr>
+<tr><td><a href="#elasticvariant_name"><code>Elastic.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#elasticineq"><code>ElasticIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#elasticinnew"><code>ElasticIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#elasticinvariant_name"><code>ElasticIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#elasticinouteq"><code>ElasticInOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#elasticinoutnew"><code>ElasticInOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#elasticinoutvariant_name"><code>ElasticInOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#elasticouteq"><code>ElasticOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#elasticoutnew"><code>ElasticOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#elasticoutvariant_name"><code>ElasticOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#exponentialineq"><code>ExponentialIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#exponentialinnew"><code>ExponentialIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#exponentialinvariant_name"><code>ExponentialIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#exponentialinouteq"><code>ExponentialInOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#exponentialinoutnew"><code>ExponentialInOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#exponentialinoutvariant_name"><code>ExponentialInOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#exponentialouteq"><code>ExponentialOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#exponentialoutnew"><code>ExponentialOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#exponentialoutvariant_name"><code>ExponentialOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#lineareq"><code>Linear.eq</code></a></td><td></td></tr>
 <tr><td><a href="#linearnew"><code>Linear.new</code></a></td><td></td></tr>
+<tr><td><a href="#linearvariant_name"><code>Linear.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#quadraticineq"><code>QuadraticIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#quadraticinnew"><code>QuadraticIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#quadraticinvariant_name"><code>QuadraticIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#quadraticinouteq"><code>QuadraticInOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#quadraticinoutnew"><code>QuadraticInOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#quadraticinoutvariant_name"><code>QuadraticInOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#quadraticouteq"><code>QuadraticOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#quadraticoutnew"><code>QuadraticOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#quadraticoutvariant_name"><code>QuadraticOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#quarticineq"><code>QuarticIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#quarticinnew"><code>QuarticIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#quarticinvariant_name"><code>QuarticIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#quarticinouteq"><code>QuarticInOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#quarticinoutnew"><code>QuarticInOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#quarticinoutvariant_name"><code>QuarticInOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#quarticouteq"><code>QuarticOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#quarticoutnew"><code>QuarticOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#quarticoutvariant_name"><code>QuarticOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#quinticineq"><code>QuinticIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#quinticinnew"><code>QuinticIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#quinticinvariant_name"><code>QuinticIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#quinticinouteq"><code>QuinticInOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#quinticinoutnew"><code>QuinticInOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#quinticinoutvariant_name"><code>QuinticInOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#quinticouteq"><code>QuinticOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#quinticoutnew"><code>QuinticOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#quinticoutvariant_name"><code>QuinticOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#sineineq"><code>SineIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#sineinnew"><code>SineIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#sineinvariant_name"><code>SineIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#sineinouteq"><code>SineInOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#sineinoutnew"><code>SineInOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#sineinoutvariant_name"><code>SineInOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#sineouteq"><code>SineOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#sineoutnew"><code>SineOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#sineoutvariant_name"><code>SineOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#smoothstepeq"><code>SmoothStep.eq</code></a></td><td></td></tr>
 <tr><td><a href="#smoothstepnew"><code>SmoothStep.new</code></a></td><td></td></tr>
+<tr><td><a href="#smoothstepvariant_name"><code>SmoothStep.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#smoothstepineq"><code>SmoothStepIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#smoothstepinnew"><code>SmoothStepIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#smoothstepinvariant_name"><code>SmoothStepIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#smoothstepouteq"><code>SmoothStepOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#smoothstepoutnew"><code>SmoothStepOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#smoothstepoutvariant_name"><code>SmoothStepOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#smootherstepeq"><code>SmootherStep.eq</code></a></td><td></td></tr>
 <tr><td><a href="#smootherstepnew"><code>SmootherStep.new</code></a></td><td></td></tr>
+<tr><td><a href="#smootherstepvariant_name"><code>SmootherStep.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#smootherstepineq"><code>SmootherStepIn.eq</code></a></td><td></td></tr>
 <tr><td><a href="#smootherstepinnew"><code>SmootherStepIn.new</code></a></td><td></td></tr>
+<tr><td><a href="#smootherstepinvariant_name"><code>SmootherStepIn.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#smootherstepouteq"><code>SmootherStepOut.eq</code></a></td><td></td></tr>
 <tr><td><a href="#smootherstepoutnew"><code>SmootherStepOut.new</code></a></td><td></td></tr>
+<tr><td><a href="#smootherstepoutvariant_name"><code>SmootherStepOut.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#stepseq"><code>Steps.eq</code></a></td><td></td></tr>
 <tr><td><a href="#stepsnew"><code>Steps.new</code></a></td><td></td></tr>
+<tr><td><a href="#stepsvariant_name"><code>Steps.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="backineq" class="lad-function"><a class="header" href="#backineq"><code>BackIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="backinnew" class="lad-function"><a class="header" href="#backinnew"><code>BackIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BackIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BackIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="backinvariant_name" class="lad-function"><a class="header" href="#backinvariant_name"><code>BackIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="backinouteq" class="lad-function"><a class="header" href="#backinouteq"><code>BackInOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="backinoutnew" class="lad-function"><a class="header" href="#backinoutnew"><code>BackInOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BackInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BackInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="backinoutvariant_name" class="lad-function"><a class="header" href="#backinoutvariant_name"><code>BackInOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="backouteq" class="lad-function"><a class="header" href="#backouteq"><code>BackOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="backoutnew" class="lad-function"><a class="header" href="#backoutnew"><code>BackOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BackOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BackOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="backoutvariant_name" class="lad-function"><a class="header" href="#backoutvariant_name"><code>BackOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="bounceineq" class="lad-function"><a class="header" href="#bounceineq"><code>BounceIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="bounceinnew" class="lad-function"><a class="header" href="#bounceinnew"><code>BounceIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BounceIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BounceIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="bounceinvariant_name" class="lad-function"><a class="header" href="#bounceinvariant_name"><code>BounceIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="bounceinouteq" class="lad-function"><a class="header" href="#bounceinouteq"><code>BounceInOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="bounceinoutnew" class="lad-function"><a class="header" href="#bounceinoutnew"><code>BounceInOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BounceInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BounceInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="bounceinoutvariant_name" class="lad-function"><a class="header" href="#bounceinoutvariant_name"><code>BounceInOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="bounceouteq" class="lad-function"><a class="header" href="#bounceouteq"><code>BounceOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="bounceoutnew" class="lad-function"><a class="header" href="#bounceoutnew"><code>BounceOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BounceOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::BounceOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="bounceoutvariant_name" class="lad-function"><a class="header" href="#bounceoutvariant_name"><code>BounceOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="circularineq" class="lad-function"><a class="header" href="#circularineq"><code>CircularIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="circularinnew" class="lad-function"><a class="header" href="#circularinnew"><code>CircularIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CircularIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CircularIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="circularinvariant_name" class="lad-function"><a class="header" href="#circularinvariant_name"><code>CircularIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="circularinouteq" class="lad-function"><a class="header" href="#circularinouteq"><code>CircularInOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="circularinoutnew" class="lad-function"><a class="header" href="#circularinoutnew"><code>CircularInOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CircularInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CircularInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="circularinoutvariant_name" class="lad-function"><a class="header" href="#circularinoutvariant_name"><code>CircularInOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="circularouteq" class="lad-function"><a class="header" href="#circularouteq"><code>CircularOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="circularoutnew" class="lad-function"><a class="header" href="#circularoutnew"><code>CircularOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CircularOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CircularOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="circularoutvariant_name" class="lad-function"><a class="header" href="#circularoutvariant_name"><code>CircularOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="cubicineq" class="lad-function"><a class="header" href="#cubicineq"><code>CubicIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="cubicinnew" class="lad-function"><a class="header" href="#cubicinnew"><code>CubicIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CubicIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CubicIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="cubicinvariant_name" class="lad-function"><a class="header" href="#cubicinvariant_name"><code>CubicIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="cubicinouteq" class="lad-function"><a class="header" href="#cubicinouteq"><code>CubicInOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="cubicinoutnew" class="lad-function"><a class="header" href="#cubicinoutnew"><code>CubicInOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CubicInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CubicInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="cubicinoutvariant_name" class="lad-function"><a class="header" href="#cubicinoutvariant_name"><code>CubicInOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="cubicouteq" class="lad-function"><a class="header" href="#cubicouteq"><code>CubicOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="cubicoutnew" class="lad-function"><a class="header" href="#cubicoutnew"><code>CubicOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CubicOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::CubicOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="cubicoutvariant_name" class="lad-function"><a class="header" href="#cubicoutvariant_name"><code>CubicOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="elasticeq" class="lad-function"><a class="header" href="#elasticeq"><code>Elastic.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="elasticnew" class="lad-function"><a class="header" href="#elasticnew"><code>Elastic.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::Elastic&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::Elastic&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="elasticvariant_name" class="lad-function"><a class="header" href="#elasticvariant_name"><code>Elastic.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="elasticineq" class="lad-function"><a class="header" href="#elasticineq"><code>ElasticIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="elasticinnew" class="lad-function"><a class="header" href="#elasticinnew"><code>ElasticIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ElasticIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ElasticIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="elasticinvariant_name" class="lad-function"><a class="header" href="#elasticinvariant_name"><code>ElasticIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="elasticinouteq" class="lad-function"><a class="header" href="#elasticinouteq"><code>ElasticInOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="elasticinoutnew" class="lad-function"><a class="header" href="#elasticinoutnew"><code>ElasticInOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ElasticInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ElasticInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="elasticinoutvariant_name" class="lad-function"><a class="header" href="#elasticinoutvariant_name"><code>ElasticInOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="elasticouteq" class="lad-function"><a class="header" href="#elasticouteq"><code>ElasticOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="elasticoutnew" class="lad-function"><a class="header" href="#elasticoutnew"><code>ElasticOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ElasticOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ElasticOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="elasticoutvariant_name" class="lad-function"><a class="header" href="#elasticoutvariant_name"><code>ElasticOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="exponentialineq" class="lad-function"><a class="header" href="#exponentialineq"><code>ExponentialIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="exponentialinnew" class="lad-function"><a class="header" href="#exponentialinnew"><code>ExponentialIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ExponentialIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ExponentialIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="exponentialinvariant_name" class="lad-function"><a class="header" href="#exponentialinvariant_name"><code>ExponentialIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="exponentialinouteq" class="lad-function"><a class="header" href="#exponentialinouteq"><code>ExponentialInOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="exponentialinoutnew" class="lad-function"><a class="header" href="#exponentialinoutnew"><code>ExponentialInOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ExponentialInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ExponentialInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="exponentialinoutvariant_name" class="lad-function"><a class="header" href="#exponentialinoutvariant_name"><code>ExponentialInOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="exponentialouteq" class="lad-function"><a class="header" href="#exponentialouteq"><code>ExponentialOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="exponentialoutnew" class="lad-function"><a class="header" href="#exponentialoutnew"><code>ExponentialOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ExponentialOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::ExponentialOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="exponentialoutvariant_name" class="lad-function"><a class="header" href="#exponentialoutvariant_name"><code>ExponentialOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="lineareq" class="lad-function"><a class="header" href="#lineareq"><code>Linear.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="linearnew" class="lad-function"><a class="header" href="#linearnew"><code>Linear.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::Linear&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::Linear&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="linearvariant_name" class="lad-function"><a class="header" href="#linearvariant_name"><code>Linear.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="quadraticineq" class="lad-function"><a class="header" href="#quadraticineq"><code>QuadraticIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="quadraticinnew" class="lad-function"><a class="header" href="#quadraticinnew"><code>QuadraticIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuadraticIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuadraticIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="quadraticinvariant_name" class="lad-function"><a class="header" href="#quadraticinvariant_name"><code>QuadraticIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="quadraticinouteq" class="lad-function"><a class="header" href="#quadraticinouteq"><code>QuadraticInOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="quadraticinoutnew" class="lad-function"><a class="header" href="#quadraticinoutnew"><code>QuadraticInOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuadraticInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuadraticInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="quadraticinoutvariant_name" class="lad-function"><a class="header" href="#quadraticinoutvariant_name"><code>QuadraticInOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="quadraticouteq" class="lad-function"><a class="header" href="#quadraticouteq"><code>QuadraticOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="quadraticoutnew" class="lad-function"><a class="header" href="#quadraticoutnew"><code>QuadraticOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuadraticOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuadraticOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="quadraticoutvariant_name" class="lad-function"><a class="header" href="#quadraticoutvariant_name"><code>QuadraticOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="quarticineq" class="lad-function"><a class="header" href="#quarticineq"><code>QuarticIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="quarticinnew" class="lad-function"><a class="header" href="#quarticinnew"><code>QuarticIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuarticIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuarticIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="quarticinvariant_name" class="lad-function"><a class="header" href="#quarticinvariant_name"><code>QuarticIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="quarticinouteq" class="lad-function"><a class="header" href="#quarticinouteq"><code>QuarticInOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="quarticinoutnew" class="lad-function"><a class="header" href="#quarticinoutnew"><code>QuarticInOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuarticInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuarticInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="quarticinoutvariant_name" class="lad-function"><a class="header" href="#quarticinoutvariant_name"><code>QuarticInOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="quarticouteq" class="lad-function"><a class="header" href="#quarticouteq"><code>QuarticOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="quarticoutnew" class="lad-function"><a class="header" href="#quarticoutnew"><code>QuarticOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuarticOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuarticOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="quarticoutvariant_name" class="lad-function"><a class="header" href="#quarticoutvariant_name"><code>QuarticOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="quinticineq" class="lad-function"><a class="header" href="#quinticineq"><code>QuinticIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="quinticinnew" class="lad-function"><a class="header" href="#quinticinnew"><code>QuinticIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuinticIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuinticIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="quinticinvariant_name" class="lad-function"><a class="header" href="#quinticinvariant_name"><code>QuinticIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="quinticinouteq" class="lad-function"><a class="header" href="#quinticinouteq"><code>QuinticInOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="quinticinoutnew" class="lad-function"><a class="header" href="#quinticinoutnew"><code>QuinticInOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuinticInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuinticInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="quinticinoutvariant_name" class="lad-function"><a class="header" href="#quinticinoutvariant_name"><code>QuinticInOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="quinticouteq" class="lad-function"><a class="header" href="#quinticouteq"><code>QuinticOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="quinticoutnew" class="lad-function"><a class="header" href="#quinticoutnew"><code>QuinticOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuinticOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::QuinticOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="quinticoutvariant_name" class="lad-function"><a class="header" href="#quinticoutvariant_name"><code>QuinticOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="sineineq" class="lad-function"><a class="header" href="#sineineq"><code>SineIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="sineinnew" class="lad-function"><a class="header" href="#sineinnew"><code>SineIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SineIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SineIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="sineinvariant_name" class="lad-function"><a class="header" href="#sineinvariant_name"><code>SineIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="sineinouteq" class="lad-function"><a class="header" href="#sineinouteq"><code>SineInOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="sineinoutnew" class="lad-function"><a class="header" href="#sineinoutnew"><code>SineInOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SineInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SineInOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="sineinoutvariant_name" class="lad-function"><a class="header" href="#sineinoutvariant_name"><code>SineInOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="sineouteq" class="lad-function"><a class="header" href="#sineouteq"><code>SineOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="sineoutnew" class="lad-function"><a class="header" href="#sineoutnew"><code>SineOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SineOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SineOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="sineoutvariant_name" class="lad-function"><a class="header" href="#sineoutvariant_name"><code>SineOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="smoothstepeq" class="lad-function"><a class="header" href="#smoothstepeq"><code>SmoothStep.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="smoothstepnew" class="lad-function"><a class="header" href="#smoothstepnew"><code>SmoothStep.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmoothStep&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmoothStep&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="smoothstepvariant_name" class="lad-function"><a class="header" href="#smoothstepvariant_name"><code>SmoothStep.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="smoothstepineq" class="lad-function"><a class="header" href="#smoothstepineq"><code>SmoothStepIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="smoothstepinnew" class="lad-function"><a class="header" href="#smoothstepinnew"><code>SmoothStepIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmoothStepIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmoothStepIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="smoothstepinvariant_name" class="lad-function"><a class="header" href="#smoothstepinvariant_name"><code>SmoothStepIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="smoothstepouteq" class="lad-function"><a class="header" href="#smoothstepouteq"><code>SmoothStepOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="smoothstepoutnew" class="lad-function"><a class="header" href="#smoothstepoutnew"><code>SmoothStepOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmoothStepOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmoothStepOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="smoothstepoutvariant_name" class="lad-function"><a class="header" href="#smoothstepoutvariant_name"><code>SmoothStepOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="smootherstepeq" class="lad-function"><a class="header" href="#smootherstepeq"><code>SmootherStep.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="smootherstepnew" class="lad-function"><a class="header" href="#smootherstepnew"><code>SmootherStep.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmootherStep&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmootherStep&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="smootherstepvariant_name" class="lad-function"><a class="header" href="#smootherstepvariant_name"><code>SmootherStep.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="smootherstepineq" class="lad-function"><a class="header" href="#smootherstepineq"><code>SmootherStepIn.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="smootherstepinnew" class="lad-function"><a class="header" href="#smootherstepinnew"><code>SmootherStepIn.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmootherStepIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmootherStepIn&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="smootherstepinvariant_name" class="lad-function"><a class="header" href="#smootherstepinvariant_name"><code>SmootherStepIn.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="smootherstepouteq" class="lad-function"><a class="header" href="#smootherstepouteq"><code>SmootherStepOut.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="smootherstepoutnew" class="lad-function"><a class="header" href="#smootherstepoutnew"><code>SmootherStepOut.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmootherStepOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::SmootherStepOut&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="smootherstepoutvariant_name" class="lad-function"><a class="header" href="#smootherstepoutvariant_name"><code>SmootherStepOut.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="stepseq" class="lad-function"><a class="header" href="#stepseq"><code>Steps.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="stepsnew" class="lad-function"><a class="header" href="#stepsnew"><code>Steps.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::Steps&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./easefunction.html">EaseFunction</a>::Steps&gt;) -&gt; <a href="./easefunction.html">EaseFunction</a></p>
+</div>
+
+<h3 id="stepsvariant_name" class="lad-function"><a class="header" href="#stepsvariant_name"><code>Steps.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

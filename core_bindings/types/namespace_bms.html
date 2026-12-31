@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -194,14 +194,9 @@
 <tr><th>Type</th><th>Summary</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="././callbacklabel.html"><code>CallbackLabel</code></a></td><td>A string which disallows common invalid characters in callback labels, particularly at the start of the string</td></tr>
+<tr><td><a href="././callbacklabel.html"><code>CallbackLabel</code></a></td><td>The name of a script callback</td></tr>
+<tr><td><a href="././componenttype.html"><code>ComponentType</code></a></td><td>A type that’s a component, as functions working with components take it, i.e.</td></tr>
 <tr><td><a href="././dynamiccomponent.html"><code>DynamicComponent</code></a></td><td>A dynamic script component</td></tr>
-<tr><td><a href="././enumvariantref.html"><code>EnumVariantRef</code></a></td><td>A reference to a variant of an enum, independent of any value of that enum.</td></tr>
-<tr><td><a href="././functionarginfo.html"><code>FunctionArgInfo</code></a></td><td>Information about a function argument.</td></tr>
-<tr><td><a href="././functioninfo.html"><code>FunctionInfo</code></a></td><td>Information about a function.</td></tr>
-<tr><td><a href="././functionreturninfo.html"><code>FunctionReturnInfo</code></a></td><td>Information about a function return value.</td></tr>
-<tr><td><a href="././functionscope.html"><code>FunctionScope</code></a></td><td>Where a function lives, for its documentation and errors</td></tr>
-<tr><td><a href="././interoperror.html"><code>InteropError</code></a></td><td>An error occurring when converting between rust and a script context.</td></tr>
 <tr><td><a href="././language.html"><code>Language</code></a></td><td>Represents a scripting language.</td></tr>
 <tr><td><a href="././recipients.html"><code>Recipients</code></a></td><td>Describes the designated recipients of a script event</td></tr>
 <tr><td><a href="././reflectableschedulelabel.html"><code>ReflectableScheduleLabel</code></a></td><td></td></tr>
@@ -211,19 +206,27 @@
 <tr><td><a href="././scriptasset.html"><code>ScriptAsset</code></a></td><td>Represents a script loaded into memory as an asset</td></tr>
 <tr><td><a href="././scriptassetmodifiedmessage.html"><code>ScriptAssetModifiedMessage</code></a></td><td>Emitted when a script asset is modified and all its attachments require re-loading</td></tr>
 <tr><td><a href="././scriptattachment.html"><code>ScriptAttachment</code></a></td><td>Specifies a unique attachment of a script.</td></tr>
-<tr><td><a href="././scriptbundleregistration.html"><code>ScriptBundleRegistration</code></a></td><td>A reference to a bundle type’s reflection registration, i.e. a type with <code>ReflectBundle</code> type data.</td></tr>
 <tr><td><a href="././scriptcallbackmessage.html"><code>ScriptCallbackMessage</code></a></td><td>A callback message meant to trigger a callback in a subset/set of scripts in the world with the given arguments</td></tr>
 <tr><td><a href="././scriptcomponent.html"><code>ScriptComponent</code></a></td><td>A component which identifies the scripts existing on an entity.</td></tr>
-<tr><td><a href="././scriptcomponentregistration.html"><code>ScriptComponentRegistration</code></a></td><td>A reference to a component type’s reflection registration.</td></tr>
-<tr><td><a href="././scripteventregistration.html"><code>ScriptEventRegistration</code></a></td><td>A handle to a script registered event type.</td></tr>
+<tr><td><a href="././scripteventtype.html"><code>ScriptEventType</code></a></td><td>A handle to a script registered event type.</td></tr>
 <tr><td><a href="././scriptlifecyclemessage.html"><code>ScriptLifecycleMessage</code></a></td><td>Emitted when a script is attached or detached.</td></tr>
 <tr><td><a href="././scriptquerybuilder.html"><code>ScriptQueryBuilder</code></a></td><td>The query builder is used to build ECS queries which retrieve spefific components filtered by specific conditions.</td></tr>
-<tr><td><a href="././scriptqueryresult.html"><code>ScriptQueryResult</code></a></td><td>A result from a query.</td></tr>
-<tr><td><a href="././scriptresourceregistration.html"><code>ScriptResourceRegistration</code></a></td><td>A reference to a resource type’s reflection registration.</td></tr>
 <tr><td><a href="././scriptruncondition.html"><code>ScriptRunCondition</code></a></td><td>A run condition of a script system, evaluated in Rust without calling into the script, see…</td></tr>
 <tr><td><a href="././scriptsystembuilder.html"><code>ScriptSystemBuilder</code></a></td><td>A builder for systems living in scripts</td></tr>
-<tr><td><a href="././scripttyperegistration.html"><code>ScriptTypeRegistration</code></a></td><td>A reference to a type which is not a <code>Resource</code> or <code>Component</code>.</td></tr>
-<tr><td><a href="././variadictuple.html"><code>VariadicTuple</code></a></td><td>A tuple variant of script value</td></tr>
+<tr><td><a href="././systemquery.html"><code>SystemQuery</code></a></td><td>The entities matched by a query, i.e.</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="data-types"><a class="header" href="#data-types">Data types</a></h2>
+<p>Data types are plain data, copied to and from functions as a table of their fields or as one of several values: scripts can’t import them or hold a reference to one.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Type</th><th>Summary</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="././functionsummary.html"><code>FunctionSummary</code></a></td><td>A function scripts can call, as <code>functions</code> lists it.</td></tr>
+<tr><td><a href="././paramsummary.html"><code>ParamSummary</code></a></td><td>A parameter of a <code>FunctionSummary</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -235,7 +238,6 @@
 </thead>
 <tbody>
 <tr><td><code>conditions</code></td><td>Type&lt;<a href="./scriptruncondition.html">ScriptRunCondition</a>&gt;</td></tr>
-<tr><td><code>world</code></td><td><a href="./world.html">World</a></td></tr>
 </tbody>
 </table>
 </div>
@@ -249,11 +251,11 @@
 <tr><td><a href="#construct"><code>construct</code></a></td><td>Attempts to construct the given type, given an arbitrary map of values.</td></tr>
 <tr><td><a href="#current_entity"><code>current_entity</code></a></td><td>The entity the running script is attached to, or nil if it isn’t attached to one.</td></tr>
 <tr><td><a href="#current_script"><code>current_script</code></a></td><td>The asset handle of the running script, or nil outside of a script callback.</td></tr>
-<tr><td><a href="#log_debug"><code>log_debug</code></a></td><td>Logs a <code>Debug</code> level message to the console * <code>message</code>: the message to log</td></tr>
-<tr><td><a href="#log_error"><code>log_error</code></a></td><td>Logs a <code>Error</code> level message to the console * <code>message</code>: the message to log</td></tr>
+<tr><td><a href="#log_debug"><code>log_debug</code></a></td><td>Logs a <code>Debug</code> level message to the console</td></tr>
+<tr><td><a href="#log_error"><code>log_error</code></a></td><td>Logs a <code>Error</code> level message to the console</td></tr>
 <tr><td><a href="#log_info"><code>log_info</code></a></td><td>Logs a <code>Information</code> level message to the console</td></tr>
-<tr><td><a href="#log_trace"><code>log_trace</code></a></td><td>Logs a <code>Trace</code> level message to the console * <code>message</code>: the message to log</td></tr>
-<tr><td><a href="#log_warn"><code>log_warn</code></a></td><td>Logs a <code>Warning</code> level message to the console * <code>message</code>: the message to log</td></tr>
+<tr><td><a href="#log_trace"><code>log_trace</code></a></td><td>Logs a <code>Trace</code> level message to the console</td></tr>
+<tr><td><a href="#log_warn"><code>log_warn</code></a></td><td>Logs a <code>Warning</code> level message to the console</td></tr>
 <tr><td><a href="#pack_args"><code>pack_args</code></a></td><td>Packs, a variable amount of values, into a single list.</td></tr>
 <tr><td><a href="#queue_script_callback"><code>queue_script_callback</code></a></td><td>Queues a callback to run on other scripts as soon as the current callback finishes, in the same frame.</td></tr>
 <tr><td><a href="#run_script_callback"><code>run_script_callback</code></a></td><td>Runs a callback on other scripts immediately, and returns what it returned.</td></tr>
@@ -299,6 +301,7 @@ Missing fields are filled in from the type’s default, then from the defaults o
 </div>
 
 <p>Logs a <code>Debug</code> level message to the console</p>
+<p><strong>Arguments</strong></p>
 <ul>
 <li><code>message</code>: the message to log</li>
 </ul>
@@ -308,6 +311,7 @@ Missing fields are filled in from the type’s default, then from the defaults o
 </div>
 
 <p>Logs a <code>Error</code> level message to the console</p>
+<p><strong>Arguments</strong></p>
 <ul>
 <li><code>message</code>: the message to log</li>
 </ul>
@@ -327,6 +331,7 @@ Missing fields are filled in from the type’s default, then from the defaults o
 </div>
 
 <p>Logs a <code>Trace</code> level message to the console</p>
+<p><strong>Arguments</strong></p>
 <ul>
 <li><code>message</code>: the message to log</li>
 </ul>
@@ -336,6 +341,7 @@ Missing fields are filled in from the type’s default, then from the defaults o
 </div>
 
 <p>Logs a <code>Warning</code> level message to the console</p>
+<p><strong>Arguments</strong></p>
 <ul>
 <li><code>message</code>: the message to log</li>
 </ul>
@@ -400,7 +406,7 @@ Use <code>queue_script_callback</code> for those. It is also unavailable in scri
 <p><strong>Returns</strong>: The system builder</p>
 <h3 id="unpack_args" class="lad-function"><a class="header" href="#unpack_args"><code>unpack_args</code></a></h3>
 <div class="lad-signature">
-<p><strong>unpack_args</strong>(values: Vec&lt;<a href="./scriptvalue.html">ScriptValue</a>&gt;) -&gt; …</p>
+<p><strong>unpack_args</strong>(values: Vec&lt;<a href="./scriptvalue.html">ScriptValue</a>&gt;) -&gt; <a href="./scriptvalue.html">ScriptValue</a></p>
 </div>
 
 <p>Unpacks, a list of values, into many separate values.</p>

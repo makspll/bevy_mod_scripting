@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -226,9 +226,12 @@ such as logical pixels, percentages, or automatically determined values.</p>
 </thead>
 <tbody>
 <tr><td><a href="#auto"><code>auto</code></a></td><td>A length that the layout works out from the node and its contents.</td></tr>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 <tr><td><a href="#percent"><code>percent</code></a></td><td>A length as a percentage of the parent’s size along the axis it applies to.</td></tr>
 <tr><td><a href="#px"><code>px</code></a></td><td>A length in logical pixels, such as <code>Val.px(100)</code> for 100 pixels.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 <tr><td><a href="#vh"><code>vh</code></a></td><td>A length as a percentage of the viewport height.</td></tr>
 <tr><td><a href="#vmax"><code>vmax</code></a></td><td>A length as a percentage of the viewport’s larger dimension.</td></tr>
 <tr><td><a href="#vmin"><code>vmin</code></a></td><td>A length as a percentage of the viewport’s smaller dimension.</td></tr>
@@ -242,6 +245,14 @@ such as logical pixels, percentages, or automatically determined values.</p>
 </div>
 
 <p>A length that the layout works out from the node and its contents.</p>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./val.html">Val</a>&gt;) -&gt; <a href="./val.html">Val</a></p>
@@ -277,6 +288,20 @@ let Val = import_namespace("ui").Val;
 let node = Node.new(#{ width: Val.px(100.0) });
 assert!(node.width[0] == 100.0);
 </code></pre>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h3 id="vh" class="lad-function"><a class="header" href="#vh"><code>vh</code></a></h3>
 <div class="lad-signature">
 <p><strong>vh</strong>(value: <a href="./f32.html">f32</a>) -&gt; <a href="./val.html">Val</a></p>
@@ -308,61 +333,169 @@ assert!(node.width[0] == 100.0);
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#autoeq"><code>Auto.eq</code></a></td><td></td></tr>
 <tr><td><a href="#autonew"><code>Auto.new</code></a></td><td></td></tr>
+<tr><td><a href="#autovariant_name"><code>Auto.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#emeq"><code>Em.eq</code></a></td><td></td></tr>
 <tr><td><a href="#emnew"><code>Em.new</code></a></td><td></td></tr>
+<tr><td><a href="#emvariant_name"><code>Em.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#percenteq"><code>Percent.eq</code></a></td><td></td></tr>
 <tr><td><a href="#percentnew"><code>Percent.new</code></a></td><td></td></tr>
+<tr><td><a href="#percentvariant_name"><code>Percent.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#pxeq"><code>Px.eq</code></a></td><td></td></tr>
 <tr><td><a href="#pxnew"><code>Px.new</code></a></td><td></td></tr>
+<tr><td><a href="#pxvariant_name"><code>Px.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#remeq"><code>Rem.eq</code></a></td><td></td></tr>
 <tr><td><a href="#remnew"><code>Rem.new</code></a></td><td></td></tr>
+<tr><td><a href="#remvariant_name"><code>Rem.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#vmaxeq"><code>VMax.eq</code></a></td><td></td></tr>
 <tr><td><a href="#vmaxnew"><code>VMax.new</code></a></td><td></td></tr>
+<tr><td><a href="#vmaxvariant_name"><code>VMax.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#vmineq"><code>VMin.eq</code></a></td><td></td></tr>
 <tr><td><a href="#vminnew"><code>VMin.new</code></a></td><td></td></tr>
+<tr><td><a href="#vminvariant_name"><code>VMin.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#vheq"><code>Vh.eq</code></a></td><td></td></tr>
 <tr><td><a href="#vhnew"><code>Vh.new</code></a></td><td></td></tr>
+<tr><td><a href="#vhvariant_name"><code>Vh.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#vweq"><code>Vw.eq</code></a></td><td></td></tr>
 <tr><td><a href="#vwnew"><code>Vw.new</code></a></td><td></td></tr>
+<tr><td><a href="#vwvariant_name"><code>Vw.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="autoeq" class="lad-function"><a class="header" href="#autoeq"><code>Auto.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="autonew" class="lad-function"><a class="header" href="#autonew"><code>Auto.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Auto&gt;) -&gt; <a href="./val.html">Val</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Auto&gt;) -&gt; <a href="./val.html">Val</a></p>
+</div>
+
+<h3 id="autovariant_name" class="lad-function"><a class="header" href="#autovariant_name"><code>Auto.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="emeq" class="lad-function"><a class="header" href="#emeq"><code>Em.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="emnew" class="lad-function"><a class="header" href="#emnew"><code>Em.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Em&gt;) -&gt; <a href="./val.html">Val</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Em&gt;) -&gt; <a href="./val.html">Val</a></p>
+</div>
+
+<h3 id="emvariant_name" class="lad-function"><a class="header" href="#emvariant_name"><code>Em.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="percenteq" class="lad-function"><a class="header" href="#percenteq"><code>Percent.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="percentnew" class="lad-function"><a class="header" href="#percentnew"><code>Percent.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Percent&gt;) -&gt; <a href="./val.html">Val</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Percent&gt;) -&gt; <a href="./val.html">Val</a></p>
+</div>
+
+<h3 id="percentvariant_name" class="lad-function"><a class="header" href="#percentvariant_name"><code>Percent.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="pxeq" class="lad-function"><a class="header" href="#pxeq"><code>Px.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="pxnew" class="lad-function"><a class="header" href="#pxnew"><code>Px.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Px&gt;) -&gt; <a href="./val.html">Val</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Px&gt;) -&gt; <a href="./val.html">Val</a></p>
+</div>
+
+<h3 id="pxvariant_name" class="lad-function"><a class="header" href="#pxvariant_name"><code>Px.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="remeq" class="lad-function"><a class="header" href="#remeq"><code>Rem.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="remnew" class="lad-function"><a class="header" href="#remnew"><code>Rem.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Rem&gt;) -&gt; <a href="./val.html">Val</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Rem&gt;) -&gt; <a href="./val.html">Val</a></p>
+</div>
+
+<h3 id="remvariant_name" class="lad-function"><a class="header" href="#remvariant_name"><code>Rem.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="vmaxeq" class="lad-function"><a class="header" href="#vmaxeq"><code>VMax.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="vmaxnew" class="lad-function"><a class="header" href="#vmaxnew"><code>VMax.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./val.html">Val</a>::VMax&gt;) -&gt; <a href="./val.html">Val</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./val.html">Val</a>::VMax&gt;) -&gt; <a href="./val.html">Val</a></p>
+</div>
+
+<h3 id="vmaxvariant_name" class="lad-function"><a class="header" href="#vmaxvariant_name"><code>VMax.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="vmineq" class="lad-function"><a class="header" href="#vmineq"><code>VMin.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="vminnew" class="lad-function"><a class="header" href="#vminnew"><code>VMin.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./val.html">Val</a>::VMin&gt;) -&gt; <a href="./val.html">Val</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./val.html">Val</a>::VMin&gt;) -&gt; <a href="./val.html">Val</a></p>
+</div>
+
+<h3 id="vminvariant_name" class="lad-function"><a class="header" href="#vminvariant_name"><code>VMin.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="vheq" class="lad-function"><a class="header" href="#vheq"><code>Vh.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="vhnew" class="lad-function"><a class="header" href="#vhnew"><code>Vh.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Vh&gt;) -&gt; <a href="./val.html">Val</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Vh&gt;) -&gt; <a href="./val.html">Val</a></p>
+</div>
+
+<h3 id="vhvariant_name" class="lad-function"><a class="header" href="#vhvariant_name"><code>Vh.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="vweq" class="lad-function"><a class="header" href="#vweq"><code>Vw.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="vwnew" class="lad-function"><a class="header" href="#vwnew"><code>Vw.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Vw&gt;) -&gt; <a href="./val.html">Val</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./val.html">Val</a>::Vw&gt;) -&gt; <a href="./val.html">Val</a></p>
+</div>
+
+<h3 id="vwvariant_name" class="lad-function"><a class="header" href="#vwvariant_name"><code>Vw.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

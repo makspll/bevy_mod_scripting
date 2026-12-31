@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -210,10 +210,21 @@ We use a separate type because 2d doesn’t support all the transparency modes t
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./alphamode2d.html">AlphaMode2d</a>&gt;) -&gt; <a href="./alphamode2d.html">AlphaMode2d</a></p>
@@ -227,6 +238,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -234,25 +259,61 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#blendeq"><code>Blend.eq</code></a></td><td></td></tr>
 <tr><td><a href="#blendnew"><code>Blend.new</code></a></td><td></td></tr>
+<tr><td><a href="#blendvariant_name"><code>Blend.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#maskeq"><code>Mask.eq</code></a></td><td></td></tr>
 <tr><td><a href="#masknew"><code>Mask.new</code></a></td><td></td></tr>
+<tr><td><a href="#maskvariant_name"><code>Mask.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#opaqueeq"><code>Opaque.eq</code></a></td><td></td></tr>
 <tr><td><a href="#opaquenew"><code>Opaque.new</code></a></td><td></td></tr>
+<tr><td><a href="#opaquevariant_name"><code>Opaque.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="blendeq" class="lad-function"><a class="header" href="#blendeq"><code>Blend.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="blendnew" class="lad-function"><a class="header" href="#blendnew"><code>Blend.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alphamode2d.html">AlphaMode2d</a>::Blend&gt;) -&gt; <a href="./alphamode2d.html">AlphaMode2d</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alphamode2d.html">AlphaMode2d</a>::Blend&gt;) -&gt; <a href="./alphamode2d.html">AlphaMode2d</a></p>
+</div>
+
+<h3 id="blendvariant_name" class="lad-function"><a class="header" href="#blendvariant_name"><code>Blend.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="maskeq" class="lad-function"><a class="header" href="#maskeq"><code>Mask.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="masknew" class="lad-function"><a class="header" href="#masknew"><code>Mask.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alphamode2d.html">AlphaMode2d</a>::Mask&gt;) -&gt; <a href="./alphamode2d.html">AlphaMode2d</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alphamode2d.html">AlphaMode2d</a>::Mask&gt;) -&gt; <a href="./alphamode2d.html">AlphaMode2d</a></p>
+</div>
+
+<h3 id="maskvariant_name" class="lad-function"><a class="header" href="#maskvariant_name"><code>Mask.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="opaqueeq" class="lad-function"><a class="header" href="#opaqueeq"><code>Opaque.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="opaquenew" class="lad-function"><a class="header" href="#opaquenew"><code>Opaque.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alphamode2d.html">AlphaMode2d</a>::Opaque&gt;) -&gt; <a href="./alphamode2d.html">AlphaMode2d</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alphamode2d.html">AlphaMode2d</a>::Opaque&gt;) -&gt; <a href="./alphamode2d.html">AlphaMode2d</a></p>
+</div>
+
+<h3 id="opaquevariant_name" class="lad-function"><a class="header" href="#opaquevariant_name"><code>Opaque.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

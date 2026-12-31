@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -200,16 +200,16 @@ pub struct MyReflectType;
 // define as many labels as you like here
 callback_labels!(OnEvent =&gt; "on_event");
 
-fn send_event(mut writer: MessageWriter&lt;ScriptCallbackMessage&gt;) {
+fn send_event(script_schema: Res&lt;ScriptSchema&gt;, mut writer: MessageWriter&lt;ScriptCallbackMessage&gt;) {
     // allocated values live as long as references to them
-    let payload = ReflectReference::new_allocated(MyReflectType);
+    let payload = ReflectReference::allocated(MyReflectType, &amp;script_schema.schema).expect("the type is registered");
 
     writer.write(ScriptCallbackMessage::new_for_all_scripts(
         OnEvent,
-        vec![payload.into()],
+        vec![ScriptValue::Reference(payload)],
     ));
 }</code></pre>
-<p>The second argument is the list of arguments the callback receives. Any <code>Reflect</code> type can be sent as a <code>ReflectReference</code>, and the other <code>ScriptValue</code> variants carry plain data, i.e. <code>ScriptValue::Integer(5)</code>.</p>
+<p>The second argument is the list of arguments the callback receives. Any registered <code>Reflect</code> type can be sent as a <code>ReflectReference</code>, and the other <code>ScriptValue</code> variants carry plain data, i.e. <code>ScriptValue::Integer(5)</code>.</p>
 <p>Besides <code>new_for_all_scripts</code>, messages can target one script (<code>new_for_static_script</code>, <code>new_for_script_entity</code>) or each context once (<code>new_for_all_contexts</code>).</p>
 <h2 id="event-handlers"><a class="header" href="#event-handlers">Event handlers</a></h2>
 <p>Messages are only delivered by an <code>event_handler</code> system for their label and language:</p>

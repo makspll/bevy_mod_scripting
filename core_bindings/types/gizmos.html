@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -217,12 +217,15 @@ Gizmos.line(Vec3.zero(), Vec3.new(1.0, 0.0, 0.0), Color.white());
 <tr><td><a href="#line_2d"><code>line_2d</code></a></td><td>Draws a line between two points in 2D.</td></tr>
 <tr><td><a href="#linestrip"><code>linestrip</code></a></td><td>Draws connected lines through the points, in order.</td></tr>
 <tr><td><a href="#linestrip_2d"><code>linestrip_2d</code></a></td><td>Draws connected lines through the points in 2D, in order.</td></tr>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 <tr><td><a href="#ray"><code>ray</code></a></td><td>Draws a line from the origin along the vector.</td></tr>
 <tr><td><a href="#ray_2d"><code>ray_2d</code></a></td><td>Draws a line from the origin along the vector in 2D.</td></tr>
 <tr><td><a href="#rect"><code>rect</code></a></td><td>Draws a rectangle of the given size centred on the position, lying in the XY plane.</td></tr>
 <tr><td><a href="#rect_2d"><code>rect_2d</code></a></td><td>Draws a rectangle of the given size centred on the position in 2D.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
 <tr><td><a href="#sphere"><code>sphere</code></a></td><td>Draws a wireframe sphere around the position.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -292,6 +295,14 @@ Gizmos.line(Vec3.zero(), Vec3.new(1.0, 0.0, 0.0), Color.white());
 </div>
 
 <p>Draws connected lines through the points in 2D, in order.</p>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./gizmos.html">Gizmos</a>&gt;) -&gt; <a href="./gizmos.html">Gizmos</a></p>
@@ -329,12 +340,26 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>Draws a rectangle of the given size centred on the position in 2D.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
 <h3 id="sphere" class="lad-function"><a class="header" href="#sphere"><code>sphere</code></a></h3>
 <div class="lad-signature">
 <p><strong>sphere</strong>(position: <a href="./vec3.html">Vec3</a>, radius: <a href="./f32.html">f32</a>, color: <a href="./color.html">Color</a>)</p>
 </div>
 
 <p>Draws a wireframe sphere around the position.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 
                     </main>
 

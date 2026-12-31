@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -214,10 +214,21 @@ For more information, see module level documentation.</p>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./visibility.html">Visibility</a>&gt;) -&gt; <a href="./visibility.html">Visibility</a></p>
@@ -231,6 +242,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="methods"><a class="header" href="#methods">Methods</a></h2>
 <div class="table-wrapper">
 <table>
@@ -262,25 +287,61 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#hiddeneq"><code>Hidden.eq</code></a></td><td></td></tr>
 <tr><td><a href="#hiddennew"><code>Hidden.new</code></a></td><td></td></tr>
+<tr><td><a href="#hiddenvariant_name"><code>Hidden.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#inheritedeq"><code>Inherited.eq</code></a></td><td></td></tr>
 <tr><td><a href="#inheritednew"><code>Inherited.new</code></a></td><td></td></tr>
+<tr><td><a href="#inheritedvariant_name"><code>Inherited.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#visibleeq"><code>Visible.eq</code></a></td><td></td></tr>
 <tr><td><a href="#visiblenew"><code>Visible.new</code></a></td><td></td></tr>
+<tr><td><a href="#visiblevariant_name"><code>Visible.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="hiddeneq" class="lad-function"><a class="header" href="#hiddeneq"><code>Hidden.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="hiddennew" class="lad-function"><a class="header" href="#hiddennew"><code>Hidden.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./visibility.html">Visibility</a>::Hidden&gt;) -&gt; <a href="./visibility.html">Visibility</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./visibility.html">Visibility</a>::Hidden&gt;) -&gt; <a href="./visibility.html">Visibility</a></p>
+</div>
+
+<h3 id="hiddenvariant_name" class="lad-function"><a class="header" href="#hiddenvariant_name"><code>Hidden.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="inheritedeq" class="lad-function"><a class="header" href="#inheritedeq"><code>Inherited.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="inheritednew" class="lad-function"><a class="header" href="#inheritednew"><code>Inherited.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./visibility.html">Visibility</a>::Inherited&gt;) -&gt; <a href="./visibility.html">Visibility</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./visibility.html">Visibility</a>::Inherited&gt;) -&gt; <a href="./visibility.html">Visibility</a></p>
+</div>
+
+<h3 id="inheritedvariant_name" class="lad-function"><a class="header" href="#inheritedvariant_name"><code>Inherited.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="visibleeq" class="lad-function"><a class="header" href="#visibleeq"><code>Visible.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="visiblenew" class="lad-function"><a class="header" href="#visiblenew"><code>Visible.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./visibility.html">Visibility</a>::Visible&gt;) -&gt; <a href="./visibility.html">Visibility</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./visibility.html">Visibility</a>::Visible&gt;) -&gt; <a href="./visibility.html">Visibility</a></p>
+</div>
+
+<h3 id="visiblevariant_name" class="lad-function"><a class="header" href="#visiblevariant_name"><code>Visible.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -219,10 +219,21 @@ the projection will be 200 world units wide and 600 world units tall.</p>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
@@ -236,6 +247,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -243,43 +268,115 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#automaxeq"><code>AutoMax.eq</code></a></td><td></td></tr>
 <tr><td><a href="#automaxnew"><code>AutoMax.new</code></a></td><td></td></tr>
+<tr><td><a href="#automaxvariant_name"><code>AutoMax.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#automineq"><code>AutoMin.eq</code></a></td><td></td></tr>
 <tr><td><a href="#autominnew"><code>AutoMin.new</code></a></td><td></td></tr>
+<tr><td><a href="#autominvariant_name"><code>AutoMin.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#fixedeq"><code>Fixed.eq</code></a></td><td></td></tr>
 <tr><td><a href="#fixednew"><code>Fixed.new</code></a></td><td></td></tr>
+<tr><td><a href="#fixedvariant_name"><code>Fixed.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#fixedhorizontaleq"><code>FixedHorizontal.eq</code></a></td><td></td></tr>
 <tr><td><a href="#fixedhorizontalnew"><code>FixedHorizontal.new</code></a></td><td></td></tr>
+<tr><td><a href="#fixedhorizontalvariant_name"><code>FixedHorizontal.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#fixedverticaleq"><code>FixedVertical.eq</code></a></td><td></td></tr>
 <tr><td><a href="#fixedverticalnew"><code>FixedVertical.new</code></a></td><td></td></tr>
+<tr><td><a href="#fixedverticalvariant_name"><code>FixedVertical.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#windowsizeeq"><code>WindowSize.eq</code></a></td><td></td></tr>
 <tr><td><a href="#windowsizenew"><code>WindowSize.new</code></a></td><td></td></tr>
+<tr><td><a href="#windowsizevariant_name"><code>WindowSize.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="automaxeq" class="lad-function"><a class="header" href="#automaxeq"><code>AutoMax.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="automaxnew" class="lad-function"><a class="header" href="#automaxnew"><code>AutoMax.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::AutoMax&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::AutoMax&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+</div>
+
+<h3 id="automaxvariant_name" class="lad-function"><a class="header" href="#automaxvariant_name"><code>AutoMax.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="automineq" class="lad-function"><a class="header" href="#automineq"><code>AutoMin.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="autominnew" class="lad-function"><a class="header" href="#autominnew"><code>AutoMin.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::AutoMin&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::AutoMin&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+</div>
+
+<h3 id="autominvariant_name" class="lad-function"><a class="header" href="#autominvariant_name"><code>AutoMin.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="fixedeq" class="lad-function"><a class="header" href="#fixedeq"><code>Fixed.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="fixednew" class="lad-function"><a class="header" href="#fixednew"><code>Fixed.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::Fixed&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::Fixed&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+</div>
+
+<h3 id="fixedvariant_name" class="lad-function"><a class="header" href="#fixedvariant_name"><code>Fixed.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="fixedhorizontaleq" class="lad-function"><a class="header" href="#fixedhorizontaleq"><code>FixedHorizontal.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="fixedhorizontalnew" class="lad-function"><a class="header" href="#fixedhorizontalnew"><code>FixedHorizontal.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::FixedHorizontal&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::FixedHorizontal&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+</div>
+
+<h3 id="fixedhorizontalvariant_name" class="lad-function"><a class="header" href="#fixedhorizontalvariant_name"><code>FixedHorizontal.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="fixedverticaleq" class="lad-function"><a class="header" href="#fixedverticaleq"><code>FixedVertical.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="fixedverticalnew" class="lad-function"><a class="header" href="#fixedverticalnew"><code>FixedVertical.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::FixedVertical&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::FixedVertical&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+</div>
+
+<h3 id="fixedverticalvariant_name" class="lad-function"><a class="header" href="#fixedverticalvariant_name"><code>FixedVertical.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="windowsizeeq" class="lad-function"><a class="header" href="#windowsizeeq"><code>WindowSize.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="windowsizenew" class="lad-function"><a class="header" href="#windowsizenew"><code>WindowSize.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::WindowSize&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./scalingmode.html">ScalingMode</a>::WindowSize&gt;) -&gt; <a href="./scalingmode.html">ScalingMode</a></p>
+</div>
+
+<h3 id="windowsizevariant_name" class="lad-function"><a class="header" href="#windowsizevariant_name"><code>WindowSize.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

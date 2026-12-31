@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -219,7 +219,10 @@ resource.</p>
 <tr><td><a href="#any_pressed"><code>any_pressed</code></a></td><td>Whether any of the mouse buttons is held down.</td></tr>
 <tr><td><a href="#get_just_pressed"><code>get_just_pressed</code></a></td><td>The mouse buttons which were pressed during the last update.</td></tr>
 <tr><td><a href="#get_pressed"><code>get_pressed</code></a></td><td>The mouse buttons which are held down.</td></tr>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -247,6 +250,14 @@ resource.</p>
 </div>
 
 <p>The mouse buttons which are held down.</p>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
@@ -260,6 +271,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="methods"><a class="header" href="#methods">Methods</a></h2>
 <div class="table-wrapper">
 <table>
@@ -298,43 +323,115 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#backeq"><code>Back.eq</code></a></td><td></td></tr>
 <tr><td><a href="#backnew"><code>Back.new</code></a></td><td></td></tr>
+<tr><td><a href="#backvariant_name"><code>Back.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#forwardeq"><code>Forward.eq</code></a></td><td></td></tr>
 <tr><td><a href="#forwardnew"><code>Forward.new</code></a></td><td></td></tr>
+<tr><td><a href="#forwardvariant_name"><code>Forward.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#lefteq"><code>Left.eq</code></a></td><td></td></tr>
 <tr><td><a href="#leftnew"><code>Left.new</code></a></td><td></td></tr>
+<tr><td><a href="#leftvariant_name"><code>Left.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#middleeq"><code>Middle.eq</code></a></td><td></td></tr>
 <tr><td><a href="#middlenew"><code>Middle.new</code></a></td><td></td></tr>
+<tr><td><a href="#middlevariant_name"><code>Middle.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#othereq"><code>Other.eq</code></a></td><td></td></tr>
 <tr><td><a href="#othernew"><code>Other.new</code></a></td><td></td></tr>
+<tr><td><a href="#othervariant_name"><code>Other.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#righteq"><code>Right.eq</code></a></td><td></td></tr>
 <tr><td><a href="#rightnew"><code>Right.new</code></a></td><td></td></tr>
+<tr><td><a href="#rightvariant_name"><code>Right.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="backeq" class="lad-function"><a class="header" href="#backeq"><code>Back.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="backnew" class="lad-function"><a class="header" href="#backnew"><code>Back.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Back&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Back&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+</div>
+
+<h3 id="backvariant_name" class="lad-function"><a class="header" href="#backvariant_name"><code>Back.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="forwardeq" class="lad-function"><a class="header" href="#forwardeq"><code>Forward.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="forwardnew" class="lad-function"><a class="header" href="#forwardnew"><code>Forward.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Forward&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Forward&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+</div>
+
+<h3 id="forwardvariant_name" class="lad-function"><a class="header" href="#forwardvariant_name"><code>Forward.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="lefteq" class="lad-function"><a class="header" href="#lefteq"><code>Left.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="leftnew" class="lad-function"><a class="header" href="#leftnew"><code>Left.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Left&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Left&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+</div>
+
+<h3 id="leftvariant_name" class="lad-function"><a class="header" href="#leftvariant_name"><code>Left.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="middleeq" class="lad-function"><a class="header" href="#middleeq"><code>Middle.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="middlenew" class="lad-function"><a class="header" href="#middlenew"><code>Middle.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Middle&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Middle&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+</div>
+
+<h3 id="middlevariant_name" class="lad-function"><a class="header" href="#middlevariant_name"><code>Middle.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="othereq" class="lad-function"><a class="header" href="#othereq"><code>Other.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="othernew" class="lad-function"><a class="header" href="#othernew"><code>Other.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Other&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Other&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+</div>
+
+<h3 id="othervariant_name" class="lad-function"><a class="header" href="#othervariant_name"><code>Other.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="righteq" class="lad-function"><a class="header" href="#righteq"><code>Right.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="rightnew" class="lad-function"><a class="header" href="#rightnew"><code>Right.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Right&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./mousebutton.html">MouseButton</a>::Right&gt;) -&gt; <a href="./mousebutton.html">MouseButton</a></p>
+</div>
+
+<h3 id="rightvariant_name" class="lad-function"><a class="header" href="#rightvariant_name"><code>Right.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

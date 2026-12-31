@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -227,10 +227,21 @@
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
@@ -244,6 +255,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -251,151 +276,439 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#xyxeq"><code>XYX.eq</code></a></td><td></td></tr>
 <tr><td><a href="#xyxnew"><code>XYX.new</code></a></td><td></td></tr>
+<tr><td><a href="#xyxvariant_name"><code>XYX.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#xyxexeq"><code>XYXEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#xyxexnew"><code>XYXEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#xyxexvariant_name"><code>XYXEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#xyzeq"><code>XYZ.eq</code></a></td><td></td></tr>
 <tr><td><a href="#xyznew"><code>XYZ.new</code></a></td><td></td></tr>
+<tr><td><a href="#xyzvariant_name"><code>XYZ.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#xyzexeq"><code>XYZEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#xyzexnew"><code>XYZEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#xyzexvariant_name"><code>XYZEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#xzxeq"><code>XZX.eq</code></a></td><td></td></tr>
 <tr><td><a href="#xzxnew"><code>XZX.new</code></a></td><td></td></tr>
+<tr><td><a href="#xzxvariant_name"><code>XZX.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#xzxexeq"><code>XZXEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#xzxexnew"><code>XZXEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#xzxexvariant_name"><code>XZXEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#xzyeq"><code>XZY.eq</code></a></td><td></td></tr>
 <tr><td><a href="#xzynew"><code>XZY.new</code></a></td><td></td></tr>
+<tr><td><a href="#xzyvariant_name"><code>XZY.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#xzyexeq"><code>XZYEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#xzyexnew"><code>XZYEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#xzyexvariant_name"><code>XZYEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#yxyeq"><code>YXY.eq</code></a></td><td></td></tr>
 <tr><td><a href="#yxynew"><code>YXY.new</code></a></td><td></td></tr>
+<tr><td><a href="#yxyvariant_name"><code>YXY.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#yxyexeq"><code>YXYEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#yxyexnew"><code>YXYEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#yxyexvariant_name"><code>YXYEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#yxzeq"><code>YXZ.eq</code></a></td><td></td></tr>
 <tr><td><a href="#yxznew"><code>YXZ.new</code></a></td><td></td></tr>
+<tr><td><a href="#yxzvariant_name"><code>YXZ.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#yxzexeq"><code>YXZEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#yxzexnew"><code>YXZEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#yxzexvariant_name"><code>YXZEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#yzxeq"><code>YZX.eq</code></a></td><td></td></tr>
 <tr><td><a href="#yzxnew"><code>YZX.new</code></a></td><td></td></tr>
+<tr><td><a href="#yzxvariant_name"><code>YZX.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#yzxexeq"><code>YZXEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#yzxexnew"><code>YZXEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#yzxexvariant_name"><code>YZXEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#yzyeq"><code>YZY.eq</code></a></td><td></td></tr>
 <tr><td><a href="#yzynew"><code>YZY.new</code></a></td><td></td></tr>
+<tr><td><a href="#yzyvariant_name"><code>YZY.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#yzyexeq"><code>YZYEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#yzyexnew"><code>YZYEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#yzyexvariant_name"><code>YZYEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#zxyeq"><code>ZXY.eq</code></a></td><td></td></tr>
 <tr><td><a href="#zxynew"><code>ZXY.new</code></a></td><td></td></tr>
+<tr><td><a href="#zxyvariant_name"><code>ZXY.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#zxyexeq"><code>ZXYEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#zxyexnew"><code>ZXYEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#zxyexvariant_name"><code>ZXYEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#zxzeq"><code>ZXZ.eq</code></a></td><td></td></tr>
 <tr><td><a href="#zxznew"><code>ZXZ.new</code></a></td><td></td></tr>
+<tr><td><a href="#zxzvariant_name"><code>ZXZ.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#zxzexeq"><code>ZXZEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#zxzexnew"><code>ZXZEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#zxzexvariant_name"><code>ZXZEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#zyxeq"><code>ZYX.eq</code></a></td><td></td></tr>
 <tr><td><a href="#zyxnew"><code>ZYX.new</code></a></td><td></td></tr>
+<tr><td><a href="#zyxvariant_name"><code>ZYX.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#zyxexeq"><code>ZYXEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#zyxexnew"><code>ZYXEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#zyxexvariant_name"><code>ZYXEx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#zyzeq"><code>ZYZ.eq</code></a></td><td></td></tr>
 <tr><td><a href="#zyznew"><code>ZYZ.new</code></a></td><td></td></tr>
+<tr><td><a href="#zyzvariant_name"><code>ZYZ.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#zyzexeq"><code>ZYZEx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#zyzexnew"><code>ZYZEx.new</code></a></td><td></td></tr>
+<tr><td><a href="#zyzexvariant_name"><code>ZYZEx.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="xyxeq" class="lad-function"><a class="header" href="#xyxeq"><code>XYX.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="xyxnew" class="lad-function"><a class="header" href="#xyxnew"><code>XYX.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XYX&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XYX&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="xyxvariant_name" class="lad-function"><a class="header" href="#xyxvariant_name"><code>XYX.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="xyxexeq" class="lad-function"><a class="header" href="#xyxexeq"><code>XYXEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="xyxexnew" class="lad-function"><a class="header" href="#xyxexnew"><code>XYXEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XYXEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XYXEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="xyxexvariant_name" class="lad-function"><a class="header" href="#xyxexvariant_name"><code>XYXEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="xyzeq" class="lad-function"><a class="header" href="#xyzeq"><code>XYZ.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="xyznew" class="lad-function"><a class="header" href="#xyznew"><code>XYZ.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XYZ&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XYZ&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="xyzvariant_name" class="lad-function"><a class="header" href="#xyzvariant_name"><code>XYZ.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="xyzexeq" class="lad-function"><a class="header" href="#xyzexeq"><code>XYZEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="xyzexnew" class="lad-function"><a class="header" href="#xyzexnew"><code>XYZEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XYZEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XYZEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="xyzexvariant_name" class="lad-function"><a class="header" href="#xyzexvariant_name"><code>XYZEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="xzxeq" class="lad-function"><a class="header" href="#xzxeq"><code>XZX.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="xzxnew" class="lad-function"><a class="header" href="#xzxnew"><code>XZX.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XZX&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XZX&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="xzxvariant_name" class="lad-function"><a class="header" href="#xzxvariant_name"><code>XZX.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="xzxexeq" class="lad-function"><a class="header" href="#xzxexeq"><code>XZXEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="xzxexnew" class="lad-function"><a class="header" href="#xzxexnew"><code>XZXEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XZXEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XZXEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="xzxexvariant_name" class="lad-function"><a class="header" href="#xzxexvariant_name"><code>XZXEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="xzyeq" class="lad-function"><a class="header" href="#xzyeq"><code>XZY.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="xzynew" class="lad-function"><a class="header" href="#xzynew"><code>XZY.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XZY&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XZY&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="xzyvariant_name" class="lad-function"><a class="header" href="#xzyvariant_name"><code>XZY.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="xzyexeq" class="lad-function"><a class="header" href="#xzyexeq"><code>XZYEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="xzyexnew" class="lad-function"><a class="header" href="#xzyexnew"><code>XZYEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XZYEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::XZYEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="xzyexvariant_name" class="lad-function"><a class="header" href="#xzyexvariant_name"><code>XZYEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="yxyeq" class="lad-function"><a class="header" href="#yxyeq"><code>YXY.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="yxynew" class="lad-function"><a class="header" href="#yxynew"><code>YXY.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YXY&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YXY&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="yxyvariant_name" class="lad-function"><a class="header" href="#yxyvariant_name"><code>YXY.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="yxyexeq" class="lad-function"><a class="header" href="#yxyexeq"><code>YXYEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="yxyexnew" class="lad-function"><a class="header" href="#yxyexnew"><code>YXYEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YXYEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YXYEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="yxyexvariant_name" class="lad-function"><a class="header" href="#yxyexvariant_name"><code>YXYEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="yxzeq" class="lad-function"><a class="header" href="#yxzeq"><code>YXZ.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="yxznew" class="lad-function"><a class="header" href="#yxznew"><code>YXZ.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YXZ&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YXZ&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="yxzvariant_name" class="lad-function"><a class="header" href="#yxzvariant_name"><code>YXZ.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="yxzexeq" class="lad-function"><a class="header" href="#yxzexeq"><code>YXZEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="yxzexnew" class="lad-function"><a class="header" href="#yxzexnew"><code>YXZEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YXZEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YXZEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="yxzexvariant_name" class="lad-function"><a class="header" href="#yxzexvariant_name"><code>YXZEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="yzxeq" class="lad-function"><a class="header" href="#yzxeq"><code>YZX.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="yzxnew" class="lad-function"><a class="header" href="#yzxnew"><code>YZX.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YZX&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YZX&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="yzxvariant_name" class="lad-function"><a class="header" href="#yzxvariant_name"><code>YZX.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="yzxexeq" class="lad-function"><a class="header" href="#yzxexeq"><code>YZXEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="yzxexnew" class="lad-function"><a class="header" href="#yzxexnew"><code>YZXEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YZXEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YZXEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="yzxexvariant_name" class="lad-function"><a class="header" href="#yzxexvariant_name"><code>YZXEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="yzyeq" class="lad-function"><a class="header" href="#yzyeq"><code>YZY.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="yzynew" class="lad-function"><a class="header" href="#yzynew"><code>YZY.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YZY&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YZY&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="yzyvariant_name" class="lad-function"><a class="header" href="#yzyvariant_name"><code>YZY.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="yzyexeq" class="lad-function"><a class="header" href="#yzyexeq"><code>YZYEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="yzyexnew" class="lad-function"><a class="header" href="#yzyexnew"><code>YZYEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YZYEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::YZYEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="yzyexvariant_name" class="lad-function"><a class="header" href="#yzyexvariant_name"><code>YZYEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="zxyeq" class="lad-function"><a class="header" href="#zxyeq"><code>ZXY.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="zxynew" class="lad-function"><a class="header" href="#zxynew"><code>ZXY.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZXY&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZXY&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="zxyvariant_name" class="lad-function"><a class="header" href="#zxyvariant_name"><code>ZXY.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="zxyexeq" class="lad-function"><a class="header" href="#zxyexeq"><code>ZXYEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="zxyexnew" class="lad-function"><a class="header" href="#zxyexnew"><code>ZXYEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZXYEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZXYEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="zxyexvariant_name" class="lad-function"><a class="header" href="#zxyexvariant_name"><code>ZXYEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="zxzeq" class="lad-function"><a class="header" href="#zxzeq"><code>ZXZ.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="zxznew" class="lad-function"><a class="header" href="#zxznew"><code>ZXZ.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZXZ&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZXZ&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="zxzvariant_name" class="lad-function"><a class="header" href="#zxzvariant_name"><code>ZXZ.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="zxzexeq" class="lad-function"><a class="header" href="#zxzexeq"><code>ZXZEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="zxzexnew" class="lad-function"><a class="header" href="#zxzexnew"><code>ZXZEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZXZEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZXZEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="zxzexvariant_name" class="lad-function"><a class="header" href="#zxzexvariant_name"><code>ZXZEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="zyxeq" class="lad-function"><a class="header" href="#zyxeq"><code>ZYX.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="zyxnew" class="lad-function"><a class="header" href="#zyxnew"><code>ZYX.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZYX&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZYX&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="zyxvariant_name" class="lad-function"><a class="header" href="#zyxvariant_name"><code>ZYX.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="zyxexeq" class="lad-function"><a class="header" href="#zyxexeq"><code>ZYXEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="zyxexnew" class="lad-function"><a class="header" href="#zyxexnew"><code>ZYXEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZYXEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZYXEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="zyxexvariant_name" class="lad-function"><a class="header" href="#zyxexvariant_name"><code>ZYXEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="zyzeq" class="lad-function"><a class="header" href="#zyzeq"><code>ZYZ.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="zyznew" class="lad-function"><a class="header" href="#zyznew"><code>ZYZ.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZYZ&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZYZ&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="zyzvariant_name" class="lad-function"><a class="header" href="#zyzvariant_name"><code>ZYZ.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="zyzexeq" class="lad-function"><a class="header" href="#zyzexeq"><code>ZYZEx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="zyzexnew" class="lad-function"><a class="header" href="#zyzexnew"><code>ZYZEx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZYZEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./eulerrot.html">EulerRot</a>::ZYZEx&gt;) -&gt; <a href="./eulerrot.html">EulerRot</a></p>
+</div>
+
+<h3 id="zyzexvariant_name" class="lad-function"><a class="header" href="#zyzexvariant_name"><code>ZYZEx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -213,10 +213,21 @@
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>&gt;) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
@@ -230,6 +241,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="methods"><a class="header" href="#methods">Methods</a></h2>
 <div class="table-wrapper">
 <table>
@@ -251,7 +276,7 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 <h3 id="added" class="lad-function"><a class="header" href="#added"><code>added</code></a></h3>
 <div class="lad-signature">
-<p><strong>added</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, component: <a href="./scriptcomponentregistration.html">ScriptComponentRegistration</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
+<p><strong>added</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, component: <a href="./type.html">Type</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
 </div>
 
 <p>Only matches entities whose component was added since the system last ran (outside of systems: since the last update).
@@ -277,7 +302,7 @@ i.e. <code>local entity, a, b = result[1], result[2], result[3]</code> in Lua, a
 <p><strong>Returns</strong>: The entities and component references that match the query.</p>
 <h3 id="changed" class="lad-function"><a class="header" href="#changed"><code>changed</code></a></h3>
 <div class="lad-signature">
-<p><strong>changed</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, component: <a href="./scriptcomponentregistration.html">ScriptComponentRegistration</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
+<p><strong>changed</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, component: <a href="./type.html">Type</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
 </div>
 
 <p>Only matches entities whose component was changed since the system last ran (outside of systems: since the last update).
@@ -290,7 +315,7 @@ This component will NOT be retrieved.</p>
 <p><strong>Returns</strong>: The query with the filter added</p>
 <h3 id="component" class="lad-function"><a class="header" href="#component"><code>component</code></a></h3>
 <div class="lad-signature">
-<p><strong>component</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, components: <a href="./scriptcomponentregistration.html">ScriptComponentRegistration</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
+<p><strong>component</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, components: <a href="./type.html">Type</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
 </div>
 
 <p>Adds a component to be retrieved by the query</p>
@@ -301,7 +326,7 @@ This component will NOT be retrieved.</p>
 <p><strong>Returns</strong>: The query with the component added</p>
 <h3 id="component_read" class="lad-function"><a class="header" href="#component_read"><code>component_read</code></a></h3>
 <div class="lad-signature">
-<p><strong>component_read</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, component: <a href="./scriptcomponentregistration.html">ScriptComponentRegistration</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
+<p><strong>component_read</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, component: <a href="./type.html">Type</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
 </div>
 
 <p>Adds a component to be retrieved by the query, which can only be read.</p>
@@ -314,7 +339,7 @@ This component will NOT be retrieved.</p>
 <p><strong>Returns</strong>: The query with the component added</p>
 <h3 id="optional" class="lad-function"><a class="header" href="#optional"><code>optional</code></a></h3>
 <div class="lad-signature">
-<p><strong>optional</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, component: <a href="./scriptcomponentregistration.html">ScriptComponentRegistration</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
+<p><strong>optional</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, component: <a href="./type.html">Type</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
 </div>
 
 <p>Adds a component to be retrieved by the query, which entities don’t need to have, it is nil for those which don’t.</p>
@@ -326,7 +351,7 @@ This component will NOT be retrieved.</p>
 <p><strong>Returns</strong>: The query with the component added</p>
 <h3 id="optional_read" class="lad-function"><a class="header" href="#optional_read"><code>optional_read</code></a></h3>
 <div class="lad-signature">
-<p><strong>optional_read</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, component: <a href="./scriptcomponentregistration.html">ScriptComponentRegistration</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
+<p><strong>optional_read</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, component: <a href="./type.html">Type</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
 </div>
 
 <p>Like <code>optional</code>, but the component can only be read.</p>
@@ -338,7 +363,7 @@ This component will NOT be retrieved.</p>
 <p><strong>Returns</strong>: The query with the component added</p>
 <h3 id="with" class="lad-function"><a class="header" href="#with"><code>with</code></a></h3>
 <div class="lad-signature">
-<p><strong>with</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, with: <a href="./scriptcomponentregistration.html">ScriptComponentRegistration</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
+<p><strong>with</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, with: <a href="./type.html">Type</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
 </div>
 
 <p>Adds a component to filter the query by. This component will NOT be retrieved.</p>
@@ -349,7 +374,7 @@ This component will NOT be retrieved.</p>
 <p><strong>Returns</strong>: The query with the component added</p>
 <h3 id="without" class="lad-function"><a class="header" href="#without"><code>without</code></a></h3>
 <div class="lad-signature">
-<p><strong>without</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, without: <a href="./scriptcomponentregistration.html">ScriptComponentRegistration</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
+<p><strong>without</strong>(query: <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a>, without: <a href="./type.html">Type</a>) -&gt; <a href="./scriptquerybuilder.html">ScriptQueryBuilder</a></p>
 </div>
 
 <p>Adds a component to filter the query by. This component will NOT be retrieved.</p>
@@ -392,7 +417,7 @@ function returns the entity and the components of the next result, in the order 
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
-                            <a rel="next prefetch" href="../../core_bindings/types/scriptqueryresult.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                            <a rel="next prefetch" href="../../core_bindings/types/scriptruncondition.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                             </a>
 
@@ -406,7 +431,7 @@ function returns the entity and the components of the next result, in the order 
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 
-                    <a rel="next prefetch" href="../../core_bindings/types/scriptqueryresult.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                    <a rel="next prefetch" href="../../core_bindings/types/scriptruncondition.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                     </a>
             </nav>

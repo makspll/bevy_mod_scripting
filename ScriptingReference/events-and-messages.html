@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -196,7 +196,7 @@
 </tbody>
 </table>
 </div>
-<pre><code class="language-lua">local world = import_namespace("bms").world
+<pre><code class="language-lua">local world = import_namespace("bms.world")
 local my_game = import_namespace("my_game") -- the crate defining the types
 world.trigger_event(my_game.MyEvent, my_game.MyEvent.new({ amount = 3 }))
 world.write_message(my_game.MyMessage, my_game.MyMessage.new({ amount = 3 }))
@@ -229,7 +229,7 @@ app.register_type::&lt;MyEvent&gt;()
 </ul>
 <h2 id="observing-events-from-scripts"><a class="header" href="#observing-events-from-scripts">Observing events from scripts</a></h2>
 <p><code>world.add_observer(event, callback, components?, entities?)</code> runs the calling script’s callback <code>callback</code> (registered with <code>register_callback</code>, or a top level function of that name) with a copy of the event, whenever the event is triggered. It returns the observer entity: despawn it to remove the observer.</p>
-<pre><code class="language-lua">local world = import_namespace("bms").world
+<pre><code class="language-lua">local world = import_namespace("bms.world")
 local ecs = import_namespace("ecs")
 local Mana = world.register_new_component("script.my_game", "Mana")
 
@@ -250,7 +250,7 @@ world.despawn(observer) -- later
 </ul>
 <h2 id="script-defined-events"><a class="header" href="#script-defined-events">Script defined events</a></h2>
 <p>Scripts can define events carrying any value:</p>
-<pre><code class="language-lua">local world = import_namespace("bms").world
+<pre><code class="language-lua">local world = import_namespace("bms.world")
 local Damaged = world.register_new_event("script.my_game", "Damaged")
 
 register_callback("on_damaged", function(payload)

@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -217,10 +217,21 @@
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
@@ -234,6 +245,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -241,85 +266,241 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#cursiveeq"><code>Cursive.eq</code></a></td><td></td></tr>
 <tr><td><a href="#cursivenew"><code>Cursive.new</code></a></td><td></td></tr>
+<tr><td><a href="#cursivevariant_name"><code>Cursive.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#emojieq"><code>Emoji.eq</code></a></td><td></td></tr>
 <tr><td><a href="#emojinew"><code>Emoji.new</code></a></td><td></td></tr>
+<tr><td><a href="#emojivariant_name"><code>Emoji.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#fangsongeq"><code>FangSong.eq</code></a></td><td></td></tr>
 <tr><td><a href="#fangsongnew"><code>FangSong.new</code></a></td><td></td></tr>
+<tr><td><a href="#fangsongvariant_name"><code>FangSong.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#fantasyeq"><code>Fantasy.eq</code></a></td><td></td></tr>
 <tr><td><a href="#fantasynew"><code>Fantasy.new</code></a></td><td></td></tr>
+<tr><td><a href="#fantasyvariant_name"><code>Fantasy.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#matheq"><code>Math.eq</code></a></td><td></td></tr>
 <tr><td><a href="#mathnew"><code>Math.new</code></a></td><td></td></tr>
+<tr><td><a href="#mathvariant_name"><code>Math.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#monospaceeq"><code>Monospace.eq</code></a></td><td></td></tr>
 <tr><td><a href="#monospacenew"><code>Monospace.new</code></a></td><td></td></tr>
+<tr><td><a href="#monospacevariant_name"><code>Monospace.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#sansserifeq"><code>SansSerif.eq</code></a></td><td></td></tr>
 <tr><td><a href="#sansserifnew"><code>SansSerif.new</code></a></td><td></td></tr>
+<tr><td><a href="#sansserifvariant_name"><code>SansSerif.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#serifeq"><code>Serif.eq</code></a></td><td></td></tr>
 <tr><td><a href="#serifnew"><code>Serif.new</code></a></td><td></td></tr>
+<tr><td><a href="#serifvariant_name"><code>Serif.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#systemuieq"><code>SystemUi.eq</code></a></td><td></td></tr>
 <tr><td><a href="#systemuinew"><code>SystemUi.new</code></a></td><td></td></tr>
+<tr><td><a href="#systemuivariant_name"><code>SystemUi.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#uimonospaceeq"><code>UiMonospace.eq</code></a></td><td></td></tr>
 <tr><td><a href="#uimonospacenew"><code>UiMonospace.new</code></a></td><td></td></tr>
+<tr><td><a href="#uimonospacevariant_name"><code>UiMonospace.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#uiroundedeq"><code>UiRounded.eq</code></a></td><td></td></tr>
 <tr><td><a href="#uiroundednew"><code>UiRounded.new</code></a></td><td></td></tr>
+<tr><td><a href="#uiroundedvariant_name"><code>UiRounded.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#uisansserifeq"><code>UiSansSerif.eq</code></a></td><td></td></tr>
 <tr><td><a href="#uisansserifnew"><code>UiSansSerif.new</code></a></td><td></td></tr>
+<tr><td><a href="#uisansserifvariant_name"><code>UiSansSerif.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#uiserifeq"><code>UiSerif.eq</code></a></td><td></td></tr>
 <tr><td><a href="#uiserifnew"><code>UiSerif.new</code></a></td><td></td></tr>
+<tr><td><a href="#uiserifvariant_name"><code>UiSerif.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="cursiveeq" class="lad-function"><a class="header" href="#cursiveeq"><code>Cursive.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="cursivenew" class="lad-function"><a class="header" href="#cursivenew"><code>Cursive.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Cursive&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Cursive&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="cursivevariant_name" class="lad-function"><a class="header" href="#cursivevariant_name"><code>Cursive.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="emojieq" class="lad-function"><a class="header" href="#emojieq"><code>Emoji.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="emojinew" class="lad-function"><a class="header" href="#emojinew"><code>Emoji.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Emoji&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Emoji&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="emojivariant_name" class="lad-function"><a class="header" href="#emojivariant_name"><code>Emoji.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="fangsongeq" class="lad-function"><a class="header" href="#fangsongeq"><code>FangSong.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="fangsongnew" class="lad-function"><a class="header" href="#fangsongnew"><code>FangSong.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::FangSong&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::FangSong&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="fangsongvariant_name" class="lad-function"><a class="header" href="#fangsongvariant_name"><code>FangSong.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="fantasyeq" class="lad-function"><a class="header" href="#fantasyeq"><code>Fantasy.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="fantasynew" class="lad-function"><a class="header" href="#fantasynew"><code>Fantasy.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Fantasy&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Fantasy&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="fantasyvariant_name" class="lad-function"><a class="header" href="#fantasyvariant_name"><code>Fantasy.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="matheq" class="lad-function"><a class="header" href="#matheq"><code>Math.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="mathnew" class="lad-function"><a class="header" href="#mathnew"><code>Math.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Math&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Math&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="mathvariant_name" class="lad-function"><a class="header" href="#mathvariant_name"><code>Math.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="monospaceeq" class="lad-function"><a class="header" href="#monospaceeq"><code>Monospace.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="monospacenew" class="lad-function"><a class="header" href="#monospacenew"><code>Monospace.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Monospace&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Monospace&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="monospacevariant_name" class="lad-function"><a class="header" href="#monospacevariant_name"><code>Monospace.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="sansserifeq" class="lad-function"><a class="header" href="#sansserifeq"><code>SansSerif.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="sansserifnew" class="lad-function"><a class="header" href="#sansserifnew"><code>SansSerif.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::SansSerif&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::SansSerif&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="sansserifvariant_name" class="lad-function"><a class="header" href="#sansserifvariant_name"><code>SansSerif.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="serifeq" class="lad-function"><a class="header" href="#serifeq"><code>Serif.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="serifnew" class="lad-function"><a class="header" href="#serifnew"><code>Serif.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Serif&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::Serif&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="serifvariant_name" class="lad-function"><a class="header" href="#serifvariant_name"><code>Serif.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="systemuieq" class="lad-function"><a class="header" href="#systemuieq"><code>SystemUi.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="systemuinew" class="lad-function"><a class="header" href="#systemuinew"><code>SystemUi.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::SystemUi&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::SystemUi&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="systemuivariant_name" class="lad-function"><a class="header" href="#systemuivariant_name"><code>SystemUi.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="uimonospaceeq" class="lad-function"><a class="header" href="#uimonospaceeq"><code>UiMonospace.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="uimonospacenew" class="lad-function"><a class="header" href="#uimonospacenew"><code>UiMonospace.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::UiMonospace&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::UiMonospace&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="uimonospacevariant_name" class="lad-function"><a class="header" href="#uimonospacevariant_name"><code>UiMonospace.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="uiroundedeq" class="lad-function"><a class="header" href="#uiroundedeq"><code>UiRounded.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="uiroundednew" class="lad-function"><a class="header" href="#uiroundednew"><code>UiRounded.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::UiRounded&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::UiRounded&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="uiroundedvariant_name" class="lad-function"><a class="header" href="#uiroundedvariant_name"><code>UiRounded.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="uisansserifeq" class="lad-function"><a class="header" href="#uisansserifeq"><code>UiSansSerif.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="uisansserifnew" class="lad-function"><a class="header" href="#uisansserifnew"><code>UiSansSerif.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::UiSansSerif&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::UiSansSerif&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="uisansserifvariant_name" class="lad-function"><a class="header" href="#uisansserifvariant_name"><code>UiSansSerif.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="uiserifeq" class="lad-function"><a class="header" href="#uiserifeq"><code>UiSerif.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="uiserifnew" class="lad-function"><a class="header" href="#uiserifnew"><code>UiSerif.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::UiSerif&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./genericfontfamily.html">GenericFontFamily</a>::UiSerif&gt;) -&gt; <a href="./genericfontfamily.html">GenericFontFamily</a></p>
+</div>
+
+<h3 id="uiserifvariant_name" class="lad-function"><a class="header" href="#uiserifvariant_name"><code>UiSerif.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -226,9 +226,12 @@ assert_relative_eq!(rotation1 * Vec2::X, Vec2::Y);</code></pre>
 <tbody>
 <tr><td><a href="#degrees"><code>degrees</code></a></td><td>A counterclockwise rotation of <code>degrees</code> degrees.</td></tr>
 <tr><td><a href="#identity"><code>identity</code></a></td><td>The rotation that leaves everything unchanged.</td></tr>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
 <tr><td><a href="#radians"><code>radians</code></a></td><td>A counterclockwise rotation of <code>radians</code> radians.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
 <tr><td><a href="#turn_fraction"><code>turn_fraction</code></a></td><td>A counterclockwise rotation of <code>fraction</code> of a full turn, so <code>1.0</code> is a full turn.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -244,6 +247,14 @@ assert_relative_eq!(rotation1 * Vec2::X, Vec2::Y);</code></pre>
 </div>
 
 <p>The rotation that leaves everything unchanged.</p>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./rot2.html">Rot2</a>&gt;) -&gt; <a href="./rot2.html">Rot2</a></p>
@@ -263,12 +274,26 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 </div>
 
 <p>A counterclockwise rotation of <code>radians</code> radians.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
 <h3 id="turn_fraction" class="lad-function"><a class="header" href="#turn_fraction"><code>turn_fraction</code></a></h3>
 <div class="lad-signature">
 <p><strong>turn_fraction</strong>(fraction: <a href="./f32.html">f32</a>) -&gt; <a href="./rot2.html">Rot2</a></p>
 </div>
 
 <p>A counterclockwise rotation of <code>fraction</code> of a full turn, so <code>1.0</code> is a full turn.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="methods"><a class="header" href="#methods">Methods</a></h2>
 <div class="table-wrapper">
 <table>

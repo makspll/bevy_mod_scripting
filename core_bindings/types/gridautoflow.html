@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -212,10 +212,21 @@ This may cause items to appear out-of-order when doing so would fill in holes le
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./gridautoflow.html">GridAutoFlow</a>&gt;) -&gt; <a href="./gridautoflow.html">GridAutoFlow</a></p>
@@ -229,6 +240,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -236,31 +261,79 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#columneq"><code>Column.eq</code></a></td><td></td></tr>
 <tr><td><a href="#columnnew"><code>Column.new</code></a></td><td></td></tr>
+<tr><td><a href="#columnvariant_name"><code>Column.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#columndenseeq"><code>ColumnDense.eq</code></a></td><td></td></tr>
 <tr><td><a href="#columndensenew"><code>ColumnDense.new</code></a></td><td></td></tr>
+<tr><td><a href="#columndensevariant_name"><code>ColumnDense.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#roweq"><code>Row.eq</code></a></td><td></td></tr>
 <tr><td><a href="#rownew"><code>Row.new</code></a></td><td></td></tr>
+<tr><td><a href="#rowvariant_name"><code>Row.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#rowdenseeq"><code>RowDense.eq</code></a></td><td></td></tr>
 <tr><td><a href="#rowdensenew"><code>RowDense.new</code></a></td><td></td></tr>
+<tr><td><a href="#rowdensevariant_name"><code>RowDense.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="columneq" class="lad-function"><a class="header" href="#columneq"><code>Column.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="columnnew" class="lad-function"><a class="header" href="#columnnew"><code>Column.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gridautoflow.html">GridAutoFlow</a>::Column&gt;) -&gt; <a href="./gridautoflow.html">GridAutoFlow</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gridautoflow.html">GridAutoFlow</a>::Column&gt;) -&gt; <a href="./gridautoflow.html">GridAutoFlow</a></p>
+</div>
+
+<h3 id="columnvariant_name" class="lad-function"><a class="header" href="#columnvariant_name"><code>Column.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="columndenseeq" class="lad-function"><a class="header" href="#columndenseeq"><code>ColumnDense.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="columndensenew" class="lad-function"><a class="header" href="#columndensenew"><code>ColumnDense.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gridautoflow.html">GridAutoFlow</a>::ColumnDense&gt;) -&gt; <a href="./gridautoflow.html">GridAutoFlow</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gridautoflow.html">GridAutoFlow</a>::ColumnDense&gt;) -&gt; <a href="./gridautoflow.html">GridAutoFlow</a></p>
+</div>
+
+<h3 id="columndensevariant_name" class="lad-function"><a class="header" href="#columndensevariant_name"><code>ColumnDense.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="roweq" class="lad-function"><a class="header" href="#roweq"><code>Row.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="rownew" class="lad-function"><a class="header" href="#rownew"><code>Row.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gridautoflow.html">GridAutoFlow</a>::Row&gt;) -&gt; <a href="./gridautoflow.html">GridAutoFlow</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gridautoflow.html">GridAutoFlow</a>::Row&gt;) -&gt; <a href="./gridautoflow.html">GridAutoFlow</a></p>
+</div>
+
+<h3 id="rowvariant_name" class="lad-function"><a class="header" href="#rowvariant_name"><code>Row.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="rowdenseeq" class="lad-function"><a class="header" href="#rowdenseeq"><code>RowDense.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="rowdensenew" class="lad-function"><a class="header" href="#rowdensenew"><code>RowDense.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gridautoflow.html">GridAutoFlow</a>::RowDense&gt;) -&gt; <a href="./gridautoflow.html">GridAutoFlow</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gridautoflow.html">GridAutoFlow</a>::RowDense&gt;) -&gt; <a href="./gridautoflow.html">GridAutoFlow</a></p>
+</div>
+
+<h3 id="rowdensevariant_name" class="lad-function"><a class="header" href="#rowdensevariant_name"><code>RowDense.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

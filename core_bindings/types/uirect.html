@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -231,9 +231,12 @@
 <tr><td><a href="#all"><code>all</code></a></td><td>A rectangle with the same length on all four sides.</td></tr>
 <tr><td><a href="#axes"><code>axes</code></a></td><td>A rectangle with one length for the left and right sides and another for the top and bottom.</td></tr>
 <tr><td><a href="#horizontal"><code>horizontal</code></a></td><td>A rectangle with the length on its left and right sides only.</td></tr>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>A rectangle with a length for each of its left, right, top and bottom sides.</td></tr>
 <tr><td><a href="#percent"><code>percent</code></a></td><td>A rectangle with percentages of the parent for its left, right, top and bottom sides.</td></tr>
 <tr><td><a href="#px"><code>px</code></a></td><td>A rectangle with lengths in logical pixels for its left, right, top and bottom sides.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 <tr><td><a href="#vertical"><code>vertical</code></a></td><td>A rectangle with the length on its top and bottom sides only.</td></tr>
 <tr><td><a href="#zero"><code>zero</code></a></td><td>A rectangle with no space on any side.</td></tr>
 </tbody>
@@ -257,6 +260,14 @@
 </div>
 
 <p>A rectangle with the length on its left and right sides only.</p>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(left: <a href="./val.html">Val</a>, right: <a href="./val.html">Val</a>, top: <a href="./val.html">Val</a>, bottom: <a href="./val.html">Val</a>) -&gt; <a href="./uirect.html">UiRect</a></p>
@@ -275,6 +286,20 @@
 </div>
 
 <p>A rectangle with lengths in logical pixels for its left, right, top and bottom sides.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h3 id="vertical" class="lad-function"><a class="header" href="#vertical"><code>vertical</code></a></h3>
 <div class="lad-signature">
 <p><strong>vertical</strong>(value: <a href="./val.html">Val</a>) -&gt; <a href="./uirect.html">UiRect</a></p>

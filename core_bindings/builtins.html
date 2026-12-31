@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -186,7 +186,7 @@
                         <h1 id="builtins"><a class="header" href="#builtins">Builtins</a></h1>
 <div class="lad-page"></div>
 
-<p>The only globals of scripts. Everything else is imported from a namespace, see the namespace pages under Types, i.e. <code>import_namespace("bms").world</code>.</p>
+<p>The only globals of scripts. Everything else is imported from a namespace, see the namespace pages under Types, i.e. <code>import_namespace("bms.world")</code>.</p>
 <h2 id="functions"><a class="header" href="#functions">Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -202,7 +202,7 @@
 </div>
 <h3 id="export_namespace" class="lad-function"><a class="header" href="#export_namespace"><code>export_namespace</code></a></h3>
 <div class="lad-signature">
-<p><strong>export_namespace</strong>(name: <a href="./types/string.html">String</a>, callback: <a href="./types/string.html">String</a>, arg3: <a href="./types/string.html">String</a>)</p>
+<p><strong>export_namespace</strong>(namespace: <a href="./types/string.html">String</a>, name: <a href="./types/string.html">String</a>, callback: <a href="./types/string.html">String</a>)</p>
 </div>
 
 <p>Exports a callback of the calling script as a function in a script namespace, so that any script (in any language) can call it.</p>
@@ -215,23 +215,29 @@ import_namespace("script.game").spawn_enemy(5)
 </code></pre>
 <p><strong>Arguments</strong></p>
 <ul>
+<li><code>namespace</code>: the script namespace to export into, it must start with <code>script.</code>.</li>
 <li><code>name</code>: the name of the function within the namespace.</li>
 <li><code>callback</code>: the label of the callback of this script to export.</li>
 </ul>
 <p><strong>Returns</strong>: Nothing if the function was exported.</p>
 <h3 id="import_namespace" class="lad-function"><a class="header" href="#import_namespace"><code>import_namespace</code></a></h3>
 <div class="lad-signature">
-<p><strong>import_namespace</strong>(arg1: <a href="./types/string.html">String</a>) -&gt; <a href="./types/scriptvalue.html">ScriptValue</a></p>
+<p><strong>import_namespace</strong>(path: <a href="./types/string.html">String</a>) -&gt; <a href="./types/scriptvalue.html">ScriptValue</a></p>
 </div>
 
 <p>Imports a namespace, returning a table of the types, functions, values, events, system sets and exports in it by name.</p>
 <p>Bevy types with bindings live in a namespace per category (<code>math</code>, <code>ecs</code>, <code>transform</code>, <code>ui</code>, …), BMS’ own types and functions in <code>bms</code>,
-any other type in the namespace named after the crate defining it. Namespaces defined by scripts start with <code>script.</code>.</p>
-<pre><code class="language-lua">local bms = import_namespace("bms")
+the world’s functions in <code>bms.world</code>, any other type in the namespace named after the crate defining it. Namespaces defined by scripts
+start with <code>script.</code>.</p>
+<pre><code class="language-lua">local world = import_namespace("bms.world")
 local Vec3 = import_namespace("math").Vec3
-bms.world.spawn()
+world.spawn()
 </code></pre>
 <p>Fails with a list of similar namespaces if the namespace does not exist.</p>
+<p><strong>Arguments</strong></p>
+<ul>
+<li><code>path</code>: the name of the namespace to import.</li>
+</ul>
 <p><strong>Returns</strong>: a table of the contents of the namespace keyed by name.</p>
 <h3 id="register_callback" class="lad-function"><a class="header" href="#register_callback"><code>register_callback</code></a></h3>
 <div class="lad-signature">

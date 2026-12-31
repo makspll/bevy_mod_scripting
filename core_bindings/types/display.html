@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -209,10 +209,21 @@
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./display.html">Display</a>&gt;) -&gt; <a href="./display.html">Display</a></p>
@@ -226,6 +237,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -233,31 +258,79 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#blockeq"><code>Block.eq</code></a></td><td></td></tr>
 <tr><td><a href="#blocknew"><code>Block.new</code></a></td><td></td></tr>
+<tr><td><a href="#blockvariant_name"><code>Block.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#flexeq"><code>Flex.eq</code></a></td><td></td></tr>
 <tr><td><a href="#flexnew"><code>Flex.new</code></a></td><td></td></tr>
+<tr><td><a href="#flexvariant_name"><code>Flex.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#grideq"><code>Grid.eq</code></a></td><td></td></tr>
 <tr><td><a href="#gridnew"><code>Grid.new</code></a></td><td></td></tr>
+<tr><td><a href="#gridvariant_name"><code>Grid.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#noneeq"><code>None.eq</code></a></td><td></td></tr>
 <tr><td><a href="#nonenew"><code>None.new</code></a></td><td></td></tr>
+<tr><td><a href="#nonevariant_name"><code>None.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="blockeq" class="lad-function"><a class="header" href="#blockeq"><code>Block.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="blocknew" class="lad-function"><a class="header" href="#blocknew"><code>Block.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./display.html">Display</a>::Block&gt;) -&gt; <a href="./display.html">Display</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./display.html">Display</a>::Block&gt;) -&gt; <a href="./display.html">Display</a></p>
+</div>
+
+<h3 id="blockvariant_name" class="lad-function"><a class="header" href="#blockvariant_name"><code>Block.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="flexeq" class="lad-function"><a class="header" href="#flexeq"><code>Flex.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="flexnew" class="lad-function"><a class="header" href="#flexnew"><code>Flex.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./display.html">Display</a>::Flex&gt;) -&gt; <a href="./display.html">Display</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./display.html">Display</a>::Flex&gt;) -&gt; <a href="./display.html">Display</a></p>
+</div>
+
+<h3 id="flexvariant_name" class="lad-function"><a class="header" href="#flexvariant_name"><code>Flex.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="grideq" class="lad-function"><a class="header" href="#grideq"><code>Grid.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="gridnew" class="lad-function"><a class="header" href="#gridnew"><code>Grid.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./display.html">Display</a>::Grid&gt;) -&gt; <a href="./display.html">Display</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./display.html">Display</a>::Grid&gt;) -&gt; <a href="./display.html">Display</a></p>
+</div>
+
+<h3 id="gridvariant_name" class="lad-function"><a class="header" href="#gridvariant_name"><code>Grid.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="noneeq" class="lad-function"><a class="header" href="#noneeq"><code>None.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="nonenew" class="lad-function"><a class="header" href="#nonenew"><code>None.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./display.html">Display</a>::None&gt;) -&gt; <a href="./display.html">Display</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./display.html">Display</a>::None&gt;) -&gt; <a href="./display.html">Display</a></p>
+</div>
+
+<h3 id="nonevariant_name" class="lad-function"><a class="header" href="#nonevariant_name"><code>None.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

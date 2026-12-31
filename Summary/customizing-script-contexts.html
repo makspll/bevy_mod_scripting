@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -201,28 +201,115 @@
 <h2 id="context-initializers"><a class="header" href="#context-initializers">Context initializers</a></h2>
 <p>i.e. setting some globals for every Lua script:</p>
 <pre><code class="language-rust ignore">let plugin = LuaScriptingPlugin::default().add_context_initializer(|_attachment, context| {
-    let globals = context.globals();
-    for i in 0..10 {
-        globals.set(i, i).map_err(IntoInteropError::to_bms_error)?;
-    }
-    Ok(())
+    context.set_global("MAX_ENEMIES", 10)?;
+    context.set_function("double", |x: f64| x * 2.0)?;
+    context.exec("setup.lua", b"function is_full(count) return count &gt;= MAX_ENEMIES end")
 });
 
 app.add_plugins(plugin);</code></pre>
+<p>A Lua context is a <code>LuaVM</code>. Values are converted like those of <a href="./controlling-script-bindings.html">functions</a>: anything a function can return can be given to scripts, and anything it can take can be read, with <code>ScriptValue</code> for any value.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Method</th><th>Does</th></tr>
+</thead>
+<tbody>
+<tr><td><code>set_global(name, value)</code>, <code>global::&lt;T&gt;(name)</code></td><td>sets or reads a global, <code>()</code> removes it</td></tr>
+<tr><td><code>set_function(name, function)</code></td><td>gives scripts a Rust function. Unlike registered ones, it’s only in this context, and not in the docs</td></tr>
+<tr><td><code>call_global::&lt;T&gt;(name, args)</code></td><td>calls a global function, a tuple is several arguments</td></tr>
+<tr><td><code>exec(name, code)</code>, <code>eval::&lt;T&gt;(name, code)</code></td><td>runs Lua code, <code>eval</code> returns its result</td></tr>
+<tr><td><code>set_memory_limit(bytes)</code>, <code>used_memory()</code>, <code>collect_garbage()</code></td><td>the memory of Lua</td></tr>
+<tr><td><code>set_time_limit(duration)</code>, <code>set_interrupt(callback)</code></td><td>stops scripts which run for too long, see <a href="#cpu-time">CPU time</a></td></tr>
+</tbody>
+</table>
+</div>
 <h2 id="pre-handling-initializers"><a class="header" href="#pre-handling-initializers">Pre handling initializers</a></h2>
-<p>These receive the attachment of the script about to run, i.e. to expose its name:</p>
+<p>These receive the attachment of the script about to run, i.e. to give scripts on entities less memory:</p>
 <pre><code class="language-rust ignore">app.add_plugins(LuaScriptingPlugin::default().add_context_pre_handling_initializer(
     |attachment, context| {
-        let name = attachment.script().path().map(|p| p.to_string());
-        context
-            .globals()
-            .set("script_name", name)
-            .map_err(IntoInteropError::to_bms_error)?;
+        let is_on_entity = matches!(attachment, ScriptAttachment::EntityScript(..));
+        context.set_memory_limit(is_on_entity.then_some(1024 * 1024));
         Ok(())
     },
 ));</code></pre>
+<h2 id="sandboxing"><a class="header" href="#sandboxing">Sandboxing</a></h2>
+<p>Scripts can’t break memory safety, and only reach what they are given:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Lua</th><th>Rune</th></tr>
+</thead>
+<tbody>
+<tr><td>Files, processes, native modules</td><td>no, unless you allow it</td><td>no</td></tr>
+<tr><td>Loading code</td><td><code>load</code>, source code only</td><td>no</td></tr>
+<tr><td>The world</td><td>what the registered functions reach</td><td>the same</td></tr>
+<tr><td>Memory</td><td>unlimited, unless you call <code>set_memory_limit</code>. Functions from Rust can go over the limit</td><td>unlimited</td></tr>
+<tr><td>CPU</td><td>unlimited, unless you call <code>set_time_limit</code>: <code>while true do end</code> hangs the app</td><td>unlimited</td></tr>
+</tbody>
+</table>
+</div>
+<p>Of Lua’s own globals, scripts only get the ones in <code>LuaGlobals</code>. By default:</p>
+<ul>
+<li><code>_VERSION</code>, <code>assert</code>, <code>error</code>, <code>getmetatable</code>, <code>ipairs</code>, <code>next</code>, <code>pairs</code>, <code>pcall</code>, <code>print</code>, <code>rawequal</code>, <code>rawget</code>, <code>rawset</code>, <code>select</code>, <code>setmetatable</code> (without <code>__gc</code>), <code>tonumber</code>, <code>tostring</code>, <code>type</code>, <code>xpcall</code></li>
+<li>the libraries <code>coroutine</code>, <code>math</code>, <code>string</code>, <code>table</code>, and of <code>os</code> only <code>clock</code>, <code>date</code>, <code>difftime</code> and <code>time</code></li>
+<li>if the Lua version has them: <code>load</code>, <code>loadstring</code>, <code>rawlen</code>, <code>typeof</code>, <code>unpack</code>, and the libraries <code>bit</code>, <code>bit32</code>, <code>buffer</code>, <code>utf8</code> and <code>vector</code></li>
+</ul>
+<p>Take away or allow others in the plugin:</p>
+<pre><code class="language-rust ignore">let mut plugin = LuaScriptingPlugin::default();
+plugin.globals = plugin.globals.deny("load").deny("print");
+// SAFETY: all scripts of this app are trusted
+plugin.globals = unsafe { plugin.globals.allow("io") };</code></pre>
+<p><code>allow</code> is unsafe, as <code>io</code>, <code>debug</code>, <code>package</code> and others can be used to break memory safety. To take away a part of a library, use a context initializer: <code>context.exec("sandbox.lua", b"string.dump = nil")</code>.</p>
+<p>To use such globals without giving them to scripts, run your own code outside of the sandbox. It gets the globals of scripts, and then your arguments. What it returns is the result, i.e. a table as a struct with <code>#[derive(ScriptData)]</code>:</p>
+<pre><code class="language-rust ignore">LuaScriptingPlugin::default().add_context_initializer(|_attachment, context| {
+    let setup = br#"
+        local env, options = ...
+        env.LANGUAGE = os.getenv("LANG") or options.language
+        return { home = os.getenv("HOME") }
+    "#;
+    let options = HashMap::from([("language", "en")]);
+    // SAFETY: scripts get nothing they could break memory safety with
+    let paths: Paths = unsafe { context.exec_unsandboxed("setup.lua", setup, options) }?;
+    Ok(())
+});</code></pre>
+<p>This code has its own globals and its own copy of every library, so a script which replaces <code>string.format</code> only changes its own. The exception are functions you give to scripts, like <code>function env.f(s) .. end</code>: when a script calls them, strings have the methods of the script. Write <code>string.format(s)</code> rather than <code>s:format()</code> in those.</p>
+<p>Scripts sharing a <a href="./contexts.html">context</a> share its globals, so give scripts you don’t trust their own.</p>
+<h3 id="trusted-scripts"><a class="header" href="#trusted-scripts">Trusted scripts</a></h3>
+<p>If you trust every script, give them all of Lua:</p>
+<pre><code class="language-rust ignore">let mut plugin = LuaScriptingPlugin::default();
+// SAFETY: all scripts of this app are trusted
+plugin.globals = unsafe { LuaGlobals::unrestricted() };</code></pre>
+<p>Only <code>setmetatable</code> still rejects <code>__gc</code>, as Lua calls finalisers in the middle of Rust functions.</p>
+<h3 id="cpu-time"><a class="header" href="#cpu-time">CPU time</a></h3>
+<p>Scripts which run for too long can be stopped, with an error they can’t catch:</p>
+<pre><code class="language-rust ignore">LuaScriptingPlugin::default().add_context_initializer(|_attachment, context| {
+    // for each callback, and for loading the script
+    context.set_time_limit(Some(Duration::from_millis(5)));
+    context.set_memory_limit(Some(16 * 1024 * 1024));
+    Ok(())
+});</code></pre>
+<p><code>set_interrupt</code> takes a callback instead, which decides itself whether to stop the script.</p>
+<ul>
+<li>Scripts with a limit run slower, tight loops take up to 3 times as long. LuaJIT doesn’t compile them then, which can take over 25 times as long.</li>
+<li>Functions from Rust aren’t interrupted, and count towards the limit.</li>
+<li>Functions of Lua itself aren’t interrupted either. Most are fast, but a script can make some run forever, i.e. <code>string.rep("", 1e18)</code>.</li>
+</ul>
+<p>The default sandbox only keeps scripts from breaking memory safety. If they could also try to hang your app, enable the feature <code>lua_strict_sandbox</code>, which restricts the functions that can get around a time limit:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Function</th><th>With <code>lua_strict_sandbox</code></th></tr>
+</thead>
+<tbody>
+<tr><td><code>string.find</code>, <code>match</code>, <code>gmatch</code>, <code>gsub</code></td><td>an error if the pattern could take too long in a string this long. The more <code>*</code>, <code>+</code> and <code>-</code> it has, the shorter the string has to be. Luau can interrupt patterns, there this is only for plain text, and <code>string.split</code></td></tr>
+<tr><td><code>table.insert</code>, <code>remove</code>, <code>sort</code>, <code>concat</code></td><td>an error for tables with a <code>__len</code> (Lua 5.2 to 5.4)</td></tr>
+<tr><td><code>table.concat</code>, <code>move</code>, <code>insert</code></td><td>an error for ranges far larger than the table</td></tr>
+<tr><td><code>string.rep</code>, <code>table.sort</code></td><td>the same, but can’t run forever</td></tr>
+</tbody>
+</table>
+</div>
 <h2 id="runtime-initializers"><a class="header" href="#runtime-initializers">Runtime initializers</a></h2>
-<p>Some languages have a <code>runtime</code>, shared by all contexts, which is customized with <code>add_runtime_initializer(|runtime| { ... })</code>. Lua’s runtime type is <code>()</code>, as <code>mlua</code> has no separate runtime.</p>
+<p>Some languages have a <code>runtime</code>, shared by all contexts, which is customized with <code>add_runtime_initializer(|runtime| { ... })</code>. Lua’s runtime type is <code>()</code>, as each context has its own VM.</p>
 <h2 id="accessing-the-world"><a class="header" href="#accessing-the-world">Accessing the world</a></h2>
 <p>During initializers, the world is available through the <code>ThreadWorldContainer</code> thread local:</p>
 <pre><code class="language-rust ignore">LuaScriptingPlugin::default().add_context_initializer(|_attachment, _context| {

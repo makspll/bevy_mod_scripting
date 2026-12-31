@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -226,7 +226,7 @@ For such types use <a href="#bmsconstruct"><code>bms.construct</code></a>, which
 <pre><code class="language-rust ignore">app.add_plugins(BMSPlugin.set(ConstructorsPlugin {
     constructor_name: "create".into(),
 }));</code></pre>
-<p>The function is registered under the <code>StaticTypeRef</code> type, which is where functions available on all types are registered.</p>
+<p>The functions are the <code>Constructors</code> and <code>VariantConstructors</code> <a href="../Summary/controlling-script-bindings.html#function-groups">groups</a>, on every type and variant not opting out with <code>#[reflect(NoConstructor)]</code>.</p>
 <h2 id="enums"><a class="header" href="#enums">Enums</a></h2>
 <p>The following enum:</p>
 <pre><code class="language-rust ignore">pub enum MyEnum {
@@ -259,11 +259,11 @@ end
 <h3 id="variants-named-like-functions"><a class="header" href="#variants-named-like-functions">Variants named like functions</a></h3>
 <p>Functions on the type take priority over variants, so a variant named like a function cannot be accessed with <code>MyEnum.Name</code>.
 Use <code>world.get_enum_variant</code> to get at it in that case:</p>
-<pre><code class="language-lua">local world = import_namespace("bms").world
+<pre><code class="language-lua">local world = import_namespace("bms.world")
 local variant = world.get_enum_variant(import_namespace("my_game").MyEnum, "Name")
 </code></pre>
 <h2 id="bmsconstruct"><a class="header" href="#bmsconstruct"><code>bms.construct</code></a></h2>
-<p>The <code>bms.construct</code> function constructs types from a registration.
+<p>The <code>bms.construct</code> function constructs a type passed as itself.
 It works for every type, including those whose own <code>new</code> function shadows the shared one, and is useful if you only have the type as a value:</p>
 <pre><code class="language-lua">local bms = import_namespace("bms")
 local my_game = import_namespace("my_game") -- the crate defining the types

@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -223,11 +223,8 @@ Next, <a href="./managing-scripts.html">load and attach your first script</a>.</
 <tbody>
 <tr><td><code>core_functions</code></td><td>The core functions, i.e. <code>world</code> and the other ways to interact with Bevy via reflection</td></tr>
 <tr><td><code>bevy_&lt;crate&gt;_bindings</code></td><td>Bindings for a Bevy crate, i.e. <code>bevy_math_bindings</code>, <code>bevy_transform_bindings</code>. See the <code>[features]</code> of the <a href="https://github.com/makspll/bevy_mod_scripting/blob/main/Cargo.toml">Cargo manifest</a> for the full list</td></tr>
+<tr><td><code>lua_strict_sandbox</code></td><td>Restricts the functions of Lua which can get around a time limit, see <a href="./customizing-script-contexts.html#cpu-time">CPU time</a></td></tr>
 <tr><td><code>lua_language_server_files</code></td><td>Generates Lua language server definitions, see <a href="../ScriptTooling/introduction.html">Editor Support</a></td></tr>
-<tr><td><code>mlua_async</code></td><td>Enables <code>mlua/async</code></td></tr>
-<tr><td><code>mlua_serialize</code></td><td>Enables <code>mlua/serialize</code></td></tr>
-<tr><td><code>mlua_macros</code></td><td>Enables <code>mlua/macros</code></td></tr>
-<tr><td><code>unsafe_lua_modules</code></td><td>Allows loading native modules via <code>require</code> in Lua</td></tr>
 <tr><td><code>profile_with_tracy</code></td><td>Adds tracy profiling spans</td></tr>
 </tbody>
 </table>
@@ -248,7 +245,6 @@ Next, <a href="./managing-scripts.html">load and attach your first script</a>.</
 </tbody>
 </table>
 </div>
-<p><code>unsafe_lua_modules</code> loads native libraries at runtime, which iOS restricts.</p>
 
                     </main>
 

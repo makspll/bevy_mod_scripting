@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -227,10 +227,21 @@ It is also used in the <a href="./gamepad.html"><code>Gamepad</code></a> compone
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
@@ -244,6 +255,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -251,127 +276,367 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#ceq"><code>C.eq</code></a></td><td></td></tr>
 <tr><td><a href="#cnew"><code>C.new</code></a></td><td></td></tr>
+<tr><td><a href="#cvariant_name"><code>C.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#dpaddowneq"><code>DPadDown.eq</code></a></td><td></td></tr>
 <tr><td><a href="#dpaddownnew"><code>DPadDown.new</code></a></td><td></td></tr>
+<tr><td><a href="#dpaddownvariant_name"><code>DPadDown.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#dpadlefteq"><code>DPadLeft.eq</code></a></td><td></td></tr>
 <tr><td><a href="#dpadleftnew"><code>DPadLeft.new</code></a></td><td></td></tr>
+<tr><td><a href="#dpadleftvariant_name"><code>DPadLeft.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#dpadrighteq"><code>DPadRight.eq</code></a></td><td></td></tr>
 <tr><td><a href="#dpadrightnew"><code>DPadRight.new</code></a></td><td></td></tr>
+<tr><td><a href="#dpadrightvariant_name"><code>DPadRight.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#dpadupeq"><code>DPadUp.eq</code></a></td><td></td></tr>
 <tr><td><a href="#dpadupnew"><code>DPadUp.new</code></a></td><td></td></tr>
+<tr><td><a href="#dpadupvariant_name"><code>DPadUp.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#easteq"><code>East.eq</code></a></td><td></td></tr>
 <tr><td><a href="#eastnew"><code>East.new</code></a></td><td></td></tr>
+<tr><td><a href="#eastvariant_name"><code>East.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#leftthumbeq"><code>LeftThumb.eq</code></a></td><td></td></tr>
 <tr><td><a href="#leftthumbnew"><code>LeftThumb.new</code></a></td><td></td></tr>
+<tr><td><a href="#leftthumbvariant_name"><code>LeftThumb.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#lefttriggereq"><code>LeftTrigger.eq</code></a></td><td></td></tr>
 <tr><td><a href="#lefttriggernew"><code>LeftTrigger.new</code></a></td><td></td></tr>
+<tr><td><a href="#lefttriggervariant_name"><code>LeftTrigger.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#lefttrigger2eq"><code>LeftTrigger2.eq</code></a></td><td></td></tr>
 <tr><td><a href="#lefttrigger2new"><code>LeftTrigger2.new</code></a></td><td></td></tr>
+<tr><td><a href="#lefttrigger2variant_name"><code>LeftTrigger2.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#modeeq"><code>Mode.eq</code></a></td><td></td></tr>
 <tr><td><a href="#modenew"><code>Mode.new</code></a></td><td></td></tr>
+<tr><td><a href="#modevariant_name"><code>Mode.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#northeq"><code>North.eq</code></a></td><td></td></tr>
 <tr><td><a href="#northnew"><code>North.new</code></a></td><td></td></tr>
+<tr><td><a href="#northvariant_name"><code>North.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#othereq"><code>Other.eq</code></a></td><td></td></tr>
 <tr><td><a href="#othernew"><code>Other.new</code></a></td><td></td></tr>
+<tr><td><a href="#othervariant_name"><code>Other.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#rightthumbeq"><code>RightThumb.eq</code></a></td><td></td></tr>
 <tr><td><a href="#rightthumbnew"><code>RightThumb.new</code></a></td><td></td></tr>
+<tr><td><a href="#rightthumbvariant_name"><code>RightThumb.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#righttriggereq"><code>RightTrigger.eq</code></a></td><td></td></tr>
 <tr><td><a href="#righttriggernew"><code>RightTrigger.new</code></a></td><td></td></tr>
+<tr><td><a href="#righttriggervariant_name"><code>RightTrigger.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#righttrigger2eq"><code>RightTrigger2.eq</code></a></td><td></td></tr>
 <tr><td><a href="#righttrigger2new"><code>RightTrigger2.new</code></a></td><td></td></tr>
+<tr><td><a href="#righttrigger2variant_name"><code>RightTrigger2.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#selecteq"><code>Select.eq</code></a></td><td></td></tr>
 <tr><td><a href="#selectnew"><code>Select.new</code></a></td><td></td></tr>
+<tr><td><a href="#selectvariant_name"><code>Select.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#southeq"><code>South.eq</code></a></td><td></td></tr>
 <tr><td><a href="#southnew"><code>South.new</code></a></td><td></td></tr>
+<tr><td><a href="#southvariant_name"><code>South.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#starteq"><code>Start.eq</code></a></td><td></td></tr>
 <tr><td><a href="#startnew"><code>Start.new</code></a></td><td></td></tr>
+<tr><td><a href="#startvariant_name"><code>Start.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#westeq"><code>West.eq</code></a></td><td></td></tr>
 <tr><td><a href="#westnew"><code>West.new</code></a></td><td></td></tr>
+<tr><td><a href="#westvariant_name"><code>West.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#zeq"><code>Z.eq</code></a></td><td></td></tr>
 <tr><td><a href="#znew"><code>Z.new</code></a></td><td></td></tr>
+<tr><td><a href="#zvariant_name"><code>Z.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="ceq" class="lad-function"><a class="header" href="#ceq"><code>C.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="cnew" class="lad-function"><a class="header" href="#cnew"><code>C.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::C&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::C&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="cvariant_name" class="lad-function"><a class="header" href="#cvariant_name"><code>C.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="dpaddowneq" class="lad-function"><a class="header" href="#dpaddowneq"><code>DPadDown.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="dpaddownnew" class="lad-function"><a class="header" href="#dpaddownnew"><code>DPadDown.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::DPadDown&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::DPadDown&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="dpaddownvariant_name" class="lad-function"><a class="header" href="#dpaddownvariant_name"><code>DPadDown.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="dpadlefteq" class="lad-function"><a class="header" href="#dpadlefteq"><code>DPadLeft.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="dpadleftnew" class="lad-function"><a class="header" href="#dpadleftnew"><code>DPadLeft.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::DPadLeft&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::DPadLeft&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="dpadleftvariant_name" class="lad-function"><a class="header" href="#dpadleftvariant_name"><code>DPadLeft.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="dpadrighteq" class="lad-function"><a class="header" href="#dpadrighteq"><code>DPadRight.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="dpadrightnew" class="lad-function"><a class="header" href="#dpadrightnew"><code>DPadRight.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::DPadRight&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::DPadRight&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="dpadrightvariant_name" class="lad-function"><a class="header" href="#dpadrightvariant_name"><code>DPadRight.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="dpadupeq" class="lad-function"><a class="header" href="#dpadupeq"><code>DPadUp.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="dpadupnew" class="lad-function"><a class="header" href="#dpadupnew"><code>DPadUp.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::DPadUp&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::DPadUp&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="dpadupvariant_name" class="lad-function"><a class="header" href="#dpadupvariant_name"><code>DPadUp.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="easteq" class="lad-function"><a class="header" href="#easteq"><code>East.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="eastnew" class="lad-function"><a class="header" href="#eastnew"><code>East.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::East&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::East&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="eastvariant_name" class="lad-function"><a class="header" href="#eastvariant_name"><code>East.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="leftthumbeq" class="lad-function"><a class="header" href="#leftthumbeq"><code>LeftThumb.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="leftthumbnew" class="lad-function"><a class="header" href="#leftthumbnew"><code>LeftThumb.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::LeftThumb&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::LeftThumb&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="leftthumbvariant_name" class="lad-function"><a class="header" href="#leftthumbvariant_name"><code>LeftThumb.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="lefttriggereq" class="lad-function"><a class="header" href="#lefttriggereq"><code>LeftTrigger.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="lefttriggernew" class="lad-function"><a class="header" href="#lefttriggernew"><code>LeftTrigger.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::LeftTrigger&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::LeftTrigger&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="lefttriggervariant_name" class="lad-function"><a class="header" href="#lefttriggervariant_name"><code>LeftTrigger.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="lefttrigger2eq" class="lad-function"><a class="header" href="#lefttrigger2eq"><code>LeftTrigger2.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="lefttrigger2new" class="lad-function"><a class="header" href="#lefttrigger2new"><code>LeftTrigger2.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::LeftTrigger2&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::LeftTrigger2&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="lefttrigger2variant_name" class="lad-function"><a class="header" href="#lefttrigger2variant_name"><code>LeftTrigger2.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="modeeq" class="lad-function"><a class="header" href="#modeeq"><code>Mode.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="modenew" class="lad-function"><a class="header" href="#modenew"><code>Mode.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::Mode&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::Mode&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="modevariant_name" class="lad-function"><a class="header" href="#modevariant_name"><code>Mode.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="northeq" class="lad-function"><a class="header" href="#northeq"><code>North.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="northnew" class="lad-function"><a class="header" href="#northnew"><code>North.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::North&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::North&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="northvariant_name" class="lad-function"><a class="header" href="#northvariant_name"><code>North.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="othereq" class="lad-function"><a class="header" href="#othereq"><code>Other.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="othernew" class="lad-function"><a class="header" href="#othernew"><code>Other.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::Other&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::Other&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="othervariant_name" class="lad-function"><a class="header" href="#othervariant_name"><code>Other.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="rightthumbeq" class="lad-function"><a class="header" href="#rightthumbeq"><code>RightThumb.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="rightthumbnew" class="lad-function"><a class="header" href="#rightthumbnew"><code>RightThumb.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::RightThumb&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::RightThumb&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="rightthumbvariant_name" class="lad-function"><a class="header" href="#rightthumbvariant_name"><code>RightThumb.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="righttriggereq" class="lad-function"><a class="header" href="#righttriggereq"><code>RightTrigger.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="righttriggernew" class="lad-function"><a class="header" href="#righttriggernew"><code>RightTrigger.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::RightTrigger&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::RightTrigger&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="righttriggervariant_name" class="lad-function"><a class="header" href="#righttriggervariant_name"><code>RightTrigger.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="righttrigger2eq" class="lad-function"><a class="header" href="#righttrigger2eq"><code>RightTrigger2.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="righttrigger2new" class="lad-function"><a class="header" href="#righttrigger2new"><code>RightTrigger2.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::RightTrigger2&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::RightTrigger2&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="righttrigger2variant_name" class="lad-function"><a class="header" href="#righttrigger2variant_name"><code>RightTrigger2.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="selecteq" class="lad-function"><a class="header" href="#selecteq"><code>Select.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="selectnew" class="lad-function"><a class="header" href="#selectnew"><code>Select.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::Select&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::Select&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="selectvariant_name" class="lad-function"><a class="header" href="#selectvariant_name"><code>Select.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="southeq" class="lad-function"><a class="header" href="#southeq"><code>South.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="southnew" class="lad-function"><a class="header" href="#southnew"><code>South.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::South&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::South&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="southvariant_name" class="lad-function"><a class="header" href="#southvariant_name"><code>South.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="starteq" class="lad-function"><a class="header" href="#starteq"><code>Start.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="startnew" class="lad-function"><a class="header" href="#startnew"><code>Start.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::Start&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::Start&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="startvariant_name" class="lad-function"><a class="header" href="#startvariant_name"><code>Start.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="westeq" class="lad-function"><a class="header" href="#westeq"><code>West.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="westnew" class="lad-function"><a class="header" href="#westnew"><code>West.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::West&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::West&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="westvariant_name" class="lad-function"><a class="header" href="#westvariant_name"><code>West.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="zeq" class="lad-function"><a class="header" href="#zeq"><code>Z.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="znew" class="lad-function"><a class="header" href="#znew"><code>Z.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::Z&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./gamepadbutton.html">GamepadButton</a>::Z&gt;) -&gt; <a href="./gamepadbutton.html">GamepadButton</a></p>
+</div>
+
+<h3 id="zvariant_name" class="lad-function"><a class="header" href="#zvariant_name"><code>Z.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

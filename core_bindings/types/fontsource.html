@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -219,10 +219,21 @@ by calling <code>FontCx::get_family</code>.</p>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./fontsource.html">FontSource</a>&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
@@ -236,6 +247,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -243,37 +268,97 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#familieseq"><code>Families.eq</code></a></td><td></td></tr>
 <tr><td><a href="#familiesnew"><code>Families.new</code></a></td><td></td></tr>
+<tr><td><a href="#familiesvariant_name"><code>Families.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#familyeq"><code>Family.eq</code></a></td><td></td></tr>
 <tr><td><a href="#familynew"><code>Family.new</code></a></td><td></td></tr>
+<tr><td><a href="#familyvariant_name"><code>Family.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#genericeq"><code>Generic.eq</code></a></td><td></td></tr>
 <tr><td><a href="#genericnew"><code>Generic.new</code></a></td><td></td></tr>
+<tr><td><a href="#genericvariant_name"><code>Generic.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#handleeq"><code>Handle.eq</code></a></td><td></td></tr>
 <tr><td><a href="#handlenew"><code>Handle.new</code></a></td><td></td></tr>
+<tr><td><a href="#handlevariant_name"><code>Handle.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#listeq"><code>List.eq</code></a></td><td></td></tr>
 <tr><td><a href="#listnew"><code>List.new</code></a></td><td></td></tr>
+<tr><td><a href="#listvariant_name"><code>List.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="familieseq" class="lad-function"><a class="header" href="#familieseq"><code>Families.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="familiesnew" class="lad-function"><a class="header" href="#familiesnew"><code>Families.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./fontsource.html">FontSource</a>::Families&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./fontsource.html">FontSource</a>::Families&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
+</div>
+
+<h3 id="familiesvariant_name" class="lad-function"><a class="header" href="#familiesvariant_name"><code>Families.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="familyeq" class="lad-function"><a class="header" href="#familyeq"><code>Family.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="familynew" class="lad-function"><a class="header" href="#familynew"><code>Family.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./fontsource.html">FontSource</a>::Family&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./fontsource.html">FontSource</a>::Family&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
+</div>
+
+<h3 id="familyvariant_name" class="lad-function"><a class="header" href="#familyvariant_name"><code>Family.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="genericeq" class="lad-function"><a class="header" href="#genericeq"><code>Generic.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="genericnew" class="lad-function"><a class="header" href="#genericnew"><code>Generic.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./fontsource.html">FontSource</a>::Generic&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./fontsource.html">FontSource</a>::Generic&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
+</div>
+
+<h3 id="genericvariant_name" class="lad-function"><a class="header" href="#genericvariant_name"><code>Generic.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="handleeq" class="lad-function"><a class="header" href="#handleeq"><code>Handle.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="handlenew" class="lad-function"><a class="header" href="#handlenew"><code>Handle.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./fontsource.html">FontSource</a>::Handle&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./fontsource.html">FontSource</a>::Handle&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
+</div>
+
+<h3 id="handlevariant_name" class="lad-function"><a class="header" href="#handlevariant_name"><code>Handle.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="listeq" class="lad-function"><a class="header" href="#listeq"><code>List.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="listnew" class="lad-function"><a class="header" href="#listnew"><code>List.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./fontsource.html">FontSource</a>::List&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./fontsource.html">FontSource</a>::List&gt;) -&gt; <a href="./fontsource.html">FontSource</a></p>
+</div>
+
+<h3 id="listvariant_name" class="lad-function"><a class="header" href="#listvariant_name"><code>List.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

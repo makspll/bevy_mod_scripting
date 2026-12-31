@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -225,10 +225,21 @@ the start of the content stays visible.</p>
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
@@ -242,6 +253,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -249,85 +274,241 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#autoeq"><code>Auto.eq</code></a></td><td></td></tr>
 <tr><td><a href="#autonew"><code>Auto.new</code></a></td><td></td></tr>
+<tr><td><a href="#autovariant_name"><code>Auto.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#baselineeq"><code>Baseline.eq</code></a></td><td></td></tr>
 <tr><td><a href="#baselinenew"><code>Baseline.new</code></a></td><td></td></tr>
+<tr><td><a href="#baselinevariant_name"><code>Baseline.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#centereq"><code>Center.eq</code></a></td><td></td></tr>
 <tr><td><a href="#centernew"><code>Center.new</code></a></td><td></td></tr>
+<tr><td><a href="#centervariant_name"><code>Center.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#centersafeeq"><code>CenterSafe.eq</code></a></td><td></td></tr>
 <tr><td><a href="#centersafenew"><code>CenterSafe.new</code></a></td><td></td></tr>
+<tr><td><a href="#centersafevariant_name"><code>CenterSafe.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#endeq"><code>End.eq</code></a></td><td></td></tr>
 <tr><td><a href="#endnew"><code>End.new</code></a></td><td></td></tr>
+<tr><td><a href="#endvariant_name"><code>End.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#endsafeeq"><code>EndSafe.eq</code></a></td><td></td></tr>
 <tr><td><a href="#endsafenew"><code>EndSafe.new</code></a></td><td></td></tr>
+<tr><td><a href="#endsafevariant_name"><code>EndSafe.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#flexendeq"><code>FlexEnd.eq</code></a></td><td></td></tr>
 <tr><td><a href="#flexendnew"><code>FlexEnd.new</code></a></td><td></td></tr>
+<tr><td><a href="#flexendvariant_name"><code>FlexEnd.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#flexendsafeeq"><code>FlexEndSafe.eq</code></a></td><td></td></tr>
 <tr><td><a href="#flexendsafenew"><code>FlexEndSafe.new</code></a></td><td></td></tr>
+<tr><td><a href="#flexendsafevariant_name"><code>FlexEndSafe.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#flexstarteq"><code>FlexStart.eq</code></a></td><td></td></tr>
 <tr><td><a href="#flexstartnew"><code>FlexStart.new</code></a></td><td></td></tr>
+<tr><td><a href="#flexstartvariant_name"><code>FlexStart.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#flexstartsafeeq"><code>FlexStartSafe.eq</code></a></td><td></td></tr>
 <tr><td><a href="#flexstartsafenew"><code>FlexStartSafe.new</code></a></td><td></td></tr>
+<tr><td><a href="#flexstartsafevariant_name"><code>FlexStartSafe.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#starteq"><code>Start.eq</code></a></td><td></td></tr>
 <tr><td><a href="#startnew"><code>Start.new</code></a></td><td></td></tr>
+<tr><td><a href="#startvariant_name"><code>Start.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#startsafeeq"><code>StartSafe.eq</code></a></td><td></td></tr>
 <tr><td><a href="#startsafenew"><code>StartSafe.new</code></a></td><td></td></tr>
+<tr><td><a href="#startsafevariant_name"><code>StartSafe.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#stretcheq"><code>Stretch.eq</code></a></td><td></td></tr>
 <tr><td><a href="#stretchnew"><code>Stretch.new</code></a></td><td></td></tr>
+<tr><td><a href="#stretchvariant_name"><code>Stretch.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="autoeq" class="lad-function"><a class="header" href="#autoeq"><code>Auto.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="autonew" class="lad-function"><a class="header" href="#autonew"><code>Auto.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::Auto&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::Auto&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="autovariant_name" class="lad-function"><a class="header" href="#autovariant_name"><code>Auto.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="baselineeq" class="lad-function"><a class="header" href="#baselineeq"><code>Baseline.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="baselinenew" class="lad-function"><a class="header" href="#baselinenew"><code>Baseline.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::Baseline&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::Baseline&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="baselinevariant_name" class="lad-function"><a class="header" href="#baselinevariant_name"><code>Baseline.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="centereq" class="lad-function"><a class="header" href="#centereq"><code>Center.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="centernew" class="lad-function"><a class="header" href="#centernew"><code>Center.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::Center&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::Center&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="centervariant_name" class="lad-function"><a class="header" href="#centervariant_name"><code>Center.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="centersafeeq" class="lad-function"><a class="header" href="#centersafeeq"><code>CenterSafe.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="centersafenew" class="lad-function"><a class="header" href="#centersafenew"><code>CenterSafe.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::CenterSafe&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::CenterSafe&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="centersafevariant_name" class="lad-function"><a class="header" href="#centersafevariant_name"><code>CenterSafe.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="endeq" class="lad-function"><a class="header" href="#endeq"><code>End.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="endnew" class="lad-function"><a class="header" href="#endnew"><code>End.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::End&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::End&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="endvariant_name" class="lad-function"><a class="header" href="#endvariant_name"><code>End.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="endsafeeq" class="lad-function"><a class="header" href="#endsafeeq"><code>EndSafe.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="endsafenew" class="lad-function"><a class="header" href="#endsafenew"><code>EndSafe.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::EndSafe&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::EndSafe&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="endsafevariant_name" class="lad-function"><a class="header" href="#endsafevariant_name"><code>EndSafe.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="flexendeq" class="lad-function"><a class="header" href="#flexendeq"><code>FlexEnd.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="flexendnew" class="lad-function"><a class="header" href="#flexendnew"><code>FlexEnd.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::FlexEnd&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::FlexEnd&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="flexendvariant_name" class="lad-function"><a class="header" href="#flexendvariant_name"><code>FlexEnd.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="flexendsafeeq" class="lad-function"><a class="header" href="#flexendsafeeq"><code>FlexEndSafe.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="flexendsafenew" class="lad-function"><a class="header" href="#flexendsafenew"><code>FlexEndSafe.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::FlexEndSafe&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::FlexEndSafe&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="flexendsafevariant_name" class="lad-function"><a class="header" href="#flexendsafevariant_name"><code>FlexEndSafe.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="flexstarteq" class="lad-function"><a class="header" href="#flexstarteq"><code>FlexStart.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="flexstartnew" class="lad-function"><a class="header" href="#flexstartnew"><code>FlexStart.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::FlexStart&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::FlexStart&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="flexstartvariant_name" class="lad-function"><a class="header" href="#flexstartvariant_name"><code>FlexStart.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="flexstartsafeeq" class="lad-function"><a class="header" href="#flexstartsafeeq"><code>FlexStartSafe.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="flexstartsafenew" class="lad-function"><a class="header" href="#flexstartsafenew"><code>FlexStartSafe.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::FlexStartSafe&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::FlexStartSafe&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="flexstartsafevariant_name" class="lad-function"><a class="header" href="#flexstartsafevariant_name"><code>FlexStartSafe.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="starteq" class="lad-function"><a class="header" href="#starteq"><code>Start.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="startnew" class="lad-function"><a class="header" href="#startnew"><code>Start.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::Start&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::Start&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="startvariant_name" class="lad-function"><a class="header" href="#startvariant_name"><code>Start.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="startsafeeq" class="lad-function"><a class="header" href="#startsafeeq"><code>StartSafe.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="startsafenew" class="lad-function"><a class="header" href="#startsafenew"><code>StartSafe.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::StartSafe&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::StartSafe&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="startsafevariant_name" class="lad-function"><a class="header" href="#startsafevariant_name"><code>StartSafe.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="stretcheq" class="lad-function"><a class="header" href="#stretcheq"><code>Stretch.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="stretchnew" class="lad-function"><a class="header" href="#stretchnew"><code>Stretch.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::Stretch&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./alignself.html">AlignSelf</a>::Stretch&gt;) -&gt; <a href="./alignself.html">AlignSelf</a></p>
+</div>
+
+<h3 id="stretchvariant_name" class="lad-function"><a class="header" href="#stretchvariant_name"><code>Stretch.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

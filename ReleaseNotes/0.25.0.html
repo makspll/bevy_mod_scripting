@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -193,7 +193,7 @@
 struct SpawnOptions {
     name: String,
     speed: Option&lt;Speed&gt;,
-    on_death: Option&lt;FunctionOf&lt;fn(V&lt;Entity&gt;) -&gt; ()&gt;&gt;,
+    on_death: Option&lt;FunctionOf&lt;(V&lt;Entity&gt;,)&gt;&gt;,
 }
 
 #[derive(ScriptData)]
@@ -208,7 +208,7 @@ game.spawn({ speed = 2 })                         -- missing `name`
 game.spawn({ name = "goblin", sped = 2 })         -- no field `sped`
 </code></pre>
 <ul>
-<li><code>FunctionOf&lt;fn(A) -&gt; R&gt;</code>: a function, documented as <code>fun(arg1: A): R</code>, so the parameters of a callback written inline are typed.</li>
+<li><code>FunctionOf&lt;(A,), R&gt;</code>: a function, documented as <code>fun(arg1: A): R</code>, so the parameters of a callback written inline are typed.</li>
 <li><code>ByName&lt;E&gt;</code>: a unit variant of a reflected enum, passed by its name as in Rust and documented as the names, <code>"Slow" | "Fast"</code>.</li>
 <li><code>#[derive(ScriptData)]</code>: plain data, copied to and from scripts rather than referenced.
 <ul>
@@ -221,12 +221,44 @@ game.spawn({ name = "goblin", sped = 2 })         -- no field `sped`
 </ul>
 <p>See <a href="../Summary/controlling-script-bindings.html#typed-arguments">Typed arguments</a>.</p>
 <h2 id="typed-calls"><a class="header" href="#typed-calls">Typed calls</a></h2>
-<p>Functions read number and boolean arguments straight from the language’s values, and return them the same way, without converting them to <code>ScriptValue</code>s.</p>
+<p>Functions read their arguments straight from the language’s values, and write what they return the same way, without converting them to <code>ScriptValue</code>s. What a function needs to know about its types is resolved once, before the app starts.</p>
+<h2 id="new-lua-plugin"><a class="header" href="#new-lua-plugin">New Lua plugin</a></h2>
+<p>Rewritten without <code>mlua</code>, for all the same Lua versions:</p>
+<ul>
+<li>Scripts are sandboxed by default, <code>LuaGlobals</code> chooses what they can use, see <a href="../Summary/customizing-script-contexts.html#sandboxing">Sandboxing</a>.</li>
+<li><code>LuaVM::set_memory_limit</code> limits the memory of a script, and <code>LuaVM::set_time_limit</code> its <a href="../Summary/customizing-script-contexts.html#cpu-time">CPU time</a>. The feature <code>lua_strict_sandbox</code> restricts functions which could get around that.</li>
+<li>Errors which scripts don’t catch come with a traceback.</li>
+<li><code>pairs</code> works on references in every Lua version.</li>
+<li>Lua 5.4 uses its generational garbage collector, which keeps up with scripts making many references.</li>
+</ul>
+<h2 id="function-groups"><a class="header" href="#function-groups">Function groups</a></h2>
+<p>Functions can be shared by the values, types or enum variants you choose, by type data or a predicate, see <a href="../Summary/controlling-script-bindings.html#function-groups">Function groups</a>:</p>
+<pre><code class="language-rust ignore">pub enum AssetFunctions {}
+
+#[script_bindings(on_types(applies_to = ReflectAsset))]
+impl AssetFunctions {
+    fn load(ctxt: FunctionCallContext, asset_type: TypeOf&lt;TypeIndex, A&gt;, path: String) -&gt; Result&lt;ValueOf&lt;Handle&lt;A&gt;&gt;, InteropError&gt; { .. }
+}</code></pre>
+<h2 id="fields-with-custom-conversions"><a class="header" href="#fields-with-custom-conversions">Fields with custom conversions</a></h2>
+<p>Types registered with <code>AppReprRegistry</code> are values in fields too, not only as arguments, i.e. <code>rope.length = 5</code> for a <code>Meters(f32)</code>. See the <a href="https://github.com/makspll/bevy_mod_scripting/blob/main/examples/custom_conversions.rs">custom conversions example</a>.</p>
 <h2 id="other-changes"><a class="header" href="#other-changes">Other changes</a></h2>
 <ul>
-<li>Unions only try the types which could convert a value (<code>FromScript::could_convert</code>), instead of building an error for each type which can’t.</li>
+<li><code>Union</code> parameters can borrow, <code>Union&lt;R&lt;Quat&gt;, R&lt;Vec3&gt;&gt;</code> reads either in place.</li>
+<li>Passing a component where a resource is expected, or the other way around, is an error naming the type.</li>
 <li>Nested unions are documented as one union, <code>Union&lt;A, Union&lt;B, C&gt;&gt;</code> is <code>A | B | C</code>.</li>
 <li>In the Lua language server files, function types in unions and lists are parenthesized: <code>fun(): a | b</code> returns the union.</li>
+</ul>
+<h2 id="fixes"><a class="header" href="#fixes">Fixes</a></h2>
+<ul>
+<li>Modifying a script attached to several entities no longer hangs the app.</li>
+<li>Script systems calling each other’s scripts at the same time get an error instead of hanging the app.</li>
+<li>Scripts which failed to load are loaded again when they are attached again or their asset changes, see <code>Context::LoadFailed</code>.</li>
+<li>Callbacks a script registered are removed when it’s unloaded.</li>
+<li><code>schedule:get_system_by_name</code> prefers exact matches over partial ones.</li>
+<li>Adding a script system whose ordering is cyclic is an error in the script, instead of a panic when the schedule runs.</li>
+<li><code>import_namespace("bms").conditions</code> is there in script systems too, not only in callbacks.</li>
+<li>Query rows which can’t be read are errors, they used to be left out.</li>
+<li>Scripts with <code>.meta</code> files load as their own language when several languages are installed.</li>
 </ul>
 
                     </main>

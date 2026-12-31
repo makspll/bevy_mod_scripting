@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -189,59 +189,71 @@
 <p>Every <code>ScriptValue</code> variant needs a counterpart in the language, in both directions. Two of them are handles rather than data:</p>
 <ul>
 <li><code>ScriptValue::Reference</code>: a reference to a reflected value, usually a userdata/custom type wrapping <code>ReflectReference</code>.</li>
-<li><code>ScriptValue::Type</code>: a type itself, i.e. what scripts use to reach a type’s static members. It carries only a <code>TypeId</code> and never allocates.</li>
+<li><code>ScriptValue::Type</code> and <code>ScriptValue::Variant</code>: a type or a variant of an enum itself, i.e. what scripts use to reach static members. They carry only indices and never allocate.</li>
 </ul>
-<p>Every context gets the builtins as globals, nothing else: <code>bevy_mod_scripting_bindings::builtins::builtins()</code> (<code>import_namespace</code>, <code>export_namespace</code>) plus the language’s own <code>register_callback</code>:</p>
-<pre><code class="language-rust ignore">for (name, function) in builtins() {
-    context.globals().set(name, LuaScriptValue::from(ScriptValue::Function(function)))?;
+<p>Every context gets the builtins as globals (<code>import_namespace</code>, <code>export_namespace</code>), plus the language’s own <code>register_callback</code>, and nothing else:</p>
+<pre><code class="language-rust ignore">for (name, function) in script_schema.functions.in_scope(&amp;FunctionScope::Builtin) {
+    // make `function` callable, and set it as the global `name`
 }</code></pre>
 <p>Script handlers, loaders etc. must be implemented such that the <code>ThreadWorldContainer</code> is set for every interaction with script contexts, or anywhere else it might be needed.</p>
-<h2 id="typed-calls"><a class="header" href="#typed-calls">Typed calls</a></h2>
-<p>A language calls every function with <code>DynamicScriptFunction::call_with</code> (see <code>bevy_mod_scripting_bindings::native</code>), passing:</p>
-<ul>
-<li>an <code>ArgSource</code> over its own values: numbers and booleans as they are, and any argument converted to a <code>ScriptValue</code> (the slow path)</li>
-<li>a <code>ReturnSink</code>, which receives numbers, booleans or <code>ScriptValue</code>s</li>
-</ul>
-<p><code>DynamicScriptFunctionMut</code> converts into a <code>DynamicScriptFunction</code> (<code>.into()</code>), so both are called the same way.</p>
-<h2 id="dispatching-to-rust"><a class="header" href="#dispatching-to-rust">Dispatching to Rust</a></h2>
-<p>All lookup rules live in <code>bevy_mod_scripting_bindings::dispatch</code>; a language maps its operators and metamethods onto it, and converts the values:</p>
+<h2 id="calling-functions"><a class="header" href="#calling-functions">Calling functions</a></h2>
+<p>Every function is a <code>Callable</code>, called with a frame, a view of its arguments and a sink for what it returns:</p>
+<pre><code class="language-rust ignore">function.call(&amp;frame, &amp;args, &amp;mut sink)?;</code></pre>
+<p>Make the <code>Frame</code> with <code>ScriptSchema::frame(world, language)</code>. The language implements the rest over its own values, so nothing is converted to a <code>ScriptValue</code> on the way:</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Script operation</th><th><code>dispatch</code> function</th></tr>
+<tr><th>Trait</th><th>Implemented for</th></tr>
 </thead>
 <tbody>
-<tr><td><code>v.name</code>, <code>v[key]</code></td><td><code>index</code>, returns <code>Member::Method</code> or <code>Member::Static</code></td></tr>
-<tr><td><code>v.name = x</code></td><td><code>set_index</code></td></tr>
-<tr><td><code>Type.name</code> on a <code>ScriptValue::Type</code></td><td><code>static_index</code></td></tr>
-<tr><td><code>v + x</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>%</code>, <code>^</code>, <code>==</code>, <code>&lt;</code></td><td><code>binary</code> with the matching <code>ScriptOperatorNames</code> (dispatches to <code>add</code>, <code>sub</code>, <code>mul</code>, <code>div</code>, <code>rem</code>, <code>pow</code>, <code>eq</code>, <code>lt</code>)</td></tr>
-<tr><td><code>2 * v</code> (value on the right)</td><td><code>binary</code> too, which calls the operator’s reflected function (<code>mul</code>, <code>rsub</code>, …)</td></tr>
-<tr><td><code>-v</code></td><td><code>unary</code> with <code>Negation</code> (<code>neg</code>)</td></tr>
-<tr><td><code>#v</code></td><td><code>len</code> (lists directly, references through <code>len</code>)</td></tr>
-<tr><td>iteration</td><td><code>iter</code>, returns a function to call until it returns <code>ScriptValue::Unit</code></td></tr>
-<tr><td>printing</td><td><code>display</code> / <code>debug</code></td></tr>
+<tr><td><code>Args</code></td><td>the arguments of a call, lent one at a time as an <code>Arg</code></td></tr>
+<tr><td><code>ArgTable</code></td><td>a table (or list, object) passed as an argument</td></tr>
+<tr><td><code>ArgFunction</code></td><td>a function passed as an argument</td></tr>
+<tr><td><code>Sink</code></td><td>what a function returns</td></tr>
+<tr><td><code>Callable</code></td><td>the language’s own functions, when Rust keeps and calls them</td></tr>
 </tbody>
 </table>
 </div>
+<h2 id="dispatching-to-rust"><a class="header" href="#dispatching-to-rust">Dispatching to Rust</a></h2>
+<p>A language maps its operators and metamethods onto these:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Script operation</th><th>Rust</th></tr>
+</thead>
+<tbody>
+<tr><td><code>v.name</code>, <code>v[key]</code></td><td><code>index(frame, reference, key)</code>: an <code>Indexed::Function</code> is a method, an <code>Indexed::Value</code> is read with <code>frame.reprs()?.get(..)</code></td></tr>
+<tr><td><code>v.name = x</code></td><td><code>index</code>, then <code>frame.reprs()?.set(..)</code></td></tr>
+<tr><td><code>Type.name</code>, <code>Type.Variant.name</code></td><td><code>lookup</code>, see <a href="#static-members">static members</a></td></tr>
+<tr><td><code>v + x</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>%</code>, <code>^</code>, <code>==</code>, <code>&lt;</code>, <code>-v</code>, <code>#v</code></td><td>the value’s function named by <code>ScriptOperatorNames::script_function_name</code> (<code>add</code>, <code>sub</code>, <code>mul</code>, <code>div</code>, <code>rem</code>, <code>pow</code>, <code>eq</code>, <code>lt</code>, <code>neg</code>, <code>len</code>)</td></tr>
+<tr><td><code>2 * v</code> (value on the right)</td><td>the one named by <code>reflected_script_function_name</code> (<code>mul</code>, <code>rsub</code>, …), called with the operands swapped</td></tr>
+<tr><td>iteration</td><td>the value’s <code>iter</code>, which returns a function to call until it returns nothing</td></tr>
+<tr><td>printing</td><td>the value’s <code>display</code> / <code>debug</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>A value’s function is found with <code>lookup(script_schema, LookupOn::Value(type_index), name)</code>.</p>
 <h3 id="receivers"><a class="header" href="#receivers">Receivers</a></h3>
-<p><code>index</code> returns functions which are called on the indexed value as <code>Member::Method</code>, without the value bound to them. Delivering the receiver is the language’s job:</p>
+<p><code>index</code> returns methods without the value bound to them. Delivering the receiver is the language’s job:</p>
 <ul>
 <li>Lua passes it with its colon syntax, <code>v:length()</code>, so the function is returned as is.</li>
 <li>Rune has method syntax, but resolves <code>v.name</code> by a table fixed when its context is built, so every identifier in the script is registered when it is compiled (and <code>v["name"]</code> always works), see <code>bevy_mod_scripting_rune::types</code>. The receiver is passed to the function as the first argument.</li>
 </ul>
 <h3 id="static-members"><a class="header" href="#static-members">Static members</a></h3>
-<p><code>Type.name</code> resolves, in order, to:</p>
-<ol>
-<li>functions registered on the type itself</li>
-<li>functions shared by all types (registered on <code>StaticTypeRef</code>, i.e. the <code>new</code> constructor), with the type bound as their first argument by <code>DynamicScriptFunction::bind_to_type</code></li>
-<li>the type’s enum variants</li>
-</ol>
-<p>Types reach scripts in two forms, which resolve static members the same way:</p>
-<ul>
-<li><code>ScriptValue::Type</code>, i.e. <code>world</code> (<code>import_namespace("bms").world</code>), indexed with <code>dispatch::static_index</code></li>
-<li>type registrations, i.e. the entries of <code>import_namespace</code>, which are references and are indexed with <code>dispatch::index</code> like any other value</li>
-</ul>
-<p>Binding the type is done by BMS, so languages never handle <code>StaticTypeRef</code> arguments themselves.</p>
+<p>Every member lookup is one call, <code>lookup(schema, on, name)</code>, over tables flattened when the functions are frozen:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>on</code></th><th>finds, in order</th></tr>
+</thead>
+<tbody>
+<tr><td><code>LookupOn::Value(t)</code></td><td>the type’s own methods, then those of value groups</td></tr>
+<tr><td><code>LookupOn::Type(t)</code> (<code>ScriptValue::Type</code>)</td><td>the type’s own functions, its variants, then the functions of type groups</td></tr>
+<tr><td><code>LookupOn::Variant(v)</code> (<code>ScriptValue::Variant</code>)</td><td>the functions of variant groups</td></tr>
+</tbody>
+</table>
+</div>
+<p>A group function comes back as <code>ScriptMember::Shared { function, bound }</code>: call it with <code>call_bound(function, frame, bound, args, sink)</code>, which passes the type or variant as its first argument, so <code>Image.load(path)</code> and <code>Shape.Rect.new{}</code> are plain calls in the script.</p>
 
                     </main>
 

@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -253,7 +253,7 @@ Scripts which are still loading or unloading are skipped when targeting many scr
 <li>To stop callbacks from queueing each other endlessly, at most 1024 queued callbacks run in one go. Any beyond that run later, and an error is reported.</li>
 </ul>
 <h2 id="script-systems"><a class="header" href="#script-systems">Script systems</a></h2>
-<p>Script systems running in parallel with other systems (i.e. not marked <code>exclusive</code>) cannot use <code>bms.run_script_callback</code>, as another system might be running the target script at the same time.
+<p>Script systems running in parallel with other systems (i.e. not marked <code>exclusive</code>) cannot use <code>bms.run_script_callback</code>, nor call exported or stored functions of other scripts, as another system might be running the target script at the same time.
 Callbacks they queue run at the end of the frame instead, in the <code>ScriptingSystemSet::RunQueuedCallbacks</code> system set in the <code>Last</code> schedule.</p>
 <h2 id="limits"><a class="header" href="#limits">Limits</a></h2>
 <ul>

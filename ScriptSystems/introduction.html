@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -194,7 +194,7 @@
 <h2 id="schedules"><a class="header" href="#schedules">Schedules</a></h2>
 <p>Bevy doesn’t support reflecting schedules, so BMS rolls its own schedule registry resource: <code>AppScheduleRegistry</code>, which can be used to add any custom schedules you want to interact with. The default Bevy schedules will be pre-populated for you.</p>
 <p>Once you’ve registered your schedule you will be able to interact with it in scripts like below:</p>
-<pre><code class="language-lua">local world = import_namespace("bms").world
+<pre><code class="language-lua">local world = import_namespace("bms.world")
 local update_schedule = world.get_schedule_by_name("Update")
 local systems = update_schedule:systems()
 local system_with_name = update_schedule:get_system_by_name("my_system")
@@ -209,7 +209,7 @@ local system = bms.system_builder("my_system", attachment)
     :before(another_system)
 </code></pre>
 <p>This will let you call <code>world.add_system</code> like so:</p>
-<pre><code class="language-lua">local world = import_namespace("bms").world
+<pre><code class="language-lua">local world = import_namespace("bms.world")
 world.add_system(update_schedule,system)
 </code></pre>
 <h2 id="ordering-and-sets"><a class="header" href="#ordering-and-sets">Ordering and sets</a></h2>
@@ -245,7 +245,7 @@ builder:run_if(c.any_with_component(Enemy))
 The order in which those functions are called, will define the order in which arguments will be provided to the specified script callback.</p>
 <p>For example:</p>
 <pre><code class="language-lua">local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 bms.system_builder("my_system")
     :query(
         world.query()
@@ -258,12 +258,12 @@ bms.system_builder("my_system")
 </code></pre>
 <p>will create a system which calls the specified callback <code>my_system</code> with 2 arguments:</p>
 <ul>
-<li>The results of the query, each a list of the entity followed by the components in the order they were added: <code>{entity, a, b}</code></li>
-<li>The <code>ReflectReference</code> to <code>ResourceA</code></li>
+<li>The query, whose <code>iter</code> goes over its results: the entity, then the components in the order they were added. References to components are only made for the results you reach, so stopping early is cheap</li>
+<li>A reference to <code>ResourceA</code></li>
 </ul>
-<pre><code class="language-lua">function my_system(results, resource_a)
-    for _, result in ipairs(results) do
-        local entity, a, b = result[1], result[2], result[3]
+<pre><code class="language-lua">---@param query bms.SystemQuery
+function my_system(query, resource_a)
+    for entity, a, b in query:iter() do
     end
 end
 </code></pre>

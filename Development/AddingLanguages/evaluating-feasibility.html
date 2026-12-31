@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -197,7 +197,7 @@
     Function(Arc&lt;Fn(&amp;[Value]) -&gt; Value&gt;),
     // other variants
 }</code></pre>
-<p>This is fine, and can be integrated with BMS. Since an Fn function can be a closure capturing a <code>DynamicScriptFunction</code>. If there is no support for <code>FnMut</code> closures though, you might face issues in the implementation. Iterators in <code>bevy_mod_scripting_functions</code> for example use <code>DynamicScriptFunctionMut</code> which cannot work with <code>Fn</code> closures.</p>
+<p>This is fine, and can be integrated with BMS. Since an Fn function can be a closure capturing an <code>Arc&lt;dyn Callable&gt;</code>. Functions keeping state between calls, such as iterators, are called through <code>&amp;self</code> too: they hold their state behind a lock.</p>
 <p>Now let’s imagine instead another language with a similar enum, supports this type instead:</p>
 <pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {

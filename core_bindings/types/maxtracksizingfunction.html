@@ -38,10 +38,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-055e214a.js"></script>
+        <script src="../../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -217,10 +217,21 @@
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#namespace"><code>namespace</code></a></td><td>Retrieves the script namespace of the type, by default the name of the crate defining it.</td></tr>
 <tr><td><a href="#new"><code>new</code></a></td><td>Constructs a new instance of the type from a table of its fields.</td></tr>
+<tr><td><a href="#short_name"><code>short_name</code></a></td><td>Retrieves the short name of the type, i.e. <code>Transform</code>.</td></tr>
+<tr><td><a href="#type_name"><code>type_name</code></a></td><td>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="namespace" class="lad-function"><a class="header" href="#namespace"><code>namespace</code></a></h3>
+<div class="lad-signature">
+<p><strong>namespace</strong>() -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<p>Retrieves the script namespace of the type, by default the name of the crate defining it.
+Types in the root namespace have the empty string as namespace.</p>
+<p><strong>Returns</strong>: The namespace of the type.</p>
 <h3 id="new" class="lad-function"><a class="header" href="#new"><code>new</code></a></h3>
 <div class="lad-signature">
 <p><strong>new</strong>(payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
@@ -234,6 +245,20 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <li><code>payload</code>: The fields of the type, keyed by name or index, or a list of the fields in order.</li>
 </ul>
 <p><strong>Returns</strong>: The constructed value.</p>
+<h3 id="short_name" class="lad-function"><a class="header" href="#short_name"><code>short_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>short_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the short name of the type, i.e. <code>Transform</code>.</p>
+<p><strong>Returns</strong>: The short name of the type.</p>
+<h3 id="type_name" class="lad-function"><a class="header" href="#type_name"><code>type_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>type_name</strong>() -&gt; <a href="./str.html">str</a></p>
+</div>
+
+<p>Retrieves the full path of the type, i.e. <code>bevy_transform::components::transform::Transform</code>.</p>
+<p><strong>Returns</strong>: The full path of the type.</p>
 <h2 id="variant-functions"><a class="header" href="#variant-functions">Variant Functions</a></h2>
 <div class="table-wrapper">
 <table>
@@ -241,91 +266,259 @@ For enums use the <code>variant</code> key, or construct from a variant directly
 <tr><th>Name</th><th>Summary</th></tr>
 </thead>
 <tbody>
+<tr><td><a href="#autoeq"><code>Auto.eq</code></a></td><td></td></tr>
 <tr><td><a href="#autonew"><code>Auto.new</code></a></td><td></td></tr>
+<tr><td><a href="#autovariant_name"><code>Auto.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#emeq"><code>Em.eq</code></a></td><td></td></tr>
 <tr><td><a href="#emnew"><code>Em.new</code></a></td><td></td></tr>
+<tr><td><a href="#emvariant_name"><code>Em.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#fitcontentpercenteq"><code>FitContentPercent.eq</code></a></td><td></td></tr>
 <tr><td><a href="#fitcontentpercentnew"><code>FitContentPercent.new</code></a></td><td></td></tr>
+<tr><td><a href="#fitcontentpercentvariant_name"><code>FitContentPercent.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#fitcontentpxeq"><code>FitContentPx.eq</code></a></td><td></td></tr>
 <tr><td><a href="#fitcontentpxnew"><code>FitContentPx.new</code></a></td><td></td></tr>
+<tr><td><a href="#fitcontentpxvariant_name"><code>FitContentPx.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#fractioneq"><code>Fraction.eq</code></a></td><td></td></tr>
 <tr><td><a href="#fractionnew"><code>Fraction.new</code></a></td><td></td></tr>
+<tr><td><a href="#fractionvariant_name"><code>Fraction.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#maxcontenteq"><code>MaxContent.eq</code></a></td><td></td></tr>
 <tr><td><a href="#maxcontentnew"><code>MaxContent.new</code></a></td><td></td></tr>
+<tr><td><a href="#maxcontentvariant_name"><code>MaxContent.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#mincontenteq"><code>MinContent.eq</code></a></td><td></td></tr>
 <tr><td><a href="#mincontentnew"><code>MinContent.new</code></a></td><td></td></tr>
+<tr><td><a href="#mincontentvariant_name"><code>MinContent.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#percenteq"><code>Percent.eq</code></a></td><td></td></tr>
 <tr><td><a href="#percentnew"><code>Percent.new</code></a></td><td></td></tr>
+<tr><td><a href="#percentvariant_name"><code>Percent.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#pxeq"><code>Px.eq</code></a></td><td></td></tr>
 <tr><td><a href="#pxnew"><code>Px.new</code></a></td><td></td></tr>
+<tr><td><a href="#pxvariant_name"><code>Px.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#remeq"><code>Rem.eq</code></a></td><td></td></tr>
 <tr><td><a href="#remnew"><code>Rem.new</code></a></td><td></td></tr>
+<tr><td><a href="#remvariant_name"><code>Rem.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#vmaxeq"><code>VMax.eq</code></a></td><td></td></tr>
 <tr><td><a href="#vmaxnew"><code>VMax.new</code></a></td><td></td></tr>
+<tr><td><a href="#vmaxvariant_name"><code>VMax.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#vmineq"><code>VMin.eq</code></a></td><td></td></tr>
 <tr><td><a href="#vminnew"><code>VMin.new</code></a></td><td></td></tr>
+<tr><td><a href="#vminvariant_name"><code>VMin.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#vheq"><code>Vh.eq</code></a></td><td></td></tr>
 <tr><td><a href="#vhnew"><code>Vh.new</code></a></td><td></td></tr>
+<tr><td><a href="#vhvariant_name"><code>Vh.variant_name</code></a></td><td></td></tr>
+<tr><td><a href="#vweq"><code>Vw.eq</code></a></td><td></td></tr>
 <tr><td><a href="#vwnew"><code>Vw.new</code></a></td><td></td></tr>
+<tr><td><a href="#vwvariant_name"><code>Vw.variant_name</code></a></td><td></td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="autoeq" class="lad-function"><a class="header" href="#autoeq"><code>Auto.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
+</div>
+
 <h3 id="autonew" class="lad-function"><a class="header" href="#autonew"><code>Auto.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Auto&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Auto&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="autovariant_name" class="lad-function"><a class="header" href="#autovariant_name"><code>Auto.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="emeq" class="lad-function"><a class="header" href="#emeq"><code>Em.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="emnew" class="lad-function"><a class="header" href="#emnew"><code>Em.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Em&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Em&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="emvariant_name" class="lad-function"><a class="header" href="#emvariant_name"><code>Em.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="fitcontentpercenteq" class="lad-function"><a class="header" href="#fitcontentpercenteq"><code>FitContentPercent.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="fitcontentpercentnew" class="lad-function"><a class="header" href="#fitcontentpercentnew"><code>FitContentPercent.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::FitContentPercent&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::FitContentPercent&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="fitcontentpercentvariant_name" class="lad-function"><a class="header" href="#fitcontentpercentvariant_name"><code>FitContentPercent.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="fitcontentpxeq" class="lad-function"><a class="header" href="#fitcontentpxeq"><code>FitContentPx.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="fitcontentpxnew" class="lad-function"><a class="header" href="#fitcontentpxnew"><code>FitContentPx.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::FitContentPx&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::FitContentPx&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="fitcontentpxvariant_name" class="lad-function"><a class="header" href="#fitcontentpxvariant_name"><code>FitContentPx.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="fractioneq" class="lad-function"><a class="header" href="#fractioneq"><code>Fraction.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="fractionnew" class="lad-function"><a class="header" href="#fractionnew"><code>Fraction.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Fraction&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Fraction&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="fractionvariant_name" class="lad-function"><a class="header" href="#fractionvariant_name"><code>Fraction.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="maxcontenteq" class="lad-function"><a class="header" href="#maxcontenteq"><code>MaxContent.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="maxcontentnew" class="lad-function"><a class="header" href="#maxcontentnew"><code>MaxContent.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::MaxContent&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::MaxContent&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="maxcontentvariant_name" class="lad-function"><a class="header" href="#maxcontentvariant_name"><code>MaxContent.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="mincontenteq" class="lad-function"><a class="header" href="#mincontenteq"><code>MinContent.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="mincontentnew" class="lad-function"><a class="header" href="#mincontentnew"><code>MinContent.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::MinContent&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::MinContent&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="mincontentvariant_name" class="lad-function"><a class="header" href="#mincontentvariant_name"><code>MinContent.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="percenteq" class="lad-function"><a class="header" href="#percenteq"><code>Percent.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="percentnew" class="lad-function"><a class="header" href="#percentnew"><code>Percent.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Percent&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Percent&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="percentvariant_name" class="lad-function"><a class="header" href="#percentvariant_name"><code>Percent.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="pxeq" class="lad-function"><a class="header" href="#pxeq"><code>Px.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="pxnew" class="lad-function"><a class="header" href="#pxnew"><code>Px.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Px&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Px&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="pxvariant_name" class="lad-function"><a class="header" href="#pxvariant_name"><code>Px.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="remeq" class="lad-function"><a class="header" href="#remeq"><code>Rem.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="remnew" class="lad-function"><a class="header" href="#remnew"><code>Rem.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Rem&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Rem&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="remvariant_name" class="lad-function"><a class="header" href="#remvariant_name"><code>Rem.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="vmaxeq" class="lad-function"><a class="header" href="#vmaxeq"><code>VMax.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="vmaxnew" class="lad-function"><a class="header" href="#vmaxnew"><code>VMax.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::VMax&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::VMax&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="vmaxvariant_name" class="lad-function"><a class="header" href="#vmaxvariant_name"><code>VMax.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="vmineq" class="lad-function"><a class="header" href="#vmineq"><code>VMin.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="vminnew" class="lad-function"><a class="header" href="#vminnew"><code>VMin.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::VMin&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::VMin&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="vminvariant_name" class="lad-function"><a class="header" href="#vminvariant_name"><code>VMin.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="vheq" class="lad-function"><a class="header" href="#vheq"><code>Vh.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="vhnew" class="lad-function"><a class="header" href="#vhnew"><code>Vh.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Vh&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Vh&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="vhvariant_name" class="lad-function"><a class="header" href="#vhvariant_name"><code>Vh.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
+</div>
+
+<h3 id="vweq" class="lad-function"><a class="header" href="#vweq"><code>Vw.eq</code></a></h3>
+<div class="lad-signature">
+<p><strong>eq</strong>(variant: <a href="./variant.html">Variant</a>, other: <a href="./scriptvalue.html">ScriptValue</a>) -&gt; <a href="./bool.html">bool</a></p>
 </div>
 
 <h3 id="vwnew" class="lad-function"><a class="header" href="#vwnew"><code>Vw.new</code></a></h3>
 <div class="lad-signature">
-<p><strong>new</strong>(variant: <a href="./enumvariantref.html">EnumVariantRef</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Vw&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+<p><strong>new</strong>(variant: <a href="./variant.html">Variant</a>, payload: Fields&lt;<a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a>::Vw&gt;) -&gt; <a href="./maxtracksizingfunction.html">MaxTrackSizingFunction</a></p>
+</div>
+
+<h3 id="vwvariant_name" class="lad-function"><a class="header" href="#vwvariant_name"><code>Vw.variant_name</code></a></h3>
+<div class="lad-signature">
+<p><strong>variant_name</strong>(variant: <a href="./variant.html">Variant</a>) -&gt; <a href="./string.html">String</a></p>
 </div>
 
 

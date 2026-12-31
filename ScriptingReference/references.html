@@ -38,10 +38,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-82eeba3e.js";
+            window.path_to_searchindex_js = "../searchindex-2cf69278.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-055e214a.js"></script>
+        <script src="../toc-7e17b1a7.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -194,13 +194,13 @@
 <tr><td>Component</td><td>A component of an entity</td><td><code>world.get_component</code>, queries</td><td>The component is removed or the entity despawned</td></tr>
 <tr><td>Resource</td><td>A resource</td><td><code>world.get_resource</code>, script system parameters</td><td>The resource is removed</td></tr>
 <tr><td>Allocation</td><td>A value BMS owns for scripts</td><td><code>Type.new</code>, <code>:clone()</code>, values returned by functions</td><td>Kept alive as long as any reference to it is</td></tr>
-<tr><td>Asset</td><td>An asset in <code>Assets&lt;T&gt;</code>, by handle</td><td><code>Type.get_asset</code>, <code>world.get_asset</code></td><td>The asset is removed</td></tr>
+<tr><td>Asset</td><td>An asset in <code>Assets&lt;T&gt;</code>, by handle</td><td><code>Type.get_asset</code></td><td>The asset is removed</td></tr>
 </tbody>
 </table>
 </div>
 <p>Accessing a field extends the path, so the result still points into the same value:</p>
 <pre><code class="language-lua">local bms = import_namespace("bms")
-local world = bms.world
+local world = import_namespace("bms.world")
 local Transform = import_namespace("transform").Transform
 
 local transform = assert(world.get_component(assert(bms.current_entity()), Transform))
@@ -212,7 +212,7 @@ copy.translation.x = 0             -- the component keeps 5
 <p>Access is checked when a reference is used, not when it is made: a reference to a removed component fails with an error, and so does writing a value something else is reading at the same time, i.e. inside a query iteration. Script systems can only access what they declared, and assets, whose access is checked for all assets at once, only from exclusive script systems.</p>
 <h2 id="assets"><a class="header" href="#assets">Assets</a></h2>
 <p>Handles are plain values (allocations holding a <code>Handle&lt;T&gt;</code>), and asset references point into the <code>Assets&lt;T&gt;</code> resource through one:</p>
-<pre><code class="language-lua">local world = import_namespace("bms").world
+<pre><code class="language-lua">local world = import_namespace("bms.world")
 local Image = import_namespace("render").Image
 
 local handle = Image.load("textures/icon.png")  -- a Handle&lt;Image&gt;, loading in the background
@@ -226,17 +226,17 @@ end
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
 <p>For now, reading or writing through an asset reference needs exclusive access to the whole world: Bevy’s <code>ReflectAsset</code> only reaches assets through the world as a whole, not through the <code>Assets&lt;T&gt;</code> resource alone. Asset access therefore conflicts with any other access held at the same time (i.e. inside a query iteration), and isn’t possible in non-exclusive script systems.</p>
 </blockquote>
-<p>Every asset type has <code>load</code>, <code>add_asset</code> and <code>get_asset</code>, and <code>world</code> has the same operations taking the asset type, plus <code>is_loaded</code>, <code>load_state</code> and <code>asset_path</code> for any handle. They are listed with their types in <a href="../core_bindings/types/world.html">Core Bindings</a>. An asset type needs <code>app.register_asset_reflect::&lt;T&gt;()</code> to be usable from scripts.</p>
+<p>Every asset type has <code>load</code>, <code>add_asset</code>, <code>get_asset</code> and <code>has_asset</code>, and <code>world</code> has <code>is_loaded</code>, <code>load_state</code> and <code>asset_path</code> for any handle. They are listed with their types in <a href="../core_bindings/types/world.html">Core Bindings</a>. An asset type needs <code>app.register_asset_reflect::&lt;T&gt;()</code> to be usable from scripts.</p>
 <h2 id="references-in-rust"><a class="header" href="#references-in-rust">References in Rust</a></h2>
-<p>Binding signatures choose how they receive references: <code>R&lt;T&gt;</code> borrows, <code>M&lt;T&gt;</code> borrows mutably, <code>V&lt;T&gt;</code> copies the value out, see <a href="../Summary/controlling-script-bindings.html#dynamic-functions">Controlling Script Bindings</a>. Return a <code>ReflectReference</code> to give scripts a reference, i.e. <code>ReflectReference::new_allocated(value)</code>.</p>
+<p>Binding signatures choose how they receive references: <code>R&lt;T&gt;</code> borrows, <code>M&lt;T&gt;</code> borrows mutably, <code>V&lt;T&gt;</code> copies the value out, see <a href="../Summary/controlling-script-bindings.html#dynamic-functions">Controlling Script Bindings</a>. Return a <code>ReflectReference</code> to give scripts a reference, i.e. <code>ReflectReference::allocated(value, ctxt.schema()?)</code>.</p>
 <p>For references whose type matters only to the docs, use <code>ValueOf&lt;T&gt;</code>: a <code>ReflectReference</code> at runtime, documented as <code>T</code>. Combined with the <code>A</code> <a href="../Summary/controlling-script-bindings.html#generics">marker</a> for a generic parameter, a function can take the handle of any asset type, and still show up as taking a <code>Handle&lt;A&gt;</code> in the docs and the Lua language server files:</p>
 <pre><code class="language-rust ignore">use bevy_mod_scripting::bindings::function::generics::{A, ValueOf};
 
-#[script_bindings(remote, namespace = "my_game")]
-impl NamespaceMembers {
-    /// Works with the handles `Image.load`, `world.load_asset` and others return.
+#[script_bindings(in_namespace = "my_game")]
+impl MyGameFunctions {
+    /// Works with the handles `Image.load`, `Image.add_asset` and others return.
     fn asset_id(ctxt: FunctionCallContext, handle: ValueOf&lt;Handle&lt;A&gt;&gt;) -&gt; Result&lt;String, InteropError&gt; {
-        let untyped: UntypedHandle = handle.try_untyped_asset_handle(ctxt.world()?)?;
+        let untyped: UntypedHandle = ctxt.asset_handle(&amp;handle.into_inner())?;
         Ok(untyped.id().to_string())
     }
 
@@ -245,7 +245,9 @@ impl NamespaceMembers {
         let world = ctxt.world()?;
         // `Icons` is a resource of your game, holding `Handle&lt;Image&gt;`s
         let handle = world.with_resource(|icons: &amp;Icons| icons.default.clone().untyped())?;
-        ReflectReference::new_asset_ref(handle, TypeId::of::&lt;Image&gt;(), world).map(ValueOf::new)
+        // SAFETY: it's a handle to an `Image`
+        let image = unsafe { ReflectReference::asset_by_id(handle, TypeId::of::&lt;Image&gt;(), ctxt.schema()?) }?;
+        Ok(ValueOf::new(image))
     }
 }</code></pre>
 <p>For a handle of one asset type, take <code>ValueOf&lt;Handle&lt;Image&gt;&gt;</code>. <code>V&lt;Handle&lt;Image&gt;&gt;</code> works too, but copies the handle out first.</p>
