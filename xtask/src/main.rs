@@ -2331,11 +2331,15 @@ impl Xtasks {
         // windows irm https://bencher.dev/download/install-cli.ps1 | iex
         if wants(InitTool::Bencher) {
             // no `--force`: with the cargo bin directory cached this is a no-op unless upstream changed
+            // stable rather than our pinned toolchain, which can be older than what upstream needs
             run_system_command(
                 &app_settings,
-                "cargo",
+                "rustup",
                 "Failed to install bencher",
                 vec![
+                    "run",
+                    "stable",
+                    "cargo",
                     "install",
                     "--git",
                     "https://github.com/bencherdev/bencher",

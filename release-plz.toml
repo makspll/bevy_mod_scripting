@@ -4,6 +4,9 @@
 # release-plz < 0.3.163 silently ignored this failure, newer versions abort the release PR with it.
 # see https://github.com/release-plz/release-plz/issues/2291
 semver_check = false
+# only publish when a release PR is merged. Otherwise every push publishes the crates missing from crates.io, and new
+# crates fail to build against the published versions of the crates they depend on
+release_always = false
 dependencies_update = false
 publish_timeout = "30m"
 # only the top level CHANGELOG.md is maintained, see `changelog_include` on `bevy_mod_scripting`
