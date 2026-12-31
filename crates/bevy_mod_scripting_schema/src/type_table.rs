@@ -21,7 +21,7 @@ pub struct TypeTable {
     pub type_name: Symbol,
     /// Fields, variants and methods, sorted by key. Scripts index them alike (`r.foo`), so one search answers what a key
     /// is; where names clash, the table keeps methods over variants over fields. Operators are methods named after
-    /// them, as script functions are today.
+    /// them.
     pub members: Box<[(MemberKey, Member)]>,
     /// Present when the type's fields can be reached by offset
     pub layout: Option<TypeLayout>,
@@ -33,7 +33,7 @@ pub struct TypeTable {
     pub assets_component_id: Option<ComponentId>,
     /// Finds a key's position in `members`, rebuilt by [`Schema::insert_type_table`](crate::Schema::insert_type_table)
     pub(crate) member_slots: MemberSlots,
-    /// Set true for enums who have a correct layout set in [`Self::layout`], togethere with correct per-member offset data
+    /// See [`TypeTable::supports_tag_operations`]
     pub(crate) supports_tag_operations: bool,
 }
 
@@ -414,7 +414,8 @@ impl TypeTable {
         }
     }
 
-    /// True for enums which have correct layout information set and can have its tag bytes read/written using this information safely
+    /// Whether the type is an enum whose tag can be read and written in a value's bytes: [`TypeTable::layout`] has its
+    /// variants' tags, and their fields have offsets.
     #[inline]
     pub fn supports_tag_operations(&self) -> bool {
         self.supports_tag_operations

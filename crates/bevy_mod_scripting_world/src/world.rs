@@ -1,9 +1,5 @@
-//! # Motivation
-//!
-//! Traits and structs needed to support the creation of bindings for scripting languages.
-//! reflection gives us access to `dyn PartialReflect` objects via their type name,
-//! Scripting languages only really support `Clone` objects so if we want to support references,
-//! we need wrapper types which have owned and ref variants.
+//! The world as scripts reach it: [`WorldAccessGuard`] claims every access when it's made, since scripts can't be
+//! borrow checked.
 
 use crate::{AccessByteSet, AccessMap, ArchetypeFilter, WorldAccessRange};
 

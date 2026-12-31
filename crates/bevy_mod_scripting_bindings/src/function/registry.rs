@@ -35,8 +35,9 @@ impl Default for AppReprRegistry {
     }
 }
 
-/// What scripts see of the app, built once when the scripting plugins finish: the schema of every reflected type,
-/// how values cross into scripts, and the functions, resolved against the schema.
+/// What scripts see of the app: the schema of every reflected type, how values cross into scripts, and the functions,
+/// resolved against the schema. Built once by [`Self::freeze`], in the `FreezeScriptSchema` schedule, before every other
+/// startup schedule.
 #[derive(Resource, Clone)]
 pub struct ScriptSchema {
     /// Every reflected type's table

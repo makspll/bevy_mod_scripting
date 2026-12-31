@@ -16,9 +16,7 @@ use crate::{
 ///
 /// Append-only: a table never changes once final, so what was resolved against it (a [`Place`](crate::Place)) stays
 /// valid. A new version of a type (a script type declared again) is a new table, at a new index.
-///
-/// Open decision: how the hot path reaches it (a lock-free snapshot swapped on registration, a `RwLock` like the
-/// `TypeRegistry`, or owned by the world and passed in with each call).
+/// Built once when the app starts, then shared behind an `Arc`, so calls read it without a lock.
 #[derive(Debug)]
 pub struct Schema {
     id: SchemaId,
