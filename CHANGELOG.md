@@ -7,6 +7,131 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0](https://github.com/makspll/bevy_mod_scripting/compare/v0.24.0...v0.25.0) - 2026-12-31
+
+### Added
+
+- [**breaking**] Split bindings crate into `call`, `value` and `reference`, remove `ScriptValue` fallbacks in the call protocol, use mlua-sys only, and improve perf 2x ([#812](https://github.com/makspll/bevy_mod_scripting/pull/812))
+- add measured layout source to schema crate, and wire up new step reflection machinery ([#811](https://github.com/makspll/bevy_mod_scripting/pull/811))
+- Add registry for ffi type layouts in schema crate ([#810](https://github.com/makspll/bevy_mod_scripting/pull/810))
+- bevy type overlays (bevy_mod_scripting_ffi) ([#784](https://github.com/makspll/bevy_mod_scripting/pull/784))
+- niche enum overlays (bevy_mod_scripting_ffi) ([#783](https://github.com/makspll/bevy_mod_scripting/pull/783))
+- enum overlays (bevy_mod_scripting_ffi) ([#781](https://github.com/makspll/bevy_mod_scripting/pull/781))
+- C overlays over foreign types (bevy_mod_scripting_ffi) ([#778](https://github.com/makspll/bevy_mod_scripting/pull/778))
+- engine scenario benchmarks ([#773](https://github.com/makspll/bevy_mod_scripting/pull/773))
+- LuaJIT FFI for math natives ([#767](https://github.com/makspll/bevy_mod_scripting/pull/767))
+- [**breaking**] typed script arguments: functions, names and plain data (ScriptData) ([#736](https://github.com/makspll/bevy_mod_scripting/pull/736))
+- [**breaking**] remove the Rhai backend, add a Rune backend ([#640](https://github.com/makspll/bevy_mod_scripting/pull/640))
+- Bevy 0.20 ([#554](https://github.com/makspll/bevy_mod_scripting/pull/554))
+- [**breaking**] bevy 0.18 ([#507](https://github.com/makspll/bevy_mod_scripting/pull/507))
+- Don't panic! ([#216](https://github.com/makspll/bevy_mod_scripting/pull/216))
+- Improvements to BMS in multi-language context ([#194](https://github.com/makspll/bevy_mod_scripting/pull/194))
+- complete plugin re-write
+
+### Changed
+
+- changed readme.md
+- changed readme.md
+- changed readme.md
+- changed readme.md
+- changed readme.md
+- changed readme.md
+- changed readme.md
+- changed readme.md
+- changed readme.md
+- changed readme.md
+- changed readme.md
+- changed readme.md
+
+### Fixed
+
+- restore query:iter(), removed with the LuaJIT FFI revert ([#786](https://github.com/makspll/bevy_mod_scripting/pull/786))
+- sync bencher plots after every benchmark job published ([#774](https://github.com/makspll/bevy_mod_scripting/pull/774))
+- stay under bencher's plot limit ([#768](https://github.com/makspll/bevy_mod_scripting/pull/768))
+- bencher-migrate archives PR-only new names instead of deleting them ([#752](https://github.com/makspll/bevy_mod_scripting/pull/752))
+- *(xtask)* bencher-migrate deletes new names published only by PR runs ([#751](https://github.com/makspll/bevy_mod_scripting/pull/751))
+- bump `bevy` to 0.15.1 ([#241](https://github.com/makspll/bevy_mod_scripting/pull/241))
+- Added new version to readme.md ([#164](https://github.com/makspll/bevy_mod_scripting/pull/164))
+- fix doctests
+- fix link and add changelog entry
+- fix tealr versions and add reccomended install command
+- fixed doctests
+- fixed examples
+- fixed examples
+- fix doctests
+- fixed doctests
+
+### Other
+
+- create bevy_mod_scripting_schema
+- Update main.rs
+- native handles to components ([#749](https://github.com/makspll/bevy_mod_scripting/pull/749))
+- fields of references are found from type info ([#748](https://github.com/makspll/bevy_mod_scripting/pull/748))
+- unary operators of references without ScriptValues ([#746](https://github.com/makspll/bevy_mod_scripting/pull/746))
+- typed calls for every function, native math values in Lua and Rune ([#742](https://github.com/makspll/bevy_mod_scripting/pull/742))
+- hand script functions back to their language without a Rust round trip ([#740](https://github.com/makspll/bevy_mod_scripting/pull/740))
+- read Lua values straight off the stack ([#720](https://github.com/makspll/bevy_mod_scripting/pull/720))
+- convert Lua tables to script values in one pass ([#717](https://github.com/makspll/bevy_mod_scripting/pull/717))
+- Bevy 0.15 Support ([#141](https://github.com/makspll/bevy_mod_scripting/pull/141))
+- Migrate to bevy 0.14 ([#127](https://github.com/makspll/bevy_mod_scripting/pull/127))
+- Fix Broken Example ([#123](https://github.com/makspll/bevy_mod_scripting/pull/123))
+- Proxy derive macros, rustc plugin codegen, safety improvements ([#67](https://github.com/makspll/bevy_mod_scripting/pull/67))
+- Add lua documentation link to readme.md ([#107](https://github.com/makspll/bevy_mod_scripting/pull/107))
+- Update readme.md ([#101](https://github.com/makspll/bevy_mod_scripting/pull/101))
+- Bump tealr & mlua versions ([#96](https://github.com/makspll/bevy_mod_scripting/pull/96))
+- Add Bevy 0.11 support ([#63](https://github.com/makspll/bevy_mod_scripting/pull/63))
+- Add fallback logo image pointing to github ([#58](https://github.com/makspll/bevy_mod_scripting/pull/58))
+- Bevy 0.10 support ([#47](https://github.com/makspll/bevy_mod_scripting/pull/47))
+- Fix typos in readme.md ([#44](https://github.com/makspll/bevy_mod_scripting/pull/44))
+- Update readme.md
+- ignore test
+- change test
+- update readme and release files
+- Add Rhai Bevy API ([#40](https://github.com/makspll/bevy_mod_scripting/pull/40))
+- Update to 0.9.1 ([#38](https://github.com/makspll/bevy_mod_scripting/pull/38))
+- change CI and doctests
+- Fix broken example links
+- change  readme.md
+- Change readme.md
+- make build sync with hot reloading teal
+- update link
+- update game_of_life and add video to readme
+- game of life example complete
+- Add prelude and some more cleanup
+- readme links fix
+- Merge branch 'main' of https://github.com/makspll/bevy_scripting into add_general_api
+- change readme and remove old benches
+- change  RluaAPIProvider to LuaAPIProvider and fix docstrings
+- rename feature, small fixes, some env config
+- Merge branch 'main' of https://github.com/makspll/bevy_scripting into switch_to_mlua_tealr
+- change readme.md
+- Fixed inconsistency in readme.md
+- Update readme.md
+- Update readme.md
+- Merge pull request #8 from makspll/add_event_recipients
+- add event recipient functionality
+- Fixes to readme.md
+- renamed crate to bevy_mod_scripting
+- Update readme.md
+- Update readme.md
+- Update readme.md
+- cleaned up readme.md
+- added logo to readme
+- typo
+- cleaned up readme.md examples
+- upgraded rlua callback arg type support
+- formatting
+- Merge branch 'main' of https://github.com/makspll/bevy_scripting into main
+- Update readme.md
+- implemented builder trait for app and changed example
+- remove bs in docs
+- updated readme.md
+- added initial functionality
+
+### Refactored
+
+- [**breaking**] remove native values, keep typed calls ([#787](https://github.com/makspll/bevy_mod_scripting/pull/787))
+
 ## [0.24.0](https://github.com/makspll/bevy_mod_scripting/compare/v0.23.0...v0.24.0) - 2026-11-12
 
 ### Added
