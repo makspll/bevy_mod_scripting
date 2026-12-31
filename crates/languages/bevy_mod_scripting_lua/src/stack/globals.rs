@@ -1,6 +1,6 @@
 //! The two environments of a VM: a table of globals, and the metatable of strings, which has their methods.
 //!
-//! - That of scripts is built from what [`LuaGlobals`](crate::LuaGlobals) allows. It is the current one, except while trusted code runs.
+//! - That of scripts is built from what [`LuaGlobals`] allows. It is the current one, except while trusted code runs.
 //! - Lua's own (`lua` below) has everything. It is kept for trusted code, see [`lua_run_unsandboxed`](super::call::lua_run_unsandboxed).
 //!
 //! They share functions, but no tables: scripts can replace what is in theirs, and must not get trusted code to call it.
